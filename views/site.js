@@ -1,7 +1,7 @@
-import { config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
+import { business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
 import { current, publicStats } from '../state.js';
-import { legalBody, legalDocs } from './legal.js?v=coin-1120';
-import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=coin-1120';
+import { legalBody, legalDocs } from './legal.js?v=harden-1125';
+import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=harden-1125';
 
 export const slides = [
   { image: 'hero-exchange-v2', mobileImage: 'hero-exchange-mobile-v3', label: '포인트 교환', title: ['흩어진 포인트,', '한곳에 모으세요.'], copy: '여러 웹하드에 쌓인 포인트를 스마일 포인트로 모아\n계좌로 출금하거나 모바일 쿠폰으로 바꿔 보세요.', button: '포인트 교환하기', page: 'exchange' },
@@ -48,12 +48,19 @@ export function header(state, { stickyOnMobile = false } = {}) {
   </div></header>`;
 }
 
+function businessInfo() {
+  const b = business;
+  const items = [['상호', b.company], ['대표자', b.ceo], ['사업자등록번호', b.bizNo], ['통신판매업 신고', b.mailOrderNo], ['주소', b.address], ['개인정보 보호책임자', b.privacyOfficer], ['호스팅 제공', b.hosting], ['이메일', b.company ? b.email : '']].filter(([, value]) => value);
+  if (!b.company) return '<p>사업자 정보는 정식 오픈 시 게시됩니다.</p>';
+  return `<p class="biz-info">${items.map(([label, value]) => `<span>${label} ${escape(value)}</span>`).join(' · ')}${b.bizNo ? ` · <a href="https://www.ftc.go.kr/bizCommPop.do?wrkr_no=${escape(b.bizNo.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">사업자정보 확인</a>` : ''}</p>`;
+}
 export function footer(state) {
   const demo = state?.server?.demo !== false;
   return `<footer class="site-footer"><div class="container footer-top">${brand()}
     <nav aria-label="하단 메뉴"><a href="#partners">웹하드 업체</a><a href="#withdraw">계좌 출금</a><a href="#shop">포인트 쇼핑</a><a href="#guide">이용 안내</a><a href="#support">고객센터</a><a href="#login">로그인</a><a href="#signup">회원가입</a></nav>
     </div><div class="container footer-info"><p>${config.name}(가칭) · 고객센터 ${config.support} (${config.hours}) · 제휴 문의 partner@smilepoint.kr</p>
-    ${demo ? '<p>개발 중인 데모 서비스입니다. 제휴사·상품·거래 데이터는 샘플이며 실제 포인트 교환과 지급은 일어나지 않습니다.</p>' : '<p>사업자 정보는 정식 오픈 시 게시됩니다.</p>'}</div>
+    ${businessInfo()}
+    ${demo ? '<p>개발 중인 데모 서비스입니다. 제휴사·상품·거래 데이터는 샘플이며 실제 포인트 교환과 지급은 일어나지 않습니다.</p>' : ''}</div>
     <div class="container footer-bottom"><span><a href="#terms">이용약관</a> · <a href="#privacy"><b>개인정보처리방침</b></a></span><span>© 2026 ${config.english}</span></div></footer>`;
 }
 
@@ -86,8 +93,16 @@ function storyBanner(key, detail) {
   </article>`;
 }
 
-function webhardCards() {
-  return `<ul class="webhard-list">${webhardDirectory.map(({ name, domain, logo }) => `<li>
+// 운영 모드에서는 실제로 제휴 계약을 맺어 등록한 웹하드만 보여 준다 (실존 업체 로고는 데모·시안에서만, 제휴 오인 방지).
+const demoOf = state => state?.server?.demo !== false;
+function webhardCards(state) {
+  if (!demoOf(state)) {
+    const list = (state.partners ?? []).filter(p => p.active);
+    if (!list.length) return '<p class="muted">제휴 웹하드는 계약이 완료되는 대로 안내해 드립니다.</p>';
+    return `<ul class="webhard-list">${list.map(p => `<li><div class="webhard-card"><span class="webhard-thumbnail"><span class="partner-logo ${escape(p.color ?? 'green')}">${escape(p.initials ?? p.name.slice(0, 1))}</span></span>
+      <span class="webhard-name"><strong>${escape(p.name)}</strong><small>${escape(p.type ?? '')}</small></span><span class="webhard-link-icon">${icon('check', 16)}</span></div></li>`).join('')}</ul>`;
+  }
+  return `<p class="muted small">시안용 안내 목록입니다. 실제 제휴 여부와 관계없으며, 정식 오픈 시 계약한 업체만 표시됩니다.</p><ul class="webhard-list">${webhardDirectory.map(({ name, domain, logo }) => `<li>
     <a class="webhard-card" href="https://www.${domain}/" target="_blank" rel="noopener noreferrer" aria-label="${name} 공식 사이트 (새 창)">
       <span class="webhard-thumbnail"><img src="./assets/${logo}" alt="" width="104" height="48" loading="lazy" decoding="async"></span>
       <span class="webhard-name"><strong>${name}</strong><small>${domain}</small></span>
@@ -103,7 +118,7 @@ function stats(state) {
   const items = [
     ['exchange', format(exchanged) + ' P', '누적 교환 포인트'],
     ['users', format(members) + '명', '함께하는 회원'],
-    ['layers', webhardDirectory.length + '곳', '웹하드 업체 안내'],
+    ['layers', (demoOf(state) ? webhardDirectory.length : (state.partners ?? []).filter(p => p.active).length) + '곳', demoOf(state) ? '웹하드 업체 안내' : '제휴 웹하드'],
     ['gift', state.products.filter(item => item.active).length + '종', '모바일 쿠폰 상품'],
   ];
   return `<div class="stats-band"><div class="container stats-grid">${items.map(([glyph, value, label]) => `<div>${icon(glyph, 24)}<strong>${value}</strong><span>${label}</span></div>`).join('')}</div></div>`;
@@ -127,8 +142,8 @@ export function landing(state, index) {
       <span class="feature-icon tone-${i}">${icon(glyph, 25)}</span><span><strong>${label}</strong><small>${copy}</small></span>${icon('chevron', 18)}</a>`).join('')}</div></div>
     ${stats(state)}
     <section class="section container" id="partners">
-      <div class="section-head">${heading('업체 안내', '웹하드 업체', '카드를 누르면 해당 업체의 공식 사이트가 열립니다.')}${button('포인트 교환하기', '#app/user/exchange', 'btn outline')}</div>
-      ${webhardCards()}
+      <div class="section-head">${heading('업체 안내', '웹하드 업체', demoOf(state) ? '카드를 누르면 해당 업체의 공식 사이트가 열립니다.' : '스마일 포인트와 제휴한 웹하드입니다.')}${button('포인트 교환하기', '#app/user/exchange', 'btn outline')}</div>
+      ${webhardCards(state)}
       <div class="section-story">${storyBanner('exchange', example)}</div>
     </section>
     <section class="section cash-section" id="withdraw" aria-label="계좌 출금"><div class="container">
@@ -161,7 +176,7 @@ export function landing(state, index) {
 function authAside(title, copy) {
   return `<aside class="auth-aside"><img src="./assets/hero-exchange-v2.jpg" alt="" width="1320" height="880">
     <div><span class="hero-kicker"><i></i>${config.name}</span><h2>${title}</h2><p>${copy}</p>
-    <ul>${['웹하드 포인트를 한곳에 모아 교환', '본인 계좌로 출금, 등급별 수수료 할인', '모바일 쿠폰 쇼핑과 포인트 선물'].map(item => `<li>${icon('check', 17)}${item}</li>`).join('')}</ul></div></aside>`;
+    <ul>${['웹하드 포인트를 한곳에 모아 교환', '인증한 본인 계좌로 출금', '모바일 쿠폰 쇼핑과 포인트 선물'].map(item => `<li>${icon('check', 17)}${item}</li>`).join('')}</ul></div></aside>`;
 }
 
 // 운영 서버에서는 앱 키를 등록한(연동된) 소셜 로그인만 보여 준다. 데모에서는 모두 체험용으로 표시한다.

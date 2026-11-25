@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=coin-1120';
-import { statementDetail } from './views/settle.js?v=coin-1120';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=coin-1120';
-import { legalBody } from './views/legal.js?v=coin-1120';
-import { hero, landing, legalPage, login, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=coin-1120';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=coin-1120';
-import { notificationList } from './views/user.js?v=coin-1120';
+import { memberDetail, partnerForm, productForm } from './views/admin.js?v=harden-1125';
+import { statementDetail } from './views/settle.js?v=harden-1125';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=harden-1125';
+import { legalBody } from './views/legal.js?v=harden-1125';
+import { hero, landing, legalPage, login, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=harden-1125';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=harden-1125';
+import { notificationList } from './views/user.js?v=harden-1125';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -278,7 +278,7 @@ function productDialog(id) {
     <div class="form-summary"><div><span>브랜드</span><strong>${escape(item.brand)}</strong></div><div><span>상품 포인트</span><strong>${money(item.cost)}</strong></div><div><span>유효기간</span><strong>구매일로부터 90일</strong></div><div><span>남은 수량</span><strong>${format(item.stock)}개</strong></div>${isUser ? `<div><span>사용 가능</span><strong>${money(available)}</strong></div>` : ''}</div>
     ${isUser ? `<form class="stack" data-form="purchase" data-id="${item.id}"><label for="qty">수량</label><div class="qty"><button type="button" class="icon-btn" data-action="qty" data-value="-1" aria-label="수량 줄이기">${icon('minus', 18)}</button><input id="qty" name="qty" type="number" min="1" max="5" value="1" data-cost="${item.cost}"><button type="button" class="icon-btn" data-action="qty" data-value="1" aria-label="수량 늘리기">${icon('plus', 18)}</button><span class="qty-total" id="qty-total">${format(item.cost)} P</span></div>
       <button class="btn primary block" type="submit" ${soldOut || available < item.cost ? 'disabled' : ''}>${soldOut ? '품절' : available < item.cost ? '포인트가 부족해요' : '포인트로 구매'} ${icon('gift', 17)}</button></form>
-      <p class="muted small">${S.balances(state, viewer.id).charged ? `충전 포인트 ${format(S.balances(state, viewer.id).charged)} P가 먼저 사용됩니다. ` : ''}구매한 쿠폰은 쿠폰함에서 바코드로 사용할 수 있습니다. 개발 중인 데모로 실제 매장에서는 사용할 수 없습니다.</p>`
+      <p class="muted small">${(() => { const b = S.balances(state, viewer.id); const first = [b.charged ? `충전 포인트 ${format(b.charged)} P` : '', b.bonus ? `혜택 포인트 ${format(b.bonus)} P` : ''].filter(Boolean).join(', '); return first ? `${first}가 먼저 사용됩니다. ` : ''; })()}구매한 쿠폰은 쿠폰함에서 바코드로 사용할 수 있습니다. 개발 중인 데모로 실제 매장에서는 사용할 수 없습니다.</p>`
       : `<a class="btn primary block" href="#app/user/shop" data-action="close">로그인하고 구매하기</a>`}`);
 }
 function transactionDialog(id) {
@@ -380,7 +380,7 @@ async function onAction(event) {
       break;
     }
     case 'confirm-all-go': { const list = await act('requestConfirmAll'); refresh(`${list.length}개 웹하드에 확정 요청을 보냈어요. 승인되면 알림으로 알려 드릴게요.`); followConfirms(); break; }
-    case 'confirm-approve-all': { const r = await act('approveConfirms', { ids: (trigger.dataset.ids ?? '').split(',').filter(Boolean) }); refresh(`확정 요청 ${r.done}건을 승인했습니다.`); break; }
+    case 'confirm-approve-all': { const r = await act('approveConfirms', { ids: (trigger.dataset.ids ?? '').split(',').filter(Boolean) }); refresh(`확정 요청 ${r.done}건을 승인했습니다.${r.review ? ` ${r.review}건은 고액·한도 기준에 걸려 운영팀 2차 승인을 기다립니다.` : ''}`); break; }
     case 'confirm-resend': await act('resendConfirm', { id }); refresh('웹하드로 사용 요청을 다시 보냈습니다.'); if (modal.open && viewer.role === 'admin') { const owner = state.confirmations.find(c => c.id === id)?.userId; if (owner) dialog('회원 상세', memberDetail(state, me(), owner), 'wide'); } break;
     case 'statement': dialog('정산 상세', statementDetail(state, viewer, id), 'wide'); break;
     case 'statement-issue': { const [partnerId, from] = id.split(':'); const r = await act('issueStatement', { partnerId, from }); refresh(`정산서를 발행했습니다. ${format(r.points)}원 · 입금 기한 ${r.due}`); break; }
@@ -396,7 +396,7 @@ async function onAction(event) {
     case 'statement-dispute': dialog('정산서 이의 제기', `<form class="stack" data-form="statement-dispute" data-id="${escape(id)}"><p class="muted">금액이나 건수가 자사 장부와 다르면 내용을 적어 주세요. 운영팀이 확인 후 연락드립니다.</p><label for="sd-msg">이의 내용</label><textarea id="sd-msg" name="message" required maxlength="300" rows="4" placeholder="예: 자사 집계 41,500원, 11/12 GF-1001 건 누락 확인 요청"></textarea><button class="btn primary" type="submit">이의 제기</button></form>`, 'narrow'); break;
     case 'memo-delete': await act('deleteMemo', { id }); render(true); dialog('회원 상세', memberDetail(state, me(), trigger.dataset.key), 'wide'); notify('메모를 삭제했습니다.'); break;
     case 'member-tx': { const u = state.accounts.find(a => a.id === id); modal.close(); ui = { q: u?.email ?? '' }; go('#app/admin/transactions'); break; }
-    case 'confirm-approve': await act('approveConfirm', { id }); refresh('확정 요청을 승인했습니다. 회원의 사용 가능 포인트로 반영되었어요.'); break;
+    case 'confirm-approve': { const r = await act('approveConfirm', { id }); refresh(r?.status === 'approved' ? '확정 요청을 승인했습니다. 회원의 사용 가능 포인트로 반영되었어요.' : `고액·한도 기준(${r?.review ?? ''})에 걸려 운영팀 2차 승인 후 반영됩니다.`); break; }
     case 'confirm-reject':
       dialog('확정 요청 거절', `<form class="stack" data-form="confirm-reject" data-id="${escape(id)}"><p class="muted">거절하면 포인트가 회원의 미확정 포인트로 돌아갑니다.</p><label for="cr-reason">거절 사유</label><input id="cr-reason" name="reason" required maxlength="100" placeholder="회원에게 안내되는 사유입니다"><button class="btn danger" type="submit">거절하기</button></form>`, 'narrow');
       break;
@@ -455,7 +455,7 @@ async function onAction(event) {
       if (row?.status === 'processing') followPayouts();
       break;
     }
-    case 'payout-retry': await act('retryPayout', { id }); refresh('이체를 다시 요청했습니다.'); followPayouts(); break;
+    case 'payout-retry': { const r = await act('retryPayout', { id }); refresh(r?.retryOutcome === 'already_paid' ? '지급대행사 확인 결과 이미 송금된 건이라 다시 보내지 않고 완료 처리했습니다.' : r?.retryOutcome === 'in_progress' ? '지급대행사에서 처리 중인 건이라 다시 보내지 않고 결과를 기다립니다.' : '이체를 다시 요청했습니다.'); followPayouts(); break; }
     case 'payout-manual': await act('completePayout', { id }); refresh('수동 지급 완료로 처리했습니다. 회원에게 알림을 보냈어요.'); break;
     case 'payout-refund': await act('refundPayout', { id, reason: document.getElementById('reject-reason')?.value ?? '' }); refresh('출금을 반려하고 포인트를 복원했습니다.'); break;
     case 'read-all': await act('readAll'); refresh('알림을 모두 읽음으로 표시했습니다.'); break;
@@ -714,9 +714,9 @@ async function submitForm(form, kind) {
       case 'notify': await act('updateProfile', { notify: { email: checked('email'), sms: checked('sms'), marketing: checked('marketing') } }); notify('알림 설정을 저장했습니다.'); break;
       case 'password': await act('changePassword', { before: data.before, after: data.after }); form.reset(); notify('비밀번호를 변경했습니다.'); break;
       case 'adjust': await act('adjust', { userId: form.dataset.id, amount, reason: data.reason }); refresh('포인트를 조정했습니다.'); break;
-      case 'partner': await act('updatePartner', { partnerId: form.dataset.id, divisor: Number(data.divisor), min: Number(data.min), dailyLimit: Number(data.dailyLimit), reviewOver: Number(data.reviewOver), active: checked('active'), flow: data.flow, settleCycle: data.settleCycle, settleDue: data.settleDue, ...(form.elements.demoAutoApprove ? { demoAutoApprove: checked('demoAutoApprove') } : {}) }); refresh('제휴사 정책을 저장했습니다.'); break;
+      case 'partner': await act('updatePartner', { partnerId: form.dataset.id, divisor: Number(data.divisor), min: Number(data.min), dailyLimit: Number(data.dailyLimit), reviewOver: Number(data.reviewOver), creditLimit: Number(data.creditLimit ?? 0), ip: data.ip ?? '', active: checked('active'), flow: data.flow, settleCycle: data.settleCycle, settleDue: data.settleDue, ...(form.elements.demoAutoApprove ? { demoAutoApprove: checked('demoAutoApprove') } : {}) }); refresh('제휴사 정책을 저장했습니다.'); break;
       case 'product-edit': await act('updateProduct', { productId: form.dataset.id, cost: Number(data.cost), stock: Number(data.stock), supplyPrice: data.supplyPrice, active: checked('active') }); refresh('상품을 저장했습니다.'); break;
-      case 'settings': await act('updateSettings', { ...data, maintenance: checked('maintenance'), gradeFeeDiscount: checked('gradeFeeDiscount'), chargeEnabled: checked('chargeEnabled') }); refresh('운영 설정을 저장했습니다.'); break;
+      case 'settings': await act('updateSettings', { ...data, maintenance: checked('maintenance'), gradeFeeDiscount: checked('gradeFeeDiscount'), chargeEnabled: checked('chargeEnabled'), ...(form.elements.rewardCashout ? { rewardCashout: checked('rewardCashout') } : {}), ...(form.elements.requireStaffTotp ? { requireStaffTotp: checked('requireStaffTotp') } : {}) }); refresh('운영 설정을 저장했습니다.'); break;
       case 'announce': await act('addAnnouncement', { title: data.title, body: data.body, pinned: checked('pinned') }); refresh('공지를 등록했습니다.'); break;
       case 'webhook': await act('setWebhook', { url: data.url }); refresh('웹훅 주소를 저장했습니다.'); break;
       case 'partner-create': await act('createPartner', data); refresh('제휴사를 등록했습니다. 연동 확인 후 운영을 켜 주세요.'); break;

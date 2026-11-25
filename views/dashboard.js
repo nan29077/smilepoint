@@ -1,9 +1,9 @@
 import { escape, icon, roles } from '../catalog.js';
 import { linkRequests, notificationsFor } from '../state.js';
-import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=coin-1120';
-import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=coin-1120';
-import { avatar, brand, setPaging } from './ui.js?v=coin-1120';
-import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=coin-1120';
+import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=harden-1125';
+import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=harden-1125';
+import { avatar, brand, setPaging } from './ui.js?v=harden-1125';
+import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=harden-1125';
 
 export const menus = { user: userMenu, partner: partnerMenu, admin: adminMenu };
 const descriptions = { user: userDescriptions, partner: partnerDescriptions, admin: adminDescriptions };
@@ -46,6 +46,7 @@ export function dashboard(state, me, page, ui) {
         <button type="button" class="icon-btn" data-action="logout" aria-label="로그아웃" title="로그아웃">${icon('logout', 20)}</button>
       </div>
     </header><main id="main" class="dash-content">
+      ${role !== 'user' && state.server?.demo === false && !me.totp && state.settings?.requireStaffTotp !== false ? `<div class="notice-bar warn">${icon('shield', 18)}<span><b>2단계 인증이 필요합니다</b> 운영 모드에서는 운영진 계정의 2단계 인증이 필수입니다. 인증을 켜기 전에는 조회만 할 수 있어요.</span><a class="btn primary sm" href="#app/${role}/profile">인증 설정하기</a></div>` : ''}
       ${state.settings?.maintenance ? `<div class="notice-bar warn">${icon('alert', 18)}<span><b>서비스 점검 중</b> ${role === 'user' ? '교환·출금·구매·선물·출석·계좌 등록은 점검이 끝난 뒤 이용할 수 있습니다.' : role === 'admin' ? '사용자의 거래 기능이 막혀 있습니다. 운영 설정에서 점검 모드를 끌 수 있습니다.' : '사용자의 신규 교환 신청이 일시 중지되었습니다.'}</span></div>` : ''}
       ${page === 'overview' ? '' : `<div class="dash-title"><h1>${pageTitle(role, page)}</h1><p>${descriptions[role][page] ?? ''}</p></div>`}
       ${body}

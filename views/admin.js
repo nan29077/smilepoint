@@ -1,10 +1,10 @@
 import { escape, format, grades, icon } from '../catalog.js';
-import { account, balances, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles } from '../state.js';
-import { statementsPage } from './settle.js?v=coin-1120';
-import { pendingQueue, settlementTable } from './partner.js?v=coin-1120';
-import { slides } from './site.js?v=coin-1120';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=coin-1120';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=coin-1120';
+import { account, balances, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
+import { statementsPage } from './settle.js?v=harden-1125';
+import { pendingQueue, settlementTable } from './partner.js?v=harden-1125';
+import { slides } from './site.js?v=harden-1125';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=harden-1125';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=harden-1125';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -35,7 +35,7 @@ export const adminDescriptions = {
 
 // 자금 현황: 회원에게 줄 포인트(부채)와 웹하드에서 받을 정산금, 이번 달 수익
 function financePanel(state, users, money$) {
-  const totals = { available: 0, withdrawable: 0, charged: 0, unconfirmed: 0, confirming: 0, reserved: 0 };
+  const totals = { available: 0, withdrawable: 0, charged: 0, bonus: 0, locked: 0, unconfirmed: 0, confirming: 0, reserved: 0 };
   for (const u of users) if (u.status !== 'deleted') { const b = balances(state, u.id); for (const k of Object.keys(totals)) totals[k] += b[k]; }
   const month = kstDay().slice(0, 7);
   const thisMonth = row => row.status === 'complete' && kstDay(row.updated ?? row.date).slice(0, 7) === month;
@@ -45,7 +45,7 @@ function financePanel(state, users, money$) {
   const cell = (label, value, hint, tone = '') => `<div><span>${label}</span><strong class="${tone}">${value}</strong>${hint ? `<small>${hint}</small>` : ''}</div>`;
   return `<section class="panel"><div class="panel-head"><h2>자금 현황</h2>${button('정산서', '#app/admin/statements', 'text-btn', 'chevron')}</div>
     <div class="finance-grid">
-      ${cell('회원 사용 가능 포인트', format(totals.available) + ' P', `출금 가능 ${format(totals.withdrawable)} · 충전 잔액 ${format(totals.charged)}`)}
+      ${cell('회원 사용 가능 포인트', format(totals.available) + ' P', `출금 가능 ${format(totals.withdrawable)} · 충전 잔액 ${format(totals.charged)}${totals.bonus ? ` · 혜택 ${format(totals.bonus)}` : ''}`)}
       ${cell('출금 처리 중', format(totals.reserved) + ' P', '심사 대기·이체 중')}
       ${cell('미확정 · 승인 대기', `${format(totals.unconfirmed)} · ${format(totals.confirming)} P`, '확정·승인 전 (정산 대상 아님)')}
       ${cell('웹하드 받을 정산금', format(money$.issued + money$.unissued) + '원', `발행 ${format(money$.issued)} · 발행 대기 ${format(money$.unissued)} · 진행 중 ${format(money$.current)}`, money$.issued + money$.unissued ? 'minus' : '')}
@@ -147,7 +147,7 @@ export function memberDetail(state, me, id) {
   if (!u) return blank('회원을 찾을 수 없습니다.');
   const deleted = u.status === 'deleted';
   return `<div class="member-head">${avatar(u, 'profile-avatar')}<div><h3>${escape(u.name)} ${memberStatus(u)}</h3><p class="muted small">${escape(u.email)} · ${escape(u.phone || '연락처 없음')} · ${providerName(u.provider)} 가입 · ${g.name}</p></div></div>
-    <div class="summary-strip compact"><div><span>사용 가능</span><strong>${format(b.available)} P</strong></div><div><span>출금 가능</span><strong>${format(b.withdrawable)} P</strong></div><div><span>충전 잔액</span><strong>${format(b.charged)} P</strong></div><div><span>미확정 · 승인 대기</span><strong>${format(b.unconfirmed)} · ${format(b.confirming)} P</strong></div><div><span>적립 예정</span><strong>${format(b.pending)} P</strong></div><div><span>처리 중</span><strong>${format(b.reserved)} P</strong></div></div>
+    <div class="summary-strip compact"><div><span>사용 가능</span><strong>${format(b.available)} P</strong></div><div><span>출금 가능</span><strong>${format(b.withdrawable)} P</strong>${b.bonus || b.locked ? `<small>혜택 ${format(b.bonus)} · 출금 대기 ${format(b.locked)}</small>` : ''}</div><div><span>충전 잔액</span><strong>${format(b.charged)} P</strong></div><div><span>미확정 · 승인 대기</span><strong>${format(b.unconfirmed)} · ${format(b.confirming)} P</strong></div><div><span>적립 예정</span><strong>${format(b.pending)} P</strong></div><div><span>처리 중</span><strong>${format(b.reserved)} P</strong></div></div>
     <div class="form-summary"><div><span>출금 계좌</span><strong>${u.bank ? `${escape(u.bank.bank)} ${maskAccount(u.bank.number)}` : '미등록'}</strong></div><div><span>연결 웹하드</span><strong>${Object.entries(u.links ?? {}).map(([k, link]) => escape(state.partners.find(p => p.id === k)?.name ?? k) + (link.verified ? '' : ' (인증 대기)')).join(', ') || '없음'}</strong></div><div><span>추천 코드</span><strong>${escape(u.referral ?? '—')}</strong></div><div><span>가입일</span><strong>${showDate(u.createdAt)}</strong></div>${deleted ? `<div><span>탈퇴일</span><strong>${showDate(u.deletedAt)}</strong></div>` : ''}</div>
     ${u.bankRequest ? `<div class="notice-bar warn">${icon('bank', 18)}<span><b>계좌 인증 대기</b> ${escape(u.bankRequest.bank)} ${escape(u.bankRequest.masked ?? '••••' + String(u.bankRequest.number ?? '').slice(-4))} · ${showTime(u.bankRequest.requestedAt)} 요청 · 예금주 명의를 확인한 뒤 승인하세요.</span>${action('명의 확인 후 승인', 'bank-approve', `data-id="${u.id}"`, 'btn primary sm', 'check')}</div>` : ''}
     <div class="panel-head"><h4>최근 거래</h4>${action('전체 거래 보기', 'member-tx', `data-id="${u.id}"`, 'text-btn', 'chevron')}</div>${rows.length ? `<ul class="mini-tx">${rows.slice(0, 6).map(r => `<li><span>${transactionLabel(state, r)} · ${statusPill(r)}</span><small>${showDate(r.date)}</small><b>${direction(r) === 'in' ? '+' : '−'}${format(Math.abs(r.points))} P</b></li>`).join('')}</ul>` : blank('거래가 없습니다.')}
@@ -170,7 +170,7 @@ function partners(state) {
     const manager = state.accounts.find(a => a.role === 'partner' && a.partnerId === p.id);
     return `<article class="partner-card admin"><div class="partner-top"><span class="partner-logo ${p.color}">${p.initials}</span>${pill(p.active ? '운영 중' : '일시 중지', p.active ? 'complete' : 'rejected')}</div>
       <h3>${escape(p.name)}</h3><p class="muted small">${escape(p.type)} · 담당 ${manager ? escape(manager.name) : '미지정'}</p>
-      <dl class="mini-dl"><div><dt>연동 방식</dt><dd>${p.flow === 'pull' ? '교환 신청' : '웹하드 전환'}</dd></div><div><dt>전환 수수료</dt><dd>${feePercent(p)}%</dd></div><div><dt>확정 대기</dt><dd>${(state.confirmations ?? []).filter(c => c.partner === p.id && c.status === 'pending').length}건</dd></div><div><dt>정산 주기</dt><dd>${escape((settleCycles[p.settleCycle ?? 'monthly'] ?? '').split(' (')[0])}</dd></div><div><dt>받을 정산금</dt><dd>${(() => { const r = receivables(state, p.id); return format(r.issued + r.unissued) + '원'; })()}</dd></div><div><dt>교환 비율</dt><dd>${p.divisor}:1</dd></div><div><dt>최소</dt><dd>${format(p.min)} P</dd></div><div><dt>대기</dt><dd>${rows.filter(r => r.status === 'pending').length}건</dd></div><div><dt>누적 적립</dt><dd>${format(done.filter(r => !r.reversed).reduce((s, r) => s + r.points, 0))} P</dd></div><div><dt>연결 회원</dt><dd>${state.accounts.filter(a => a.links?.[p.id]?.verified).length}명</dd></div><div><dt>승인 시간</dt><dd>${escape(p.approval)}</dd></div><div><dt>일일 한도</dt><dd>${p.dailyLimit ? format(p.dailyLimit) + ' P' : '없음'}</dd></div><div><dt>2차 승인</dt><dd>${p.reviewOver ? format(p.reviewOver) + ' P 초과' : '없음'}</dd></div></dl>
+      <dl class="mini-dl"><div><dt>연동 방식</dt><dd>${p.flow === 'pull' ? '교환 신청' : '웹하드 전환'}</dd></div><div><dt>전환 수수료</dt><dd>${feePercent(p)}%</dd></div><div><dt>확정 대기</dt><dd>${(state.confirmations ?? []).filter(c => c.partner === p.id && c.status === 'pending').length}건</dd></div><div><dt>정산 주기</dt><dd>${escape((settleCycles[p.settleCycle ?? 'monthly'] ?? '').split(' (')[0])}</dd></div><div><dt>받을 정산금</dt><dd>${(() => { const r = receivables(state, p.id); return format(r.issued + r.unissued) + '원'; })()}</dd></div><div><dt>신용 한도</dt><dd>${p.creditLimit ? `${format(unsettledFor(state, p.id))} / ${format(p.creditLimit)}원` : '제한 없음'}</dd></div><div><dt>교환 비율</dt><dd>${p.divisor}:1</dd></div><div><dt>최소</dt><dd>${format(p.min)} P</dd></div><div><dt>대기</dt><dd>${rows.filter(r => r.status === 'pending').length}건</dd></div><div><dt>누적 적립</dt><dd>${format(done.filter(r => !r.reversed).reduce((s, r) => s + r.points, 0))} P</dd></div><div><dt>연결 회원</dt><dd>${state.accounts.filter(a => a.links?.[p.id]?.verified).length}명</dd></div><div><dt>승인 시간</dt><dd>${escape(p.approval)}</dd></div><div><dt>일일 한도</dt><dd>${p.dailyLimit ? format(p.dailyLimit) + ' P' : '없음'}</dd></div><div><dt>2차 승인</dt><dd>${p.reviewOver ? format(p.reviewOver) + ' P 초과' : '없음'}</dd></div></dl>
       <div class="partner-actions">${action('정책 수정', 'partner-edit', `data-id="${p.id}"`, 'btn outline sm', 'edit')}</div></article>`;
   }).join('')}</div>`;
 }
@@ -180,11 +180,13 @@ export function partnerForm(p, demo = false) {
     <div class="field-grid"><div><label for="pe-div">교환 비율 (제휴 P : 1) · 2 = 수수료 50%</label><input id="pe-div" name="divisor" type="number" min="1" max="20" value="${p.divisor}" required></div>
     <div><label for="pe-min">최소 신청 금액</label><input id="pe-min" name="min" type="number" min="1" value="${p.min}" required></div>
     <div><label for="pe-limit">일일 승인 한도 (스마일 P)</label><input id="pe-limit" name="dailyLimit" type="number" min="0" value="${p.dailyLimit ?? 0}" required><small class="muted">0은 제한 없음</small></div>
-    <div><label for="pe-review">2차 승인 기준 (건당 초과 P)</label><input id="pe-review" name="reviewOver" type="number" min="0" value="${p.reviewOver ?? 0}" required><small class="muted">0은 2차 승인 없음</small></div></div>
+    <div><label for="pe-review">2차 승인 기준 (건당 초과 P)</label><input id="pe-review" name="reviewOver" type="number" min="0" value="${p.reviewOver ?? 0}" required><small class="muted">0은 2차 승인 없음</small></div>
+    <div><label for="pe-ip">API 허용 IP (쉼표로 구분, 최대 10개)</label><input id="pe-ip" name="ip" value="${escape(p.ip ?? '')}" placeholder="203.0.113.10, 203.0.113.11"><small class="muted">비우면 IP 제한 없음 · 운영 모드에서 등록한 IP만 API 호출 허용</small></div>
+    <div><label for="pe-credit">신용 한도 (미입금 정산금, 원)</label><input id="pe-credit" name="creditLimit" type="number" min="0" value="${p.creditLimit ?? 0}" required><small class="muted">0은 제한 없음 · 예치금·보증금 범위로 설정 권장</small></div></div>
     <label class="switch"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}><i></i>교환 서비스 운영</label>
     <div class="field-grid"><div><label for="pe-cycle">정산 주기</label><select id="pe-cycle" name="settleCycle">${Object.entries(settleCycles).map(([id, label]) => `<option value="${id}" ${(p.settleCycle ?? 'monthly') === id ? 'selected' : ''}>${label}</option>`).join('')}</select></div><div><label for="pe-due">입금 기한 (기간 종료 후 일)</label><input id="pe-due" name="settleDue" type="number" min="0" max="60" value="${p.settleDue ?? 10}" required></div></div>
     ${demo ? `<label class="switch"><input type="checkbox" name="demoAutoApprove" ${p.demoAutoApprove ? 'checked' : ''}><i></i>데모: 포인트 확정을 3초 뒤 자동 승인 (웹하드 서버 흉내)</label>` : ''}
-    <p class="muted small">변경 내용은 즉시 사용자 화면에 반영되고 감사 기록에 남습니다. 이미 접수된 신청은 신청 당시 비율로 처리됩니다. 한도를 넘거나 기준보다 큰 교환은 제휴사가 승인해도 최고 관리자 2차 승인 후 적립됩니다.</p>
+    <p class="muted small">변경 내용은 즉시 사용자 화면에 반영되고 감사 기록에 남습니다. 이미 접수된 신청은 신청 당시 비율로 처리됩니다. 한도를 넘거나 기준보다 큰 교환·포인트 확정, 미입금 정산금이 신용 한도를 넘는 승인은 제휴사가 승인해도 최고 관리자 2차 승인 후 적립됩니다.</p>
     <button class="btn primary" type="submit">저장</button></form>`;
 }
 
@@ -233,8 +235,10 @@ function settings(state) {
   return `<form class="stack" data-form="settings"><section class="panel"><h2>출금 정책</h2><div class="field-grid three">
       <div><label for="set-withdrawFeeRate">출금 수수료율</label><div class="amount-field"><input id="set-withdrawFeeRate" name="withdrawFeeRate" type="number" min="0" max="30" step="0.01" value="${s.withdrawFeeRate}" required><span>%</span></div><small class="muted">부가세 포함 · 출금 금액 × 수수료율 (원 단위 반올림)</small></div>
       ${field('withdrawalMinimum', '최소 출금 금액', '이 금액 이상부터 출금 신청 가능')}${field('dailyWithdrawLimit', '1인 일일 출금 한도', '신청 기준 합계')}</div>
+      <div class="field-grid three"><div><label for="set-withdrawHoldHours">확정 후 출금 대기 시간</label><div class="amount-field"><input id="set-withdrawHoldHours" name="withdrawHoldHours" type="number" min="0" max="720" value="${s.withdrawHoldHours ?? 0}" required><span>시간</span></div><small class="muted">웹하드 승인 직후 출금·선물을 잠시 막아 회수(부정 적립) 위험을 줄임 · 0은 바로 출금 · 쇼핑은 가능</small></div></div>
       <label class="switch"><input type="checkbox" name="gradeFeeDiscount" ${s.gradeFeeDiscount ? 'checked' : ''}><i></i>회원 등급별 수수료 할인 적용 (실버 0.8배 · 골드 0.6배 · VIP 무료)</label>
-      <p class="muted small">현재 10,000 P 출금 시 수수료 ${format(Math.round(10000 * s.withdrawFeeRate / 100))} P · 실수령 ${format(10000 - Math.round(10000 * s.withdrawFeeRate / 100))}원. 신용카드 등으로 충전한 포인트는 출금할 수 없습니다.</p></section>
+      <label class="switch"><input type="checkbox" name="rewardCashout" ${s.rewardCashout ? 'checked' : ''}><i></i>혜택 포인트(가입·추천·출석·이벤트) 현금 출금·선물 허용 — 끄면 쿠폰·상품권 구매 전용 (권장: 끔, 다계정 악용 방지)</label>
+      <p class="muted small">현재 10,000 P 출금 시 수수료 ${format(Math.round(10000 * s.withdrawFeeRate / 100))} P · 실수령 ${format(10000 - Math.round(10000 * s.withdrawFeeRate / 100))}원. 신용카드 등으로 충전한 포인트는 출금할 수 없습니다.${s.rewardCashout ? '' : ' 혜택 포인트도 쿠폰·상품권 구매에만 쓸 수 있습니다.'}</p></section>
     <section class="panel"><h2>포인트 충전</h2><div class="field-grid three">${field('chargeMinimum', '1회 최소 충전', '100 P 단위')}${field('chargeMaximum', '1회 최대 충전', '')}${field('dailyChargeLimit', '1인 하루 충전 한도', '결제 대기 포함')}</div>
       <label class="switch"><input type="checkbox" name="chargeEnabled" ${s.chargeEnabled ? 'checked' : ''}><i></i>포인트 충전 사용 (충전 포인트는 쿠폰·상품권 구매 전용)</label>
       <p class="muted small">운영 환경의 카드 결제는 PG 계약 후 연동합니다. 그 전에는 데모(모의 결제)에서만 충전됩니다.</p></section>
@@ -243,7 +247,8 @@ function settings(state) {
       ${field('payoutAutoLimit', '자동 승인 한도', '이 금액 이하는 심사 없이 바로 이체 · 0이면 모두 심사')}</div>
       <p class="muted small">${payoutNote(state)}</p></section>
     <section class="panel"><h2>적립 정책</h2><div class="field-grid three">${field('signupBonus', '회원가입 축하', '첫 교환 완료 시 지급')}${field('referralBonus', '추천 가입 보너스', '추천인·가입자 각각, 첫 교환 완료 시')}${field('attendancePoints', '출석체크', '하루 1회')}${field('attendanceBonus', '7일 연속 보너스', '7·14·21일째')}${field('giftMinimum', '최소 선물 금액', '회원 간 선물')}${field('dailyGiftLimit', '1인 하루 선물 한도', '보낸 선물 합계')}</div></section>
-    <section class="panel"><h2>서비스 상태</h2><label class="switch"><input type="checkbox" name="maintenance" ${s.maintenance ? 'checked' : ''}><i></i>점검 모드 (메인 상단에 점검 안내 표시)</label></section>
+    <section class="panel"><h2>서비스 상태</h2><label class="switch"><input type="checkbox" name="maintenance" ${s.maintenance ? 'checked' : ''}><i></i>점검 모드 (메인 상단에 점검 안내 표시)</label>
+      <label class="switch"><input type="checkbox" name="requireStaffTotp" ${s.requireStaffTotp !== false ? 'checked' : ''}><i></i>운영 모드에서 운영진(최고·웹하드 관리자) 2단계 인증 필수 (권장: 켬)</label></section>
     <div class="sticky-save"><button class="btn primary" type="submit">설정 저장 ${icon('check', 17)}</button>${state.server?.demo !== false ? `<button class="btn outline" type="button" data-action="reset-demo">${icon('refresh', 17)} 데모 데이터 초기화</button>` : ''}</div></form>`;
 }
 

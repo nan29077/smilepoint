@@ -1,6 +1,6 @@
 import { animals, banks, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=coin-1120';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=harden-1125';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -67,11 +67,14 @@ function convertGuide() {
 const confirmLabel = { pending: ['승인 대기', 'processing'], approved: ['확정 완료', 'complete'], rejected: ['승인 거절', 'rejected'] };
 export function confirmationTable(state, list, { showUser = false, actions = false, resend = false } = {}) {
   if (!list.length) return blank('확정 요청 내역이 없습니다.', 'check');
+  const viewerRole = state.accounts.find(a => a.id === state.session?.accountId)?.role;
+  const isAdmin = viewerRole === 'admin';
   return `<div class="table-scroll"><table><thead><tr><th>요청</th>${showUser ? '<th>회원</th>' : ''}<th>웹하드</th><th>요청 일시</th><th class="numeric">확정 포인트</th><th>상태</th><th>처리 일시</th>${actions ? '<th><span class="sr-only">처리</span></th>' : ''}</tr></thead><tbody>${list.map(item => {
     const [label, tone] = confirmLabel[item.status] ?? [item.status, 'plain'];
     const owner = state.accounts.find(a => a.id === item.userId);
-    return `<tr><td><strong>${escape(item.id)}</strong><small>${escape(item.member ?? '')}${item.reason ? ' · ' + escape(item.reason) : ''}${item.resent ? ` · 재전송 ${item.resent}회` : ''}</small></td>${showUser ? `<td>${escape(owner?.name ?? '—')}</td>` : ''}<td>${escape(state.partners.find(p => p.id === item.partner)?.name ?? item.partner)}</td><td>${showTime(item.date)}</td><td class="numeric">${format(item.points)} P</td><td>${pill(label, tone)}</td><td>${item.updated ? showTime(item.updated) : '—'}</td>
-      ${actions ? `<td>${item.status === 'pending' ? `<span class="row-actions">${action('승인', 'confirm-approve', `data-id="${escape(item.id)}"`, 'btn primary sm')}${action('거절', 'confirm-reject', `data-id="${escape(item.id)}"`, 'btn outline sm')}${resend ? action('재전송', 'confirm-resend', `data-id="${escape(item.id)}"`, 'text-btn') : ''}</span>` : ''}</td>` : ''}</tr>`;
+    const second = item.status === 'pending' && item.partnerApproved;
+    return `<tr><td><strong>${escape(item.id)}</strong><small>${escape(item.member ?? '')}${item.reason ? ' · ' + escape(item.reason) : ''}${item.resent ? ` · 재전송 ${item.resent}회` : ''}${second ? (viewerRole === 'user' ? ' · 운영팀 추가 확인 중' : ` · <b class="minus">2차 승인 대기: ${escape(item.review ?? '')}</b>`) : item.reviewedBy && viewerRole !== 'user' ? ' · 2차 승인 완료' : ''}</small></td>${showUser ? `<td>${escape(owner?.name ?? '—')}</td>` : ''}<td>${escape(state.partners.find(p => p.id === item.partner)?.name ?? item.partner)}</td><td>${showTime(item.date)}</td><td class="numeric">${format(item.points)} P</td><td>${pill(label, tone)}</td><td>${item.updated ? showTime(item.updated) : '—'}</td>
+      ${actions ? `<td>${item.status === 'pending' && second && !isAdmin ? '<small class="muted">운영팀 확인 중</small>' : item.status === 'pending' ? `<span class="row-actions">${action(second ? '2차 승인' : '승인', 'confirm-approve', `data-id="${escape(item.id)}"`, 'btn primary sm')}${action('거절', 'confirm-reject', `data-id="${escape(item.id)}"`, 'btn outline sm')}${resend ? action('재전송', 'confirm-resend', `data-id="${escape(item.id)}"`, 'text-btn') : ''}</span>` : ''}</td>` : ''}</tr>`;
   }).join('')}</tbody></table></div>`;
 }
 
@@ -99,7 +102,7 @@ function overview(state, me) {
     </div>${avatar(me, 'banner-avatar')}</section>
     ${bal.unconfirmed ? `<div class="notice-bar warn">${icon('clock', 18)}<span><b>미확정 포인트 ${format(bal.unconfirmed)} P</b> 웹하드에서 넘어온 포인트예요. 확정해야 출금·쇼핑에 사용할 수 있습니다.</span>${button('포인트 확정하기', '#app/user/exchange', 'btn primary sm', 'check')}</div>` : ''}
     <div class="card-grid metrics four">
-      ${metric('사용 가능', money(bal.available), 'wallet', bal.charged ? `출금 가능 ${format(bal.withdrawable)} P · 충전 ${format(bal.charged)} P` : '출금·쇼핑·선물에 사용', 0)}
+      ${metric('사용 가능', money(bal.available), 'wallet', bal.charged || bal.bonus || bal.locked ? `출금 가능 ${format(bal.withdrawable)} P · 쿠폰 전용 ${format(bal.charged + bal.bonus)} P${bal.locked ? ` · 출금 대기 ${format(bal.locked)} P` : ''}` : '출금·쇼핑·선물에 사용', 0)}
       ${metric('미확정', money(bal.unconfirmed + bal.confirming), 'clock', bal.confirming ? `웹하드 승인 대기 ${format(bal.confirming)} P` : '확정하면 사용 가능', 1)}
       ${metric('처리 중', money(bal.reserved), 'bank', '진행 중인 출금 신청', 2)}
       ${metric('이번 달 적립', money(monthIn), 'star', '교환·출석·이벤트 합계', 3, trend(thisWeek, prevWeek))}
@@ -180,9 +183,9 @@ function withdrawalPage(state, me) {
       <form class="stack" data-form="withdrawal"><label for="withdraw-amount">출금할 포인트</label>
         <div class="amount-field"><input id="withdraw-amount" name="amount" type="number" inputmode="numeric" required min="${state.settings.withdrawalMinimum}" max="${max}" step="1" placeholder="${format(state.settings.withdrawalMinimum)} 이상" data-rate="${rate}"><span>P</span></div>
         <div class="chips">${[10000, 30000, 50000].map(value => `<button type="button" class="chip" data-action="fill" data-target="withdraw-amount" data-value="${value}" ${value > max ? 'disabled' : ''}>${format(value)}</button>`).join('')}<button type="button" class="chip" data-action="fill" data-target="withdraw-amount" data-value="${max}" ${max < state.settings.withdrawalMinimum ? 'disabled' : ''}>전액</button></div>
-        <div class="form-summary"><div><span>출금 가능</span><strong>${money(bal.withdrawable)}</strong></div>${bal.charged ? `<div><span>충전 포인트 (출금 불가)</span><strong>${money(bal.charged)}</strong></div>` : ''}<div><span>오늘 남은 한도</span><strong>${money(limitLeft)}</strong></div><div><span>출금 수수료 (${percent(rate)})</span><strong id="withdraw-fee">0 P</strong></div><div class="total"><span>예상 실수령액</span><strong id="withdraw-net">0원</strong></div></div>
+        <div class="form-summary"><div><span>출금 가능</span><strong>${money(bal.withdrawable)}</strong></div>${bal.charged ? `<div><span>충전 포인트 (출금 불가)</span><strong>${money(bal.charged)}</strong></div>` : ''}${bal.bonus ? `<div><span>혜택 포인트 (쿠폰 전용)</span><strong>${money(bal.bonus)}</strong></div>` : ''}${bal.locked ? `<div><span>출금 대기 (확정 후 ${format(state.settings.withdrawHoldHours ?? 0)}시간)</span><strong>${money(bal.locked)}</strong></div>` : ''}<div><span>오늘 남은 한도</span><strong>${money(limitLeft)}</strong></div><div><span>출금 수수료 (${percent(rate)})</span><strong id="withdraw-fee">0 P</strong></div><div class="total"><span>예상 실수령액</span><strong id="withdraw-net">0원</strong></div></div>
         <button type="submit" class="btn primary block" ${max < state.settings.withdrawalMinimum ? 'disabled' : ''}>출금 신청 ${icon('arrow', 17)}</button>
-        <p class="muted small">최소 ${format(state.settings.withdrawalMinimum)} P · 수수료 ${percent(rate)}(부가세 포함) · 충전 포인트는 출금할 수 없어요 · ${api ? `${auto ? format(auto) + ' P 이하는 심사 없이, 그 외에는 ' : ''}승인 즉시 지급대행사를 통해 등록 계좌로 자동 이체` : '승인 후 다음 영업일 입금'} · 심사 대기 중에는 취소할 수 있어요.</p>
+        <p class="muted small">최소 ${format(state.settings.withdrawalMinimum)} P · 수수료 ${percent(rate)}(부가세 포함) · 충전 포인트${state.settings.rewardCashout ? '' : '·혜택 포인트(가입·추천·출석·이벤트)'}는 출금할 수 없어요 · ${api ? `${auto ? format(auto) + ' P 이하는 심사 없이, 그 외에는 ' : ''}승인 즉시 지급대행사를 통해 등록 계좌로 자동 이체` : '승인 후 다음 영업일 입금'} · 심사 대기 중에는 취소할 수 있어요.</p>
       </form></section>
     <div class="side-stack">
       <section class="panel bank-card"><span class="eyebrow">출금 계좌</span><h2>${escape(me.bank.bank)}</h2><p class="bank-number">${maskAccount(me.bank.number)}</p><p class="muted small">예금주 ${escape(me.bank.holder)} · ${pill('본인 확인 완료', 'complete')}</p>
@@ -242,7 +245,7 @@ function chargePage(state, me) {
 function shopPage(state, me) {
   const bal = balances(state, me.id);
   const owned = visibleTransactions(state, me).filter(row => row.type === 'coupon' && !row.coupon?.used).length;
-  return `<div class="shop-bar"><div><span>사용 가능</span><strong>${money(bal.available)}</strong></div>${bal.charged ? `<div><span>충전 포인트</span><strong>${money(bal.charged)}</strong></div>` : ''}<div><span>보유 쿠폰</span><strong>${owned}장</strong></div>${button('충전하기', '#app/user/charge', 'btn outline sm', 'card')}${button('쿠폰함', '#app/user/coupons', 'btn outline sm', 'ticket')}</div>
+  return `<div class="shop-bar"><div><span>사용 가능</span><strong>${money(bal.available)}</strong></div>${bal.charged ? `<div><span>충전 포인트</span><strong>${money(bal.charged)}</strong></div>` : ''}${bal.bonus ? `<div><span>혜택 포인트</span><strong>${money(bal.bonus)}</strong></div>` : ''}<div><span>보유 쿠폰</span><strong>${owned}장</strong></div>${button('충전하기', '#app/user/charge', 'btn outline sm', 'card')}${button('쿠폰함', '#app/user/coupons', 'btn outline sm', 'ticket')}</div>
     ${bal.unconfirmed ? `<div class="notice-bar warn">${icon('clock', 18)}<span>미확정 포인트 <b>${format(bal.unconfirmed)} P</b>는 확정해야 쇼핑에 사용할 수 있어요.</span>${button('확정하기', '#app/user/exchange', 'btn outline sm', 'check')}</div>` : ''}
     ${productCards(state)}`;
 }
@@ -299,8 +302,9 @@ function giftPage(state, me) {
   return `<div class="dash-grid two-one">
     <section class="panel"><div class="panel-head"><h2>포인트 선물하기</h2>${pill('수수료 무료', 'complete')}</div>
       <form class="stack" data-form="gift"><label for="gift-email">받는 분 이메일</label><input id="gift-email" name="email" type="email" required placeholder="friend@example.com">
-        <label for="gift-amount">선물할 포인트</label><div class="amount-field"><input id="gift-amount" name="amount" type="number" required min="${state.settings.giftMinimum}" max="${bal.available}" placeholder="${format(state.settings.giftMinimum)} 이상"><span>P</span></div>
-        <div class="chips">${[1000, 3000, 5000, 10000].map(v => `<button type="button" class="chip" data-action="fill" data-target="gift-amount" data-value="${v}" ${v > bal.available ? 'disabled' : ''}>${format(v)}</button>`).join('')}</div>
+        <label for="gift-amount">선물할 포인트</label><div class="amount-field"><input id="gift-amount" name="amount" type="number" required min="${state.settings.giftMinimum}" max="${bal.withdrawable}" placeholder="${format(state.settings.giftMinimum)} 이상"><span>P</span></div>
+        <div class="chips">${[1000, 3000, 5000, 10000].map(v => `<button type="button" class="chip" data-action="fill" data-target="gift-amount" data-value="${v}" ${v > bal.withdrawable ? 'disabled' : ''}>${format(v)}</button>`).join('')}</div>
+        <p class="muted small">선물 가능 ${format(bal.withdrawable)} P${bal.charged + bal.bonus ? ` · 충전·혜택 포인트 ${format(bal.charged + bal.bonus)} P는 선물할 수 없어요` : ''}${bal.locked ? ` · 출금 대기 ${format(bal.locked)} P` : ''}</p>
         <label for="gift-msg">메시지 <small class="muted">(선택, 40자)</small></label><input id="gift-msg" name="message" maxlength="40" placeholder="고마워요! 맛있는 거 사 먹어요 :)">
         <div class="form-summary"><div><span>사용 가능</span><strong>${money(bal.available)}</strong></div></div>
         <button class="btn primary" type="submit">선물 보내기 ${icon('send', 17)}</button>

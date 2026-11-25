@@ -54,6 +54,8 @@ export function randomChars(alphabet, length) {
 }
 export const randomDigits = length => randomChars('0123456789', length);
 export const newApiKey = () => 'sp_live_' + randomChars('0123456789abcdef', 32);
+// 웹훅 서명 전용 키 (API 키와 분리 — API 키가 바뀌거나 노출돼도 서명 키는 따로 관리)
+export const newWebhookSecret = () => 'whsec_' + randomChars('0123456789abcdef', 40);
 const clip = (value, max) => String(value ?? '').trim().slice(0, max);
 function seeded(seed) {
   let s = seed;
@@ -83,11 +85,11 @@ export function freshState(now = new Date()) {
   ];
   const state = {
     version: 2, seq: 1023,
-    settings: { ...feeDefaults, fee: 500, dailyWithdrawLimit: 500000, attendancePoints: 10, attendanceBonus: 50, signupBonus: 1000, referralBonus: 500, giftMinimum: 1000, dailyGiftLimit: 100000, maintenance: false, mockWebhardBalance: true, payoutMode: 'api', payoutAutoLimit: 0, ...chargeDefaults },
+    settings: { ...feeDefaults, rewardCashout: false, withdrawHoldHours: 0, requireStaffTotp: true, fee: 500, dailyWithdrawLimit: 500000, attendancePoints: 10, attendanceBonus: 50, signupBonus: 1000, referralBonus: 500, giftMinimum: 1000, dailyGiftLimit: 100000, maintenance: false, mockWebhardBalance: true, payoutMode: 'api', payoutAutoLimit: 0, ...chargeDefaults },
     session: null,
     // flow 'push': 웹하드 쪽에서 회원이 전환을 신청하면 수수료를 뺀 포인트가 API로 넘어온다 (미확정 → 확정 요청 → 웹하드 사용 승인)
     // demoAutoApprove: 데모에서 웹하드 서버의 자동 승인을 흉내 낸다 (그린파일은 담당자가 직접 승인하는 예시)
-    partners: partnerSeeds.map((item, i) => ({ ...item, apiKey: newApiKey(), webhook: `https://api.${item.id}.example.com/smilepoint/webhook`, ip: `203.0.113.${10 + i}`, dailyLimit: 1000000, reviewOver: 100000, flow: 'push', demoAutoApprove: item.id !== 'green' })),
+    partners: partnerSeeds.map((item, i) => ({ ...item, apiKey: newApiKey(), webhookSecret: newWebhookSecret(), creditLimit: 0, webhook: `https://api.${item.id}.example.com/smilepoint/webhook`, ip: `203.0.113.${10 + i}`, dailyLimit: 1000000, reviewOver: 100000, flow: 'push', demoAutoApprove: item.id !== 'green' })),
     products: productSeeds.map(item => ({ ...item, supplyPrice: defaultSupply(item.cost) })),
     announcements: announcementSeeds.map(item => ({ ...item })),
     accounts: [
@@ -338,15 +340,26 @@ export function changePassword(state, id, before, after) {
 export const direction = row => credits.has(row.type) || (row.type === 'adjust' && row.points > 0) ? 'in' : 'out';
 // available: 사용 가능 · pending: 적립 예정(보너스 대기 등) · reserved: 진행 중인 출금
 // unconfirmed: 웹하드에서 넘어온 미확정 포인트 · confirming: 확정 요청 후 웹하드 승인 대기
-// charged: 남은 충전 포인트(쿠폰·상품권 구매 전용) · withdrawable: 출금·선물 가능 = 사용 가능 − 남은 충전 포인트
+// charged: 남은 충전 포인트(쿠폰·상품권 구매 전용) · bonus: 남은 혜택 포인트(출석·이벤트·가입·추천 — 운영 설정에 따라 쿠폰 전용)
+// locked: 확정 직후 출금 대기 시간(운영 설정) 안에 있는 포인트 · withdrawable: 출금·선물 가능 = 사용 가능 − 충전 − 혜택 − 출금 대기
+export const bonusTypes = new Set(['attendance', 'reward']);
 export function balances(state, userId) {
-  const totals = { available: 0, pending: 0, reserved: 0, earned: 0, spent: 0, unconfirmed: 0, confirming: 0, charged: 0, withdrawable: 0 };
-  let chargeIn = 0, chargeUsed = 0;
+  const totals = { available: 0, pending: 0, reserved: 0, earned: 0, spent: 0, unconfirmed: 0, confirming: 0, charged: 0, bonus: 0, locked: 0, withdrawable: 0 };
+  const settings = state.settings ?? {};
+  const bonusOnly = settings.rewardCashout === false; // 혜택 포인트 현금 출금 막기 (기본: 막음)
+  const holdMs = Math.max(0, Number(settings.withdrawHoldHours) || 0) * 3600000;
+  const now = Date.now();
+  let chargeIn = 0, chargeUsed = 0, bonusIn = 0, bonusUsed = 0, recent = 0;
   for (const row of state.transactions) {
     if (row.userId !== userId) continue;
     const amount = Math.abs(row.points);
     if (direction(row) === 'in') {
-      if (row.status === 'complete') { totals.available += amount; totals.earned += amount; if (row.type === 'charge') chargeIn += amount; }
+      if (row.status === 'complete') {
+        totals.available += amount; totals.earned += amount;
+        if (row.type === 'charge') chargeIn += amount;
+        if (bonusOnly && bonusTypes.has(row.type)) bonusIn += amount;
+        if (holdMs && row.type === 'exchange' && !row.reversed && now - Date.parse(row.updated ?? row.date) < holdMs) recent += amount;
+      }
       if (row.status === 'pending' && row.type !== 'charge') totals.pending += amount; // 결제 진행 중인 충전은 적립 예정이 아니다
       if (row.status === 'held') totals.unconfirmed += amount;
       if (row.status === 'confirming') totals.confirming += amount;
@@ -354,12 +367,23 @@ export function balances(state, userId) {
       totals.available -= amount;
       if (row.status === 'complete') totals.spent += amount;
       else totals.reserved += amount; // 심사 대기·이체 중
-      if (row.type === 'coupon' && row.status === 'complete') chargeUsed += row.paid?.charge ?? 0;
+      if (row.type === 'coupon' && row.status === 'complete') { chargeUsed += row.paid?.charge ?? 0; bonusUsed += row.paid?.bonus ?? 0; }
     }
   }
   totals.charged = Math.max(0, chargeIn - chargeUsed);
-  totals.withdrawable = Math.max(0, totals.available - totals.charged);
+  totals.bonus = Math.max(0, Math.min(bonusIn - bonusUsed, totals.available - totals.charged));
+  totals.locked = Math.max(0, Math.min(recent, totals.available - totals.charged - totals.bonus));
+  totals.withdrawable = Math.max(0, totals.available - totals.charged - totals.bonus - totals.locked);
   return totals;
+}
+// 출금·선물 가능 포인트가 부족할 때 어떤 포인트 때문인지 알려 주는 문구
+export function cashoutBlockReason(bal, what = '출금') {
+  const parts = [];
+  if (bal.charged) parts.push(`충전 포인트 ${bal.charged.toLocaleString('ko-KR')} P`);
+  if (bal.bonus) parts.push(`혜택 포인트 ${bal.bonus.toLocaleString('ko-KR')} P`);
+  const lead = parts.length ? `${parts.join('와 ')}는 쿠폰·상품권 구매에만 쓸 수 있어요. ` : '';
+  const hold = bal.locked ? `방금 확정된 ${bal.locked.toLocaleString('ko-KR')} P는 출금 대기 시간이 지나면 ${what}할 수 있어요. ` : '';
+  return `${lead}${hold}${what} 가능 포인트는 ${bal.withdrawable.toLocaleString('ko-KR')} P입니다.`;
 }
 export function grade(state, userId) {
   const exchanged = state.transactions.filter(row => row.userId === userId && row.type === 'exchange' && row.status === 'complete' && !row.reversed).reduce((sum, row) => sum + row.points, 0);
@@ -592,11 +616,38 @@ const confirmationOf = (state, actorId, id) => {
   if (!item || !actor || !(actor.role === 'admin' || (actor.role === 'partner' && actor.partnerId === item.partner))) fail('확정 요청을 찾을 수 없습니다.', 404);
   return { actor, item };
 };
+// 아직 입금되지 않은 정산금 = 확정 승인(회수 제외)된 포인트 합계 − 입금 확인된 정산서 금액. 제휴사 신용 한도 판단에 쓴다.
+export function unsettledFor(state, partnerId) {
+  const approved = state.transactions.filter(row => row.type === 'exchange' && row.partner === partnerId && row.status === 'complete' && !row.reversed).reduce((sum, row) => sum + row.points, 0);
+  const paid = (state.statements ?? []).filter(item => item.partner === partnerId && item.status === 'paid').reduce((sum, item) => sum + item.points, 0);
+  return Math.max(0, approved - paid);
+}
+// 웹하드 전환 흐름의 사용 승인도 교환 신청과 같은 안전장치를 거친다: 고액 · 제휴사 일일 승인 한도 · 신용 한도(미입금 정산금)
+export function confirmReview(state, item) {
+  const partner = partnerOf(state, item.partner);
+  const reasons = [];
+  if (partner?.reviewOver > 0 && item.points > partner.reviewOver) reasons.push(`고액(${partner.reviewOver.toLocaleString('ko-KR')} P 초과)`);
+  if (partner?.dailyLimit > 0 && approvedToday(state, item.partner) + item.points > partner.dailyLimit) reasons.push('제휴사 일일 승인 한도 초과');
+  if (partner?.creditLimit > 0 && unsettledFor(state, item.partner) + item.points > partner.creditLimit) reasons.push(`신용 한도(미입금 정산금 ${partner.creditLimit.toLocaleString('ko-KR')}원) 초과`);
+  return reasons.join(' · ');
+}
 // 웹하드의 사용 승인: 승인 대기 포인트를 사용 가능 포인트로 바꾼다. 같은 요청을 다시 승인하면 결과만 돌려준다(멱등).
+// 웹하드가 승인해도 고액·한도 초과면 최고 관리자 2차 승인 후 반영한다 (item.partnerApproved · item.review).
 export function approveConfirm(state, actorId, id) {
   const { actor, item } = confirmationOf(state, actorId, id);
   if (item.status === 'approved') return item;
   if (item.status !== 'pending') fail('이미 거절된 확정 요청입니다.', 409);
+  if (actor.role === 'partner') {
+    if (item.partnerApproved) return item;
+    const review = confirmReview(state, item);
+    if (review) {
+      item.partnerApproved = { by: actorId, at: new Date().toISOString() };
+      item.review = review;
+      notify(state, 'admin', `2차 승인 필요: ${partnerOf(state, item.partner)?.name ?? ''} 포인트 확정 ${item.points.toLocaleString('ko-KR')} P (${review})`, 'app/admin/requests');
+      log(state, actorId, '포인트 확정 1차 승인', item.id, `${account(state, item.userId)?.name ?? ''} · ${item.points.toLocaleString('ko-KR')} P · ${review} → 최고 관리자 2차 승인 대기`);
+      return item;
+    }
+  }
   const now = new Date().toISOString();
   const owner = account(state, item.userId);
   const rows = item.rows.map(rowId => state.transactions.find(row => row.id === rowId)).filter(Boolean);
@@ -604,10 +655,10 @@ export function approveConfirm(state, actorId, id) {
     Object.assign(row, { status: 'complete', updated: now, handler: actorId });
     afterExchange(state, row, owner); // 첫 교환 보너스·추천 보너스·교환 이벤트
   }
-  Object.assign(item, { status: 'approved', updated: now, by: actorId });
+  Object.assign(item, { status: 'approved', updated: now, by: actorId, ...(item.partnerApproved && actor.role === 'admin' ? { reviewedBy: actorId } : {}) });
   const partner = partnerOf(state, item.partner);
   notify(state, item.userId, `${partner?.name ?? ''} 포인트 ${item.points.toLocaleString('ko-KR')} P가 확정되었어요. 이제 출금·쿠폰·상품권 구매에 사용할 수 있습니다.`, 'app/user/overview');
-  log(state, actorId, '포인트 확정 승인', item.id, `${owner?.name ?? ''} · ${partner?.name ?? ''} · ${item.points.toLocaleString('ko-KR')} P${actor.role === 'admin' ? ' · 운영팀 처리' : ''}`);
+  log(state, actorId, item.reviewedBy ? '포인트 확정 2차 승인' : '포인트 확정 승인', item.id, `${owner?.name ?? ''} · ${partner?.name ?? ''} · ${item.points.toLocaleString('ko-KR')} P${actor.role === 'admin' ? (item.reviewedBy ? ` · ${item.review}` : ' · 운영팀 처리') : ''}`);
   if (actor.role === 'admin') queueWebhook(state, item.partner, 'points.confirm_approved', { confirmationId: item.id, member: item.member, points: item.points, by: 'admin' });
   return item;
 }
@@ -659,7 +710,7 @@ export function simulateTransfer(state, userId, partnerId, amount) {
   return transferIn(state, partnerId, { transferId: 'DEMO-' + Date.now().toString(36) + randomChars('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 4), member: account(state, userId).links[partnerId].loginId, source: amount, points: amount / partner.divisor }).row;
 }
 // 데모: 자동 승인으로 설정된 웹하드의 사용 승인을 흉내 낸다 (실제로는 웹하드 서버가 승인 API를 호출).
-export const mockConfirmQueue = state => state.settings.mockWebhardBalance ? (state.confirmations ?? []).filter(item => item.status === 'pending' && partnerOf(state, item.partner)?.demoAutoApprove) : [];
+export const mockConfirmQueue = state => state.settings.mockWebhardBalance ? (state.confirmations ?? []).filter(item => item.status === 'pending' && !item.partnerApproved && partnerOf(state, item.partner)?.demoAutoApprove) : [];
 export function runMockConfirms(state) {
   const list = mockConfirmQueue(state);
   for (const item of list) {
@@ -881,14 +932,15 @@ export function resendConfirm(state, actorId, id) {
 export function approveConfirms(state, actorId, ids = []) {
   const list = [...new Set(Array.isArray(ids) ? ids : [])].slice(0, 200);
   if (!list.length) fail('승인할 요청을 선택해 주세요.');
-  let done = 0;
+  let done = 0, review = 0;
   for (const id of list) {
     const { item } = confirmationOf(state, actorId, id);
     if (item.status !== 'pending') continue;
     approveConfirm(state, actorId, id);
-    done++;
+    if (item.status === 'approved') done++;
+    else if (item.partnerApproved) review++;
   }
-  return { done };
+  return { done, review };
 }
 
 // ───────── 계좌·출금 ─────────
@@ -961,7 +1013,7 @@ export function withdraw(state, userId, amount) {
   if (!(amount >= state.settings.withdrawalMinimum)) fail(`최소 ${state.settings.withdrawalMinimum.toLocaleString('ko-KR')} P부터 출금할 수 있습니다.`);
   if (amount > bal.available) fail('사용 가능 포인트가 부족합니다.');
   // 신용카드 등으로 충전한 포인트는 현금으로 출금할 수 없다.
-  if (amount > bal.withdrawable) fail(`충전한 포인트는 출금할 수 없어요. 출금 가능 포인트는 ${bal.withdrawable.toLocaleString('ko-KR')} P입니다.`);
+  if (amount > bal.withdrawable) fail(cashoutBlockReason(bal, '출금'));
   if (amount <= fee) fail('출금액은 수수료보다 커야 합니다.');
   if (withdrawnToday(state, userId) + amount > state.settings.dailyWithdrawLimit) fail('일일 출금 한도를 초과했습니다.');
   const row = record(state, { userId, type: 'withdrawal', points: amount, fee, feeRate: feeRateFor(state, userId), status: 'pending', bank: target.bank.bank + ' ••••' + target.bank.number.slice(-4) });
@@ -1024,13 +1076,28 @@ const failedPayout = (state, id) => {
   if (row.payout.status !== 'failed') fail('이체 실패 상태인 출금만 처리할 수 있습니다.');
   return row;
 };
-export function retryPayout(state, adminId, id) {
+// check: 서버가 재시도 직전에 지급대행사에서 조회한 결과 { state: paid | failed | accepted | unknown, ref, error }.
+// 이미 송금됐으면 완료로, 처리 중이면 결과 대기로 바꾸고 다시 보내지 않는다. 조회가 안 되면 재시도를 막는다.
+export function retryPayout(state, adminId, id, check = null) {
   admin(state, adminId);
   const row = failedPayout(state, id);
+  if (check?.state === 'unknown') fail(`지급대행사에서 이체 여부를 확인하지 못해 재시도를 멈췄습니다. 잠시 뒤 다시 시도하거나 지급대행사 관리 화면에서 확인해 주세요. (${String(check.error ?? '').slice(0, 60)})`, 503);
+  if (check?.state === 'paid') {
+    Object.assign(row.payout, { status: 'sent' });
+    payoutResult(state, id, { ok: true, ref: check.ref, provider: row.payout.provider });
+    log(state, adminId, '이체 재시도 전 조회', row.id, '지급대행사 확인 결과 이미 송금 완료 → 재전송 없이 완료 처리');
+    return { ...row, retryOutcome: 'already_paid' };
+  }
+  if (check?.state === 'accepted') {
+    Object.assign(row.payout, { status: 'sent', sentAt: new Date().toISOString(), ...(check.ref ? { ref: String(check.ref).slice(0, 80) } : {}) });
+    delete row.payout.error;
+    log(state, adminId, '이체 재시도 전 조회', row.id, '지급대행사에서 처리 중 → 재전송 없이 결과 대기');
+    return { ...row, retryOutcome: 'in_progress' };
+  }
   Object.assign(row.payout, { status: 'queued', requestedAt: new Date().toISOString() });
   delete row.payout.error;
-  log(state, adminId, '이체 재시도', row.id, account(state, row.userId)?.name ?? '');
-  return row;
+  log(state, adminId, '이체 재시도', row.id, `${account(state, row.userId)?.name ?? ''}${check ? ' · 지급대행사 조회: 미송금 확인' : ''}`);
+  return { ...row, retryOutcome: 'requeued' };
 }
 // 이체가 실패한 출금을 반려하고 포인트를 돌려준다.
 export function refundPayout(state, adminId, id, reason) {
@@ -1078,13 +1145,15 @@ export function order(state, userId, productId, quantity = 1) {
   if (product.cost * quantity > bal.available) fail('사용 가능 포인트가 부족합니다.');
   product.stock -= quantity;
   const rows = [];
-  // 충전 포인트를 먼저 사용한다 (출금 가능한 포인트를 최대한 남긴다).
-  let chargeLeft = bal.charged;
+  // 충전 포인트 → 혜택 포인트 → 일반 포인트 순서로 사용한다 (출금 가능한 포인트를 최대한 남긴다).
+  let chargeLeft = bal.charged, bonusLeft = bal.bonus;
   for (let i = 0; i < quantity; i++) {
     const fromCharge = Math.min(chargeLeft, product.cost);
     chargeLeft -= fromCharge;
+    const fromBonus = Math.min(bonusLeft, product.cost - fromCharge);
+    bonusLeft -= fromBonus;
     rows.push(record(state, { userId, type: 'coupon', product: productId, points: product.cost, status: 'complete',
-      paid: { charge: fromCharge, point: product.cost - fromCharge }, supply: product.supplyPrice ?? null,
+      paid: { charge: fromCharge, bonus: fromBonus, point: product.cost - fromCharge - fromBonus }, supply: product.supplyPrice ?? null,
       coupon: { code: randomDigits(12), expires: new Date(Date.now() + 90 * day).toISOString(), used: false, revealed: false } }));
   }
   return rows;
@@ -1135,7 +1204,8 @@ export function gift(state, userId, email, amount, message = '') {
   if (!receiver || receiver.role !== 'user' || receiver.status !== 'active' || receiver.id === userId) fail('선물할 수 없는 이메일입니다. 받는 분의 가입 이메일을 확인해 주세요.');
   if (!state.transactions.some(row => row.userId === userId && row.type === 'exchange' && row.status === 'complete')) fail('포인트 교환을 1회 이상 완료(확정)한 뒤 선물할 수 있습니다.');
   if (!(amount >= state.settings.giftMinimum) || amount > balances(state, userId).available) fail(`선물은 ${state.settings.giftMinimum.toLocaleString('ko-KR')} P 이상, 사용 가능 포인트 이내로 보낼 수 있습니다.`);
-  if (amount > balances(state, userId).withdrawable) fail('충전한 포인트는 선물할 수 없어요. 쿠폰·상품권 구매에 사용해 주세요.');
+  const giftBal = balances(state, userId);
+  if (amount > giftBal.withdrawable) fail(cashoutBlockReason(giftBal, '선물'));
   if (giftedToday(state, userId) + amount > (state.settings.dailyGiftLimit ?? 100000)) fail('오늘 선물 한도를 넘었습니다.');
   const memo = String(message).trim().slice(0, 40);
   const row = record(state, { userId, type: 'gift_out', points: amount, status: 'complete', counterpart: receiver.id, memo });
@@ -1255,7 +1325,7 @@ export function setMemberStatus(state, adminId, userId, status) {
   target.status = status;
   log(state, adminId, status === 'active' ? '이용 정지 해제' : '이용 정지', userId, target.name);
 }
-export function updatePartner(state, adminId, partnerId, { divisor, min, active, dailyLimit, reviewOver, flow, demoAutoApprove, settleCycle, settleDue }) {
+export function updatePartner(state, adminId, partnerId, { divisor, min, active, dailyLimit, reviewOver, creditLimit, ip, flow, demoAutoApprove, settleCycle, settleDue }) {
   admin(state, adminId);
   const partner = partnerOf(state, partnerId) ?? fail('제휴사를 찾을 수 없습니다.');
   divisor = int(Number(divisor)); min = int(Number(min));
@@ -1263,9 +1333,11 @@ export function updatePartner(state, adminId, partnerId, { divisor, min, active,
   reviewOver = reviewOver === undefined ? partner.reviewOver : int(Number(reviewOver));
   if (!(divisor >= 1 && divisor <= 20)) fail('교환 비율은 1~20 사이로 입력해 주세요.');
   if (!(min >= divisor) || min % divisor || min > 10000000) fail('최소 금액은 교환 비율의 배수여야 합니다.');
-  if (!(dailyLimit >= 0 && dailyLimit <= 1e9) || !(reviewOver >= 0 && reviewOver <= 1e9)) fail('일일 승인 한도와 2차 승인 기준은 0 이상의 정수로 입력해 주세요. (0은 제한 없음)');
+  creditLimit = creditLimit === undefined || creditLimit === '' ? (partner.creditLimit ?? 0) : int(Number(creditLimit));
+  if (!(dailyLimit >= 0 && dailyLimit <= 1e9) || !(reviewOver >= 0 && reviewOver <= 1e9) || !(creditLimit >= 0 && creditLimit <= 1e10)) fail('일일 승인 한도, 2차 승인 기준, 신용 한도는 0 이상의 정수로 입력해 주세요. (0은 제한 없음)');
   const before = `${partner.divisor}:1 · 최소 ${partner.min}`;
-  Object.assign(partner, { divisor, min, active: !!active, dailyLimit, reviewOver });
+  Object.assign(partner, { divisor, min, active: !!active, dailyLimit, reviewOver, creditLimit });
+  if (ip !== undefined) partner.ip = parseIpList(ip);
   if (['push', 'pull'].includes(flow)) partner.flow = flow;
   if (demoAutoApprove !== undefined) partner.demoAutoApprove = !!demoAutoApprove;
   if (settleCycle !== undefined) {
@@ -1278,8 +1350,20 @@ export function updatePartner(state, adminId, partnerId, { divisor, min, active,
     if (!(due >= 0 && due <= 60)) fail('입금 기한은 기간 종료 후 0~60일 사이로 입력해 주세요.');
     partner.settleDue = due;
   }
-  log(state, adminId, '제휴사 정책 변경', partner.name, `${before} → ${divisor}:1 · 최소 ${min} · 일일 한도 ${dailyLimit || '없음'} · 2차 승인 ${reviewOver ? reviewOver + ' P 초과' : '없음'} · ${partner.flow === 'pull' ? '스마일 신청 방식' : '웹하드 전환 방식'} · ${active ? '운영' : '중지'}`);
+  log(state, adminId, '제휴사 정책 변경', partner.name, `${before} → ${divisor}:1 · 최소 ${min} · 일일 한도 ${dailyLimit || '없음'} · 2차 승인 ${reviewOver ? reviewOver + ' P 초과' : '없음'} · 신용 한도 ${creditLimit ? creditLimit + '원' : '없음'} · ${partner.flow === 'pull' ? '스마일 신청 방식' : '웹하드 전환 방식'} · ${active ? '운영' : '중지'}`);
 }
+// 제휴사 API 허용 IP: 쉼표·공백으로 여러 개 (최대 10개). 저장은 쉼표로 이어 붙인 문자열.
+export function parseIpList(text) {
+  const list = [...new Set(String(text ?? '').split(/[\s,]+/).map(item => item.trim()).filter(Boolean))];
+  if (list.length > 10) fail('허용 IP는 10개까지 등록할 수 있습니다.');
+  for (const item of list) if (!/^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]{2,39})$/i.test(item) || (item.includes('.') && item.split('.').some(n => Number(n) > 255))) fail(`허용 IP 형식이 올바르지 않습니다: ${item}`);
+  return list.join(',');
+}
+export const ipAllowed = (partner, address) => {
+  const list = String(partner?.ip ?? '').split(',').map(item => item.trim().toLowerCase()).filter(Boolean);
+  const plain = String(address ?? '').toLowerCase().replace(/^::ffff:/, '');
+  return !list.length || list.includes(plain);
+};
 const supplyOf = (value, cost) => {
   if (value === undefined || value === '' || value === null) return undefined;
   const supply = int(Number(value));
@@ -1298,6 +1382,13 @@ export function updateProduct(state, adminId, productId, { cost, stock, active, 
 export function updateSettings(state, adminId, input) {
   admin(state, adminId);
   const next = { ...state.settings };
+  if (input.withdrawHoldHours !== undefined && input.withdrawHoldHours !== '') {
+    const hours = int(Number(input.withdrawHoldHours));
+    if (!(hours >= 0 && hours <= 720)) fail('출금 대기 시간은 0~720시간 사이의 정수로 입력해 주세요.');
+    next.withdrawHoldHours = hours;
+  }
+  if (input.rewardCashout !== undefined) next.rewardCashout = !!input.rewardCashout;
+  if (input.requireStaffTotp !== undefined) next.requireStaffTotp = !!input.requireStaffTotp;
   for (const key of ['fee', 'withdrawalMinimum', 'dailyWithdrawLimit', 'attendancePoints', 'attendanceBonus', 'signupBonus', 'referralBonus', 'giftMinimum', 'dailyGiftLimit', 'payoutAutoLimit', 'chargeMinimum', 'chargeMaximum', 'dailyChargeLimit']) {
     if (input[key] === undefined || input[key] === '') continue;
     const value = int(Number(input[key]));
@@ -1365,7 +1456,8 @@ export function regenerateKey(state, actorId) {
   const viewer = account(state, actorId);
   const partner = viewer?.role === 'partner' ? partnerOf(state, viewer.partnerId) : fail('웹하드 관리자만 키를 재발급할 수 있습니다.');
   partner.apiKey = newApiKey();
-  log(state, actorId, 'API 키 재발급', partner.name, '이전 키 즉시 폐기');
+  partner.webhookSecret = newWebhookSecret();
+  log(state, actorId, 'API 키 재발급', partner.name, '이전 API 키·웹훅 서명 키 즉시 폐기');
   return partner.apiKey;
 }
 export function setWebhook(state, actorId, url) {
@@ -1461,7 +1553,7 @@ export function createPartner(state, adminId, { name, type, divisor, min, approv
   const colors = ['green', 'blue', 'peach', 'violet'];
   const id = 'w' + Date.now().toString(36);
   const partner = { id, name, initials: name[0], color: colors[state.partners.length % colors.length], type: String(type || '판매 적립').slice(0, 20), divisor, min, approval: String(approval || '평균 1일').slice(0, 20), active: false,
-    apiKey: newApiKey(), webhook: '', ip: '', dailyLimit: 1000000, reviewOver: 100000, flow: 'push', demoAutoApprove: false, settleCycle: 'monthly', settleDue: 10 };
+    apiKey: newApiKey(), webhookSecret: newWebhookSecret(), webhook: '', ip: '', dailyLimit: 1000000, reviewOver: 100000, creditLimit: 0, flow: 'push', demoAutoApprove: false, settleCycle: 'monthly', settleDue: 10 };
   state.partners.push(partner);
   log(state, adminId, '제휴사 등록', name, `${divisor}:1 · 최소 ${min} · 등록 직후 일시 중지 상태`);
   return partner;
@@ -1493,9 +1585,9 @@ export function publicStats(state) {
     members: state.accounts.filter(item => item.role === 'user' && item.status !== 'deleted').length,
   };
 }
-const publicPartner = ({ apiKey, webhook, ip, ...rest }) => rest;
+const publicPartner = ({ apiKey, webhookSecret, webhook, ip, ...rest }) => rest;
 // 최고 관리자 화면에도 API 키 전체는 내려보내지 않는다 (앞부분만 표시).
-const adminPartner = ({ apiKey, ...rest }) => ({ ...rest, apiKeyHint: String(apiKey ?? '').slice(0, 12) });
+const adminPartner = ({ apiKey, webhookSecret, ...rest }) => ({ ...rest, apiKeyHint: String(apiKey ?? '').slice(0, 12) });
 export const maskName = name => {
   const chars = [...String(name ?? '')];
   if (chars.length <= 1) return chars.join('') + '*';
@@ -1549,7 +1641,7 @@ export function snapshot(state, viewer) {
   const rows = state.transactions.filter(row => row.userId === viewer.id);
   const others = new Set(rows.map(row => row.counterpart).filter(Boolean));
   return { ...base, accounts: [privateAccount(viewer), ...state.accounts.filter(a => others.has(a.id)).map(brief)], transactions: rows.map(hideCode),
-    tickets: state.tickets.filter(item => item.userId === viewer.id), notifications: mine, confirmations: (state.confirmations ?? []).filter(item => item.userId === viewer.id), attendance: { [viewer.id]: state.attendance[viewer.id] ?? [] },
+    tickets: state.tickets.filter(item => item.userId === viewer.id), notifications: mine, confirmations: (state.confirmations ?? []).filter(item => item.userId === viewer.id).map(({ review, ...item }) => item), attendance: { [viewer.id]: state.attendance[viewer.id] ?? [] },
     available: Object.fromEntries(Object.keys(viewer.links ?? {}).map(id => [id, partnerAvailable(state, viewer.id, id)])) };
 }
 
@@ -1557,7 +1649,12 @@ export function snapshot(state, viewer) {
 export function queueWebhook(state, partnerId, event, data) {
   state.webhooks ??= [];
   state.webhooks.unshift({ id: 'W-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), partner: partnerId, event, data, status: 'queued', attempts: 0, date: new Date().toISOString() });
-  state.webhooks.length = Math.min(state.webhooks.length, 300);
+  // 처리가 끝난 기록은 최근 300건만 남기고, 아직 전송하지 못한(대기·재시도) 웹훅은 먼저 지우지 않는다.
+  // (전송을 꺼 둔 데모 환경에서 끝없이 쌓이지 않도록 대기 건도 최근 2,000건까지만 보관)
+  if (state.webhooks.length > 300) {
+    let done = 0, waiting = 0;
+    state.webhooks = state.webhooks.filter(hook => ['queued', 'retry'].includes(hook.status) ? ++waiting <= 2000 : ++done <= 300);
+  }
 }
 
 function uniqueReferral(state) {
@@ -1789,6 +1886,9 @@ export function normalize(state, demo = true) {
   state.settings.mockWebhardBalance ??= demo;
   state.settings.payoutMode ??= demo ? 'api' : 'manual';
   state.settings.payoutAutoLimit ??= 0;
+  state.settings.rewardCashout ??= false; // 혜택 포인트는 기본으로 쿠폰·상품권 전용
+  state.settings.withdrawHoldHours ??= 0;
+  state.settings.requireStaffTotp ??= true; // 운영 모드에서 운영진 2단계 인증 필수
   // 이전 버전(건당 고정 수수료) 데이터는 처음 한 번 새 출금 정책(수수료 5.5%, 최소 1만 P)으로 바꾼다.
   if (state.settings.withdrawFeeRate === undefined) Object.assign(state.settings, feeDefaults);
   state.settings = { ...feeDefaults, ...chargeDefaults, ...state.settings };
@@ -1802,7 +1902,7 @@ export function normalize(state, demo = true) {
   state.settlements ??= {};
   state.apiLogs ??= [];
   state.webhooks ??= [];
-  for (const partner of state.partners ?? []) { partner.dailyLimit ??= 1000000; partner.reviewOver ??= 100000; partner.flow ??= 'push'; partner.demoAutoApprove ??= !!demo && partner.id !== 'green'; partner.settleCycle ??= 'monthly'; partner.settleDue ??= 10; }
+  for (const partner of state.partners ?? []) { partner.dailyLimit ??= 1000000; partner.reviewOver ??= 100000; partner.creditLimit ??= 0; partner.webhookSecret ??= newWebhookSecret(); partner.flow ??= 'push'; partner.demoAutoApprove ??= !!demo && partner.id !== 'green'; partner.settleCycle ??= 'monthly'; partner.settleDue ??= 10; }
   for (const item of state.accounts ?? []) for (const link of Object.values(item.links ?? {})) link.verified ??= !!demo;
   for (const row of state.transactions ?? []) if (row.type === 'coupon' && row.coupon) row.coupon.revealed ??= true;
   return state;

@@ -1,4 +1,6 @@
 export const config = { name: '스마일 포인트', english: 'SMILE POINT', point: 'P', support: '1588-0000', hours: '평일 10:00 ~ 18:00' };
+// 사업자 정보 (전자상거래법상 화면 하단 표시 사항). 값을 채우면 하단에 자동으로 표시됩니다.
+export const business = { company: '', ceo: '', bizNo: '', mailOrderNo: '', address: '', email: 'help@smilepoint.kr', privacyOfficer: '', hosting: '' };
 
 export const partnerSeeds = [
   { id: 'green', name: '그린파일', initials: 'G', color: 'green', type: '판매 적립', divisor: 2, min: 2000, approval: '평균 2시간', active: true },

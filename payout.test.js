@@ -108,3 +108,39 @@ test('지급대행: 이체 거절은 실패로 남고 관리자가 반려하면 
   const notices = (await (await fetch(base + '/api/state', { headers: { cookie: admin.cookie } })).json()).state.notifications;
   assert.ok(notices.some(n => /반려한 출금/.test(n.text)));
 });
+
+test('지급대행: 응답 없음으로 실패한 출금은 재시도 전에 상태를 조회해 이중 송금을 막는다', async () => {
+  const user = await call('loginAs', { id: 'u1' });
+  const admin = await call('loginAs', { id: 'a1' });
+  reply = () => ({ code: 503, body: { message: '점검 중' } }); // 송금 여부를 알 수 없는 응답
+  const first = await call('withdraw', { amount: 10000 }, user.cookie);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const id = first.body.result.id;
+  await call('review', { id, status: 'complete' }, admin.cookie);
+  await until(async () => (await rowOf(admin.cookie, id)).payout.status === 'failed');
+  const posts = () => received.filter(r => r.method === 'POST' && r.url === '/v1/transfers' && r.body?.transferId === id).length;
+  assert.equal(posts(), 1);
+  // 실제로는 송금된 경우: 조회 결과가 완료면 다시 보내지 않고 완료 처리
+  reply = () => ({ code: 200, body: { status: 'COMPLETED', transferKey: 'TK-real' } });
+  const retried = await call('retryPayout', { id }, admin.cookie);
+  assert.equal(retried.status, 200);
+  assert.equal(retried.body.result.retryOutcome, 'already_paid');
+  assert.ok(received.some(r => r.method === 'GET' && r.url === `/v1/transfers/${id}`), '재시도 전에 상태 조회');
+  await sleep(300);
+  assert.equal(posts(), 1, '이체 요청을 다시 보내지 않는다');
+  const done = await rowOf(user.cookie, id);
+  assert.equal(done.status, 'complete');
+  // 조회도 안 되면 재시도를 막는다
+  reply = () => ({ code: 503, body: {} });
+  const id2 = (await call('withdraw', { amount: 11000 }, user.cookie)).body.result.id;
+  await call('review', { id: id2, status: 'complete' }, admin.cookie);
+  await until(async () => (await rowOf(admin.cookie, id2)).payout.status === 'failed');
+  const refused = await call('retryPayout', { id: id2 }, admin.cookie);
+  assert.equal(refused.status, 503);
+  assert.equal((await rowOf(admin.cookie, id2)).payout.status, 'failed');
+  // 조회 결과 미송금(실패)이면 다시 보낸다
+  reply = () => ({ code: 200, body: { status: 'FAILED' } });
+  assert.equal((await call('retryPayout', { id: id2 }, admin.cookie)).body.result.retryOutcome, 'requeued');
+  reply = () => ({ code: 200, body: { status: 'ACCEPTED', transferKey: 'TK-again' } });
+  await until(async () => received.filter(r => r.method === 'POST' && r.body?.transferId === id2).length === 2);
+});

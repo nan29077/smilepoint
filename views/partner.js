@@ -1,8 +1,8 @@
 import { escape, format, icon } from '../catalog.js';
-import { account, feePercent, kstDay, linkRequests, monthly, series, settlementStatus, visibleTransactions } from '../state.js';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=coin-1120';
-import { statementsPage } from './settle.js?v=coin-1120';
-import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=coin-1120';
+import { account, feePercent, kstDay, linkRequests, monthly, series, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=harden-1125';
+import { statementsPage } from './settle.js?v=harden-1125';
+import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=harden-1125';
 
 export const partnerMenu = [
   ['업무', [['overview', 'home', '자사 개요'], ['confirms', 'check', '포인트 확정 요청'], ['requests', 'exchange', '회원 연결·교환'], ['activity', 'file', '거래 내역'], ['members', 'users', '회원 현황']]],
@@ -115,10 +115,11 @@ function integration(state, me, partner, ui) {
     <div class="dash-grid two-one">
     <section class="panel"><div class="panel-head"><h2>API 키</h2>${pill('운영 키', 'complete')}</div>
       <div class="code-box wide"><code>${key}</code>${action(ui.reveal ? '숨기기' : '보기', 'ui', `data-key="reveal" data-value="${ui.reveal ? '' : '1'}"`, 'btn outline sm', 'eye')}${action('복사', 'copy', `data-value="${partner.apiKey}"`, 'btn outline sm', 'copy')}</div>
-      <p class="muted small">키는 서버 간 통신에만 사용하고 외부에 노출하지 마세요. 재발급하면 이전 키는 즉시 폐기됩니다.</p>
+      <p class="muted small">키는 서버 간 통신에만 사용하고 외부에 노출하지 마세요. 재발급하면 이전 API 키와 웹훅 서명 키가 함께 즉시 폐기됩니다.${partner.ip ? ` 허용 IP: <code>${escape(partner.ip)}</code>` : ''}</p>
       ${action('키 재발급', 'regen-key', '', 'btn outline sm', 'refresh')}
       <hr><form class="stack" data-form="webhook"><label for="webhook">웹훅 수신 URL</label><div class="inline-field"><input id="webhook" name="url" value="${escape(partner.webhook)}" required placeholder="https://"><button class="btn primary sm" type="submit">저장</button></div></form>
-      <div class="hook-actions">${action('웹훅 테스트 전송', 'test-webhook', '', 'btn outline sm', 'send')}<span class="muted small">서명 헤더 <code>X-SmilePoint-Signature: sha256=HMAC(API 키, 본문)</code></span></div></section>
+      <div class="stack" style="margin-top:12px"><label>웹훅 서명 키</label><div class="code-box wide"><code>${ui.reveal ? escape(partner.webhookSecret ?? '') : escape(String(partner.webhookSecret ?? '').slice(0, 10)) + '•'.repeat(16)}</code>${action('복사', 'copy', `data-value="${escape(partner.webhookSecret ?? '')}"`, 'btn outline sm', 'copy')}</div></div>
+      <div class="hook-actions">${action('웹훅 테스트 전송', 'test-webhook', '', 'btn outline sm', 'send')}<span class="muted small">헤더 <code>X-SmilePoint-Timestamp</code>(초) · <code>X-SmilePoint-Signature: sha256=HMAC(서명 키, 타임스탬프 + "." + 본문)</code> — 시각이 5분 넘게 차이 나면 버리세요</span></div></section>
     <section class="panel"><h2>API 명세</h2><ul class="endpoint-list">
       <li><b class="post">POST</b><code>/api/v1/transfers</code><small>포인트 전환 전송 · 본문 <code>{"transferId":"자사 거래번호","member":"회원 아이디","source":10000,"points":5000}</code> (source=회원 차감 포인트, points=수수료를 뺀 전환 포인트) · 같은 transferId는 한 번만 적립</small></li>
       <li><b class="get">GET</b><code>/api/v1/transfers?status=unconfirmed</code><small>전환 목록 (unconfirmed · confirming · confirmed · canceled) · <code>GET /api/v1/transfers/{transferId}</code> 단건</small></li>
@@ -146,8 +147,8 @@ function integration(state, me, partner, ui) {
 
 function policy(state, partner) {
   return `<div class="dash-grid two-one"><section class="panel"><div class="panel-head"><h2>${escape(partner.name)} 교환 정책</h2>${pill(partner.active ? '운영 중' : '일시 중지', partner.active ? 'complete' : 'rejected')}</div>
-    <div class="form-summary"><div><span>연동 방식</span><strong>${partner.flow === 'pull' ? '스마일 포인트에서 교환 신청 → 웹하드 승인' : '웹하드에서 전환 → 회원 확정 → 웹하드 사용 승인'}</strong></div><div><span>전환 수수료</span><strong>${feePercent(partner)}% (웹하드에서 차감 후 전송)</strong></div><div><span>교환 비율</span><strong>${partner.divisor} P → 1 스마일 P</strong></div><div><span>최소 신청 금액</span><strong>${format(partner.min)} P</strong></div><div><span>교환 대상</span><strong>${escape(partner.type)}</strong></div><div><span>안내 승인 시간</span><strong>${escape(partner.approval)}</strong></div><div><span>일일 승인 한도</span><strong>${partner.dailyLimit ? format(partner.dailyLimit) + ' 스마일 P' : '제한 없음'}</strong></div><div><span>2차 승인 기준</span><strong>${partner.reviewOver ? format(partner.reviewOver) + ' 스마일 P 초과' : '없음'}</strong></div><div><span>정산 기준</span><strong>사용 승인된 스마일 1 P = 1원 · 정산 주기는 계약에 따름</strong></div></div>
-    <p class="muted small">고액이거나 하루 승인 합계가 한도를 넘는 교환은 승인하면 스마일 포인트 운영팀의 2차 승인 후 적립됩니다.</p>
+    <div class="form-summary"><div><span>연동 방식</span><strong>${partner.flow === 'pull' ? '스마일 포인트에서 교환 신청 → 웹하드 승인' : '웹하드에서 전환 → 회원 확정 → 웹하드 사용 승인'}</strong></div><div><span>전환 수수료</span><strong>${feePercent(partner)}% (웹하드에서 차감 후 전송)</strong></div><div><span>교환 비율</span><strong>${partner.divisor} P → 1 스마일 P</strong></div><div><span>최소 신청 금액</span><strong>${format(partner.min)} P</strong></div><div><span>교환 대상</span><strong>${escape(partner.type)}</strong></div><div><span>안내 승인 시간</span><strong>${escape(partner.approval)}</strong></div><div><span>일일 승인 한도</span><strong>${partner.dailyLimit ? format(partner.dailyLimit) + ' 스마일 P' : '제한 없음'}</strong></div><div><span>2차 승인 기준</span><strong>${partner.reviewOver ? format(partner.reviewOver) + ' 스마일 P 초과' : '없음'}</strong></div><div><span>신용 한도 (미입금 정산금)</span><strong>${partner.creditLimit ? `${format(unsettledFor(state, partner.id))} / ${format(partner.creditLimit)}원` : '제한 없음'}</strong></div><div><span>정산 기준</span><strong>사용 승인된 스마일 1 P = 1원 · 정산 주기는 계약에 따름</strong></div></div>
+    <p class="muted small">고액이거나 하루 승인 합계가 한도를 넘는 교환·포인트 확정, 미입금 정산금이 신용 한도를 넘는 승인은 스마일 포인트 운영팀의 2차 승인 후 적립됩니다. 정산금이 입금되면 신용 한도가 다시 늘어납니다.</p>
     <p class="muted small">정책 변경은 계약 조건에 따라 최고 관리자가 반영합니다. 변경이 필요하면 운영팀(partner@smilepoint.kr)에 요청해 주세요.</p></section>
     <section class="panel"><h2>교환 예시</h2><ul class="fee-list">${[10000, 50000, 100000].map(v => `<li><span>${format(v)} P 교환</span><b>${format(Math.floor(v / partner.divisor))} 스마일 P</b></li>`).join('')}</ul></section></div>`;
 }

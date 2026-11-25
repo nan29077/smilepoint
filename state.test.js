@@ -81,8 +81,8 @@ test('출금: 수수료율(부가세 포함)·최소 금액, 충전 포인트 �
   S.update(state, 'a1', second.id, 'rejected', '계좌 확인 필요');
   assert.equal(S.balances(state, 'u1').available, before.available);
   assert.throws(() => S.withdraw(state, 'u1', 9999), /최소/);
-  assert.ok(before.charged > 0 && before.withdrawable === before.available - before.charged);
-  assert.throws(() => S.withdraw(state, 'u1', before.withdrawable + 1), /충전한 포인트/, '충전 포인트는 출금 불가');
+  assert.ok(before.charged > 0 && before.bonus > 0 && before.withdrawable === before.available - before.charged - before.bonus);
+  assert.throws(() => S.withdraw(state, 'u1', before.withdrawable + 1), /충전 포인트.*쿠폰·상품권 구매에만/, '충전·혜택 포인트는 출금 불가');
   state.settings.gradeFeeDiscount = true;
   assert.equal(S.withdraw(state, 'u1', 10000).fee, 440, '등급 할인을 켜면 실버 0.8배 (4.4%)');
   const signup = S.signup(state, { name: '새회원', email: 'n@test.com', password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true });
@@ -452,7 +452,7 @@ test('포인트 충전: 쿠폰 전용, 충전분부터 사용, 출금·선물 �
   const charged = S.balances(state, 'u2');
   assert.deepEqual([charged.available, charged.charged, charged.withdrawable], [before.available + 10000, 10000, before.withdrawable]);
   const [coupon] = S.order(state, 'u2', 'coffee');
-  assert.deepEqual(coupon.paid, { charge: 4500, point: 0 });
+  assert.deepEqual(coupon.paid, { charge: 4500, bonus: 0, point: 0 });
   assert.equal(coupon.supply, state.products.find(p => p.id === 'coffee').supplyPrice);
   assert.equal(S.balances(state, 'u2').charged, 5500);
   assert.throws(() => S.cancelCharge(state, 'a1', row.id, '요청'), /이미 사용한/);

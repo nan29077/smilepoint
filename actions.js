@@ -102,7 +102,7 @@ export const ops = {
   rejectConfirm: reviewer((s, a, p) => S.rejectConfirm(s, a.id, p.id, p.reason)),
 
   // 최고 관리자
-  retryPayout: admin((s, a, p) => S.retryPayout(s, a.id, p.id)),
+  retryPayout: admin((s, a, p, o) => S.retryPayout(s, a.id, p.id, o.payoutCheck ?? null)),
   refundPayout: admin((s, a, p) => S.refundPayout(s, a.id, p.id, p.reason)),
   completePayout: admin((s, a, p) => S.completePayoutManually(s, a.id, p.id)),
   cancelCharge: admin((s, a, p) => S.cancelCharge(s, a.id, p.id, p.reason)),
@@ -141,6 +141,8 @@ export const ops = {
  */
 const maintenanceBlocked = new Set(['exchange', 'requestConfirm', 'requestConfirmAll', 'simulateTransfer', 'charge', 'linkPartner', 'confirmLink', 'unlinkPartner', 'withdraw', 'setBank', 'confirmBank', 'order', 'cancelCoupon', 'attend', 'gift', 'cancel']);
 
+// 운영 모드에서 2단계 인증을 켜지 않은 운영진이 할 수 있는 일 (인증 설정과 계정 기본 관리만)
+const totpExempt = new Set(['logout', 'setupTotp', 'enableTotp', 'changePassword', 'updateProfile', 'setPhoto', 'readAll']);
 export function dispatch(state, actorId, op, payload = {}, options = {}) {
   const demo = options.demo ?? true;
   const spec = Object.hasOwn(ops, op) ? ops[op] : null;
@@ -151,6 +153,9 @@ export function dispatch(state, actorId, op, payload = {}, options = {}) {
     if (!actor) throw new S.AppError('로그인이 필요합니다.', 401);
     if (actor.status !== 'active') throw new S.AppError('이용이 정지된 계정입니다.', 403);
     if (spec.role && ![].concat(spec.role).includes(actor.role)) throw new S.AppError('이 기능을 사용할 권한이 없습니다.', 403);
+    if (!demo && (actor.role === 'admin' || actor.role === 'partner') && !actor.totp?.enabled && state.settings?.requireStaffTotp !== false && !totpExempt.has(op)) {
+      throw new S.AppError('보안을 위해 내 프로필에서 2단계 인증(인증 앱)을 먼저 켜 주세요. 운영 모드에서는 운영진 계정의 2단계 인증이 필수입니다.', 403, { need: 'totp' });
+    }
     // 점검 중에는 사용자의 거래성 기능을 막는다 (조회·프로필·로그아웃은 허용).
     if (state.settings?.maintenance && actor.role === 'user' && maintenanceBlocked.has(op)) throw new S.AppError('서비스 점검 중이라 잠시 이용할 수 없습니다. 점검이 끝난 뒤 다시 시도해 주세요.', 503);
   }
