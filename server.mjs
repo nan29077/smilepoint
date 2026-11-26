@@ -35,6 +35,8 @@ const sessionDays = 7;
 const staffSessionHours = Math.max(1, Number(env.STAFF_SESSION_HOURS) || 12); // 운영진(최고·웹하드 관리자) 로그인 유지 시간
 if (demo && !loopback) console.warn('\n[보안 경고] 외부에서 접속할 수 있는 주소에서 데모 모드가 켜져 있습니다. 누구나 테스트 계정(최고 관리자 포함)으로 로그인할 수 있습니다. 운영 전 DEMO_MODE=off로 바꾸세요.\n');
 const payout = createPayoutProvider(env, { demo }); // 실제 지급대행 | 모의(데모) | null(운영 모드에서 미설정)
+// 쿠폰 공급사(기프티콘 등) API 연동 여부. 연동 전 운영 모드에서는 쿠폰 구매를 막는다 (자체 생성 번호는 실제 매장에서 쓸 수 없음).
+const couponLive = false;
 
 // ───────── 비밀번호: scrypt ─────────
 S.security.hash = text => {
@@ -395,7 +397,7 @@ async function handlePartnerApi(request, response, url) {
       }
       if (request.method === 'POST' && parts.length === 5 && parts[4] === 'cancel') {
         if (!manager) return finish(409, { error: 'no_manager', message: '활성 담당자 계정이 없습니다.' });
-        return finish(200, { data: S.cancelTransfer(db, manager.id, decodeURIComponent(parts[3]), body.reason ?? '') });
+        return finish(200, { data: S.cancelTransfer(db, manager.id, decodeURIComponent(parts[3]), body.reason ?? '', partner.id) });
       }
     }
     // ── 정산서: 발행된 정산서 목록 (웹훅 settlement.issued 로도 전달)
@@ -614,7 +616,7 @@ async function handlePayoutWebhook(request, response) {
 // ───────── 서비스 API ─────────
 // 스냅샷의 프로필 사진은 주소로 바꿔 보낸다 (관리자 화면이 모든 회원 사진을 매번 받지 않도록).
 function view(viewer) {
-  const snap = S.snapshot(db, viewer);
+  const snap = S.snapshot(db, viewer, { demo });
   snap.accounts = snap.accounts.map(account => account.photo ? { ...account, photo: '', photoUrl: `./api/photo/${account.id}?v=${createHash('sha1').update(account.photo).digest('hex').slice(0, 10)}` } : account);
   return snap;
 }
@@ -645,7 +647,7 @@ async function deliverResetMail(account, link) {
 }
 function health() {
   return { ok: true, mode: 'server', demo, version: 2, oauth: Object.fromEntries(Object.keys(oauth).map(key => [key, !!oauth[key]])), webhooks: webhookDelivery, mail: !!env.MAIL_WEBHOOK_URL, bankVerify: !!env.BANK_VERIFY_URL,
-    payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, time: new Date().toISOString() };
+    payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, coupon: couponLive, time: new Date().toISOString() };
 }
 const sessionOps = { changePassword: 1, resetPassword: 1, setStaffStatus: 1, setMemberStatus: 1, resetWithToken: 1, deleteAccount: 1 };
 async function handleApi(request, response, url) {
@@ -656,6 +658,7 @@ async function handleApi(request, response, url) {
   if (url.pathname !== '/api/action' || request.method !== 'POST') return json(response, 404, { error: '찾을 수 없는 API입니다.' });
   if (request.headers['x-smilepoint'] !== '1' || !String(request.headers['content-type']).startsWith('application/json')) return json(response, 403, { error: '허용되지 않은 요청입니다.' });
   let backup = '';
+  let dupKey = '';
   try {
     const { op, payload: raw = {} } = await readBody(request);
     const payload = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -672,6 +675,7 @@ async function handleApi(request, response, url) {
       const key = `${viewer.id}:${op}:${createHash('sha1').update(JSON.stringify(payload)).digest('hex')}`;
       if (Date.now() - (recent.get(key) ?? 0) < 3000) return json(response, 409, { error: '같은 요청이 방금 처리되었습니다. 결과를 확인해 주세요.' });
       recent.set(key, Date.now());
+      dupKey = key; // 처리에 실패하면 지워서 바로 다시 시도할 수 있게 한다
     }
     if (op === 'updateSettings' && payload.payoutMode === 'api' && !payout) return json(response, 400, { error: '지급대행 API 키(PAYOUT_API_URL, PAYOUT_API_KEY)가 설정되지 않아 자동 이체를 켤 수 없습니다.' });
     // 이체 재시도 전에 지급대행사에 실제 송금 여부를 먼저 조회한다 (응답 없음 → 실제로는 송금된 경우 이중 송금 방지).
@@ -683,7 +687,7 @@ async function handleApi(request, response, url) {
     db.session = null;
     backup = JSON.stringify(db); // 처리 중 오류가 나면 이 시점으로 되돌린다 (백업~저장 사이에 await가 없어 다른 요청과 섞이지 않음)
     let result;
-    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck }); }
+    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive }); }
     catch (error) {
       if (op === 'login') for (const key of loginKeys) failed(key, key.startsWith('login-email') ? 15 * 60000 : 10 * 60000);
       if (['confirmLink', 'confirmBank', 'socialComplete'].includes(op)) failed(`code:${who}`);
@@ -725,6 +729,7 @@ async function handleApi(request, response, url) {
     const plain = typeof result === 'string' && ['resetPassword', 'regenerateKey'].includes(op) ? result : op === 'requestReset' ? result : clean(result);
     return json(response, 200, { result: plain, state: view(next) }, headers);
   } catch (error) {
+    if (dupKey) recent.delete(dupKey);
     if (backup) {
       if (error.keep) persist(); // 인증번호 오입력 횟수처럼 실패해도 남겨야 하는 변경
       else db = JSON.parse(backup);

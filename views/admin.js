@@ -1,10 +1,10 @@
 import { escape, format, grades, icon } from '../catalog.js';
 import { account, balances, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=harden-1125';
-import { pendingQueue, settlementTable } from './partner.js?v=harden-1125';
-import { slides } from './site.js?v=harden-1125';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=harden-1125';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=harden-1125';
+import { statementsPage } from './settle.js?v=fix-1126';
+import { pendingQueue, settlementTable } from './partner.js?v=fix-1126';
+import { slides } from './site.js?v=fix-1126';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=fix-1126';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=fix-1126';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -167,9 +167,9 @@ function partners(state) {
     <div class="card-grid partner-grid two">${state.partners.map(p => {
     const rows = state.transactions.filter(r => r.partner === p.id);
     const done = rows.filter(r => r.status === 'complete');
-    const manager = state.accounts.find(a => a.role === 'partner' && a.partnerId === p.id);
+    const manager = state.accounts.find(a => a.role === 'partner' && a.partnerId === p.id && a.status === 'active');
     return `<article class="partner-card admin"><div class="partner-top"><span class="partner-logo ${p.color}">${p.initials}</span>${pill(p.active ? '운영 중' : '일시 중지', p.active ? 'complete' : 'rejected')}</div>
-      <h3>${escape(p.name)}</h3><p class="muted small">${escape(p.type)} · 담당 ${manager ? escape(manager.name) : '미지정'}</p>
+      <h3>${escape(p.name)}</h3><p class="muted small">${escape(p.type)} · 담당 ${manager ? escape(manager.name) : '미지정'}</p>${manager ? '' : `<p class="small warn-text">${icon('alert', 14)} 활성 담당자 계정이 없으면 웹하드 서버의 승인·취소 API가 거부됩니다. 운영진 계정에서 담당자를 만들어 주세요.</p>`}
       <dl class="mini-dl"><div><dt>연동 방식</dt><dd>${p.flow === 'pull' ? '교환 신청' : '웹하드 전환'}</dd></div><div><dt>전환 수수료</dt><dd>${feePercent(p)}%</dd></div><div><dt>확정 대기</dt><dd>${(state.confirmations ?? []).filter(c => c.partner === p.id && c.status === 'pending').length}건</dd></div><div><dt>정산 주기</dt><dd>${escape((settleCycles[p.settleCycle ?? 'monthly'] ?? '').split(' (')[0])}</dd></div><div><dt>받을 정산금</dt><dd>${(() => { const r = receivables(state, p.id); return format(r.issued + r.unissued) + '원'; })()}</dd></div><div><dt>신용 한도</dt><dd>${p.creditLimit ? `${format(unsettledFor(state, p.id))} / ${format(p.creditLimit)}원` : '제한 없음'}</dd></div><div><dt>교환 비율</dt><dd>${p.divisor}:1</dd></div><div><dt>최소</dt><dd>${format(p.min)} P</dd></div><div><dt>대기</dt><dd>${rows.filter(r => r.status === 'pending').length}건</dd></div><div><dt>누적 적립</dt><dd>${format(done.filter(r => !r.reversed).reduce((s, r) => s + r.points, 0))} P</dd></div><div><dt>연결 회원</dt><dd>${state.accounts.filter(a => a.links?.[p.id]?.verified).length}명</dd></div><div><dt>승인 시간</dt><dd>${escape(p.approval)}</dd></div><div><dt>일일 한도</dt><dd>${p.dailyLimit ? format(p.dailyLimit) + ' P' : '없음'}</dd></div><div><dt>2차 승인</dt><dd>${p.reviewOver ? format(p.reviewOver) + ' P 초과' : '없음'}</dd></div></dl>
       <div class="partner-actions">${action('정책 수정', 'partner-edit', `data-id="${p.id}"`, 'btn outline sm', 'edit')}</div></article>`;
   }).join('')}</div>`;

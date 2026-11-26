@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=harden-1125';
-import { statementDetail } from './views/settle.js?v=harden-1125';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=harden-1125';
-import { legalBody } from './views/legal.js?v=harden-1125';
-import { hero, landing, legalPage, login, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=harden-1125';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=harden-1125';
-import { notificationList } from './views/user.js?v=harden-1125';
+import { memberDetail, partnerForm, productForm } from './views/admin.js?v=fix-1126';
+import { statementDetail } from './views/settle.js?v=fix-1126';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=fix-1126';
+import { legalBody } from './views/legal.js?v=fix-1126';
+import { hero, landing, legalPage, login, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=fix-1126';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=fix-1126';
+import { notificationList, shopLocked } from './views/user.js?v=fix-1126';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -277,7 +277,7 @@ function productDialog(id) {
   dialog(escape(item.name), `<div class="dialog-product">${productVisual(item)}</div>
     <div class="form-summary"><div><span>브랜드</span><strong>${escape(item.brand)}</strong></div><div><span>상품 포인트</span><strong>${money(item.cost)}</strong></div><div><span>유효기간</span><strong>구매일로부터 90일</strong></div><div><span>남은 수량</span><strong>${format(item.stock)}개</strong></div>${isUser ? `<div><span>사용 가능</span><strong>${money(available)}</strong></div>` : ''}</div>
     ${isUser ? `<form class="stack" data-form="purchase" data-id="${item.id}"><label for="qty">수량</label><div class="qty"><button type="button" class="icon-btn" data-action="qty" data-value="-1" aria-label="수량 줄이기">${icon('minus', 18)}</button><input id="qty" name="qty" type="number" min="1" max="5" value="1" data-cost="${item.cost}"><button type="button" class="icon-btn" data-action="qty" data-value="1" aria-label="수량 늘리기">${icon('plus', 18)}</button><span class="qty-total" id="qty-total">${format(item.cost)} P</span></div>
-      <button class="btn primary block" type="submit" ${soldOut || available < item.cost ? 'disabled' : ''}>${soldOut ? '품절' : available < item.cost ? '포인트가 부족해요' : '포인트로 구매'} ${icon('gift', 17)}</button></form>
+      <button class="btn primary block" type="submit" ${soldOut || available < item.cost || shopLocked(state) ? 'disabled' : ''}>${shopLocked(state) ? '쿠폰 발행 연동 준비 중' : soldOut ? '품절' : available < item.cost ? '포인트가 부족해요' : '포인트로 구매'} ${icon('gift', 17)}</button></form>
       <p class="muted small">${(() => { const b = S.balances(state, viewer.id); const first = [b.charged ? `충전 포인트 ${format(b.charged)} P` : '', b.bonus ? `혜택 포인트 ${format(b.bonus)} P` : ''].filter(Boolean).join(', '); return first ? `${first}가 먼저 사용됩니다. ` : ''; })()}구매한 쿠폰은 쿠폰함에서 바코드로 사용할 수 있습니다. 개발 중인 데모로 실제 매장에서는 사용할 수 없습니다.</p>`
       : `<a class="btn primary block" href="#app/user/shop" data-action="close">로그인하고 구매하기</a>`}`);
 }
@@ -301,7 +301,7 @@ function transactionDialog(id) {
     ${failedPayout ? `<p class="muted small">지급대행사에서 이 거래번호(<b>${row.id}</b>)의 이체 여부를 먼저 확인하세요. 재시도는 같은 거래번호로 요청합니다.</p><label for="reject-reason" class="small-label">반려 사유 <small class="muted">(반려 시 필수 · 포인트가 복원됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 계좌 정보 오류로 이체 불가">
       <div class="dialog-actions"><button class="btn primary" type="button" data-action="payout-retry" data-id="${row.id}">이체 재시도</button><button class="btn outline" type="button" data-action="payout-manual" data-id="${row.id}">수동 지급 완료</button><button class="btn danger" type="button" data-action="payout-refund" data-id="${row.id}">반려·포인트 복원</button></div>` : ''}
     ${userConfirm ? `<div class="dialog-actions"><button class="btn primary" type="button" data-action="confirm" data-id="${row.partner}">${icon('check', 16)}포인트 확정하기</button></div>` : ''}
-    ${cancelable ? `<details class="danger-zone"><summary>전환 취소</summary><p class="muted small">아직 확정하지 않은 이 전환(웹하드 거래번호 <b>${escape(row.transferId)}</b>)의 미확정 포인트를 취소합니다. 웹하드에서 회원 포인트를 복원해 주세요.</p><label for="cancel-reason" class="small-label">취소 사유</label><input id="cancel-reason" maxlength="100" placeholder="예: 판매 취소"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="transfer-cancel" data-id="${escape(row.transferId)}">전환 취소</button></div></details>` : ''}
+    ${cancelable ? `<details class="danger-zone"><summary>전환 취소</summary><p class="muted small">아직 확정하지 않은 이 전환(웹하드 거래번호 <b>${escape(row.transferId)}</b>)의 미확정 포인트를 취소합니다. 웹하드에서 회원 포인트를 복원해 주세요.</p><label for="cancel-reason" class="small-label">취소 사유</label><input id="cancel-reason" maxlength="100" placeholder="예: 판매 취소"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="transfer-cancel" data-id="${escape(row.transferId)}" data-key="${escape(row.partner)}">전환 취소</button></div></details>` : ''}
     ${chargeCancel ? `<details class="danger-zone"><summary>충전 취소</summary><p class="muted small">사용하지 않은 충전 포인트만 취소할 수 있습니다. 카드 결제 취소는 PG 관리자 화면에서 함께 진행하세요.</p><label for="charge-reason" class="small-label">취소 사유</label><input id="charge-reason" maxlength="100" placeholder="예: 회원 요청 결제 취소"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="charge-cancel" data-id="${row.id}">충전 취소</button></div></details>` : ''}
     ${couponCancel ? `<label for="reject-reason" class="small-label">취소 사유 <small class="muted">(회원에게 안내됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 공급사 품절로 발행 불가"><div class="dialog-actions"><button class="btn danger" type="button" data-action="coupon-cancel-confirm" data-id="${row.id}">주문 취소·환불</button></div>` : ''}
     ${options.some(([s]) => s === 'rejected') ? `<label for="reject-reason" class="small-label">반려 사유 <small class="muted">(반려 시 필수)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 판매 포인트 정산 보류">` : ''}
@@ -400,7 +400,7 @@ async function onAction(event) {
     case 'confirm-reject':
       dialog('확정 요청 거절', `<form class="stack" data-form="confirm-reject" data-id="${escape(id)}"><p class="muted">거절하면 포인트가 회원의 미확정 포인트로 돌아갑니다.</p><label for="cr-reason">거절 사유</label><input id="cr-reason" name="reason" required maxlength="100" placeholder="회원에게 안내되는 사유입니다"><button class="btn danger" type="submit">거절하기</button></form>`, 'narrow');
       break;
-    case 'transfer-cancel': await act('cancelTransfer', { transferId: id, reason: document.getElementById('cancel-reason')?.value ?? '' }); refresh('미확정 포인트 전환을 취소했습니다. 회원에게 알림을 보냈어요.'); break;
+    case 'transfer-cancel': await act('cancelTransfer', { transferId: id, partnerId: key, reason: document.getElementById('cancel-reason')?.value ?? '' }); refresh('미확정 포인트 전환을 취소했습니다. 회원에게 알림을 보냈어요.'); break;
     case 'charge-cancel': await act('cancelCharge', { id, reason: document.getElementById('charge-reason')?.value ?? '' }); refresh('충전을 취소했습니다. PG 결제 취소도 진행해 주세요.'); break;
     case 'link': linkDialog(id); break;
     case 'unlink':

@@ -53,7 +53,11 @@ export const ops = {
   setBank: user((s, a, p, o) => demoOnly(S.setBank(s, a.id, p), o)),
   confirmBank: user((s, a, p) => S.confirmBank(s, a.id, p.code)),
   cancelBankRequest: user((s, a) => S.cancelBankRequest(s, a.id)),
-  order: user((s, a, p) => S.order(s, a.id, p.productId, p.quantity).map(row => ({ ...row, coupon: { ...row.coupon, code: '' } }))),
+  // 쿠폰 발행: 데모는 자체 번호로 흐름만 보여 준다. 운영은 쿠폰 공급사 API 연동 후에만 판매한다.
+  order: user((s, a, p, o) => {
+    if (!o.demo && !o.coupon) throw new S.AppError('모바일 쿠폰 발행 연동을 준비 중입니다. 연동이 끝나면 구매할 수 있습니다.', 503);
+    return S.order(s, a.id, p.productId, p.quantity).map(row => ({ ...row, coupon: { ...row.coupon, code: '' } }));
+  }),
   revealCoupon: user((s, a, p) => S.revealCoupon(s, a.id, p.id)),
   setCouponUsed: user((s, a, p) => S.setCouponUsed(s, a.id, p.id, !!p.used)),
   cancelCoupon: { role: ['user', 'admin'], run: (s, a, p) => S.cancelCoupon(s, a.id, p.id, p.reason) },
@@ -85,7 +89,7 @@ export const ops = {
   confirmSettlement: partner((s, a, p) => S.confirmSettlement(s, a.partnerId, p.date, p, a.id)),
   // 화면에서 직접 전환을 등록할 때 (보통은 API POST /api/v1/transfers 로 들어온다)
   partnerTransfer: partner((s, a, p) => S.transferIn(s, a.partnerId, { transferId: p.transferId, member: p.member, source: p.source, points: p.points, memo: p.memo })),
-  cancelTransfer: reviewer((s, a, p) => S.cancelTransfer(s, a.id, p.transferId, p.reason)),
+  cancelTransfer: reviewer((s, a, p) => S.cancelTransfer(s, a.id, p.transferId, p.reason, p.partnerId)),
   // 포인트 확정 요청 승인·거절 (웹하드 관리자, 또는 웹하드 연동 장애 시 최고 관리자)
   approveConfirm: reviewer((s, a, p) => S.approveConfirm(s, a.id, p.id)),
   approveConfirms: reviewer((s, a, p) => S.approveConfirms(s, a.id, p.ids)),

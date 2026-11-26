@@ -1,6 +1,6 @@
 import { animals, banks, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=harden-1125';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=fix-1126';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -24,6 +24,8 @@ export const userDescriptions = {
 
 const unlinkedNote = '<p class="muted small">웹하드 아이디를 입력하면 해당 웹하드로 인증번호가 전송됩니다. 웹하드에서 받은 번호를 입력해야 연결이 완료되고, 연결된 계정으로만 웹하드 포인트를 넘겨받을 수 있습니다.</p>';
 const demoMode = state => state.server?.demo !== false;
+// 운영 모드에서 쿠폰 공급사 연동 전이면 구매를 막는다 (서버도 같은 기준으로 막음)
+export const shopLocked = state => !demoMode(state) && !state.server?.coupon;
 
 function partnerExchangeCards(state, me) {
   const demo = demoMode(state);
@@ -247,6 +249,7 @@ function shopPage(state, me) {
   const owned = visibleTransactions(state, me).filter(row => row.type === 'coupon' && !row.coupon?.used).length;
   return `<div class="shop-bar"><div><span>사용 가능</span><strong>${money(bal.available)}</strong></div>${bal.charged ? `<div><span>충전 포인트</span><strong>${money(bal.charged)}</strong></div>` : ''}${bal.bonus ? `<div><span>혜택 포인트</span><strong>${money(bal.bonus)}</strong></div>` : ''}<div><span>보유 쿠폰</span><strong>${owned}장</strong></div>${button('충전하기', '#app/user/charge', 'btn outline sm', 'card')}${button('쿠폰함', '#app/user/coupons', 'btn outline sm', 'ticket')}</div>
     ${bal.unconfirmed ? `<div class="notice-bar warn">${icon('clock', 18)}<span>미확정 포인트 <b>${format(bal.unconfirmed)} P</b>는 확정해야 쇼핑에 사용할 수 있어요.</span>${button('확정하기', '#app/user/exchange', 'btn outline sm', 'check')}</div>` : ''}
+    ${shopLocked(state) ? `<div class="notice-bar warn">${icon('alert', 18)}<span>모바일 쿠폰 발행 연동을 준비 중입니다. 연동이 끝나면 바로 구매할 수 있어요.</span></div>` : ''}
     ${productCards(state)}`;
 }
 

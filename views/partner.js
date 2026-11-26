@@ -1,8 +1,8 @@
 import { escape, format, icon } from '../catalog.js';
 import { account, feePercent, kstDay, linkRequests, monthly, series, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=harden-1125';
-import { statementsPage } from './settle.js?v=harden-1125';
-import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=harden-1125';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=fix-1126';
+import { statementsPage } from './settle.js?v=fix-1126';
+import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=fix-1126';
 
 export const partnerMenu = [
   ['업무', [['overview', 'home', '자사 개요'], ['confirms', 'check', '포인트 확정 요청'], ['requests', 'exchange', '회원 연결·교환'], ['activity', 'file', '거래 내역'], ['members', 'users', '회원 현황']]],
@@ -105,7 +105,10 @@ export function settlementTable(state, partners, days, { canConfirm = false } = 
 }
 
 function integration(state, me, partner, ui) {
-  const key = ui.reveal ? partner.apiKey : partner.apiKey.slice(0, 12) + '•'.repeat(16) + partner.apiKey.slice(-4);
+  // 운영 모드에서 2단계 인증을 켜기 전에는 서버가 키를 보내지 않는다 (keyLocked).
+  const locked = !!partner.keyLocked;
+  if (locked) ui = { ...ui, reveal: '' };
+  const key = locked ? escape(partner.apiKeyHint ?? '') + '•'.repeat(16) : ui.reveal ? partner.apiKey : partner.apiKey.slice(0, 12) + '•'.repeat(16) + partner.apiKey.slice(-4);
   const logs = (state.apiLogs ?? []).filter(item => item.partner === partner.id).slice(0, 15);
   const hooks = (state.webhooks ?? []).filter(item => item.partner === partner.id).slice(0, 8);
   const live = state.server?.mode === 'server';
@@ -114,11 +117,12 @@ function integration(state, me, partner, ui) {
   return `<div class="notice-bar ${live ? 'ok' : ''}">${icon(live ? 'check' : 'alert', 18)}<span>${live ? `<b>서버 연결됨</b> 아래 API는 지금 이 서버(${escape(globalThis.location?.host ?? '')})에서 실제로 호출할 수 있습니다.` : '<b>데모 모드</b> 브라우저 저장소로 동작 중입니다. <code>npm run dev</code>로 서버를 실행하면 실제 API와 웹훅이 동작합니다.'}</span></div>
     <div class="dash-grid two-one">
     <section class="panel"><div class="panel-head"><h2>API 키</h2>${pill('운영 키', 'complete')}</div>
-      <div class="code-box wide"><code>${key}</code>${action(ui.reveal ? '숨기기' : '보기', 'ui', `data-key="reveal" data-value="${ui.reveal ? '' : '1'}"`, 'btn outline sm', 'eye')}${action('복사', 'copy', `data-value="${partner.apiKey}"`, 'btn outline sm', 'copy')}</div>
+      <div class="code-box wide"><code>${key}</code>${locked ? '' : action(ui.reveal ? '숨기기' : '보기', 'ui', `data-key="reveal" data-value="${ui.reveal ? '' : '1'}"`, 'btn outline sm', 'eye') + action('복사', 'copy', `data-value="${partner.apiKey}"`, 'btn outline sm', 'copy')}</div>
+      ${locked ? `<p class="small warn-text">${icon('lock', 14)} 2단계 인증을 켜면 API 키와 웹훅 서명 키를 보고 복사할 수 있습니다. <a href="#app/partner/profile">인증 설정하기</a></p>` : ''}
       <p class="muted small">키는 서버 간 통신에만 사용하고 외부에 노출하지 마세요. 재발급하면 이전 API 키와 웹훅 서명 키가 함께 즉시 폐기됩니다.${partner.ip ? ` 허용 IP: <code>${escape(partner.ip)}</code>` : ''}</p>
       ${action('키 재발급', 'regen-key', '', 'btn outline sm', 'refresh')}
       <hr><form class="stack" data-form="webhook"><label for="webhook">웹훅 수신 URL</label><div class="inline-field"><input id="webhook" name="url" value="${escape(partner.webhook)}" required placeholder="https://"><button class="btn primary sm" type="submit">저장</button></div></form>
-      <div class="stack" style="margin-top:12px"><label>웹훅 서명 키</label><div class="code-box wide"><code>${ui.reveal ? escape(partner.webhookSecret ?? '') : escape(String(partner.webhookSecret ?? '').slice(0, 10)) + '•'.repeat(16)}</code>${action('복사', 'copy', `data-value="${escape(partner.webhookSecret ?? '')}"`, 'btn outline sm', 'copy')}</div></div>
+      <div class="stack" style="margin-top:12px"><label>웹훅 서명 키</label><div class="code-box wide"><code>${locked ? 'whsec_' + '•'.repeat(16) : ui.reveal ? escape(partner.webhookSecret ?? '') : escape(String(partner.webhookSecret ?? '').slice(0, 10)) + '•'.repeat(16)}</code>${locked ? '' : action('복사', 'copy', `data-value="${escape(partner.webhookSecret ?? '')}"`, 'btn outline sm', 'copy')}</div></div>
       <div class="hook-actions">${action('웹훅 테스트 전송', 'test-webhook', '', 'btn outline sm', 'send')}<span class="muted small">헤더 <code>X-SmilePoint-Timestamp</code>(초) · <code>X-SmilePoint-Signature: sha256=HMAC(서명 키, 타임스탬프 + "." + 본문)</code> — 시각이 5분 넘게 차이 나면 버리세요</span></div></section>
     <section class="panel"><h2>API 명세</h2><ul class="endpoint-list">
       <li><b class="post">POST</b><code>/api/v1/transfers</code><small>포인트 전환 전송 · 본문 <code>{"transferId":"자사 거래번호","member":"회원 아이디","source":10000,"points":5000}</code> (source=회원 차감 포인트, points=수수료를 뺀 전환 포인트) · 같은 transferId는 한 번만 적립</small></li>
