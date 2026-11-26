@@ -1,17 +1,18 @@
 import { clean, dispatch } from './actions.js';
-import { config, escape, format, icon, providers, socialMark } from './catalog.js';
+import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=fix-1126';
-import { statementDetail } from './views/settle.js?v=fix-1126';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=fix-1126';
-import { legalBody } from './views/legal.js?v=fix-1126';
-import { hero, landing, legalPage, login, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=fix-1126';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=fix-1126';
-import { notificationList, shopLocked } from './views/user.js?v=fix-1126';
+import { memberDetail, partnerForm, productForm } from './views/admin.js?v=ux-1126c';
+import { statementDetail } from './views/settle.js?v=ux-1126c';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=ux-1126c';
+import { legalBody } from './views/legal.js?v=ux-1126c';
+import { hero, landing, legalPage, login, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=ux-1126c';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=ux-1126c';
+import { notificationList, shopLocked } from './views/user.js?v=ux-1126c';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
 const toast = document.querySelector('#toast');
+toast?.addEventListener('click', () => { toast.hidden = true; }); // 알림 띠는 눌러서 바로 닫을 수 있다
 const landingIds = new Set(['partners', 'withdraw', 'shop', 'guide', 'support']);
 let state = S.load();
 let server = { mode: 'demo', demo: true, oauth: {} };
@@ -34,7 +35,18 @@ async function api(path, body) {
   if (!response.ok) throw Object.assign(new Error(data.error || data.message || '요청을 처리하지 못했습니다.'), { status: response.status, need: data.need });
   return data;
 }
-const publicOps = new Set(['login', 'loginAs', 'socialDemo', 'socialComplete', 'signup', 'requestReset', 'resetWithToken', 'logout']);
+const publicOps = new Set(['login', 'loginAs', 'socialDemo', 'socialComplete', 'signup', 'requestReset', 'resetWithToken', 'verifyEmail', 'logout']);
+// 이메일 인증 링크(#verify/토큰) 처리: 한 번만 확인하고 내 지갑(또는 로그인)으로 이동한다.
+let verifyToken = '';
+async function runVerify(token) {
+  if (verifyToken === token) return;
+  verifyToken = token;
+  let message = '이메일 인증이 완료되었습니다. 이제 출금과 선물을 이용할 수 있어요.', tone = '';
+  try { await act('verifyEmail', { token }); } catch (error) { message = error.message; tone = 'error'; }
+  const me = S.current(state);
+  location.hash = me ? `app/${me.role}/overview` : 'login';
+  notify(message, tone);
+}
 async function act(op, payload = {}) {
   if (live()) {
     let data;
@@ -113,6 +125,7 @@ function getRoute() {
   if (section === 'signup') return { view: 'signup' };
   if (section === 'terms' || section === 'privacy') return { view: 'legal', page: section };
   if (section === 'reset' && /^[\w-]{16,}$/.test(role ?? '')) return { view: 'reset', token: role };
+  if (section === 'verify' && /^[\w-]{16,}$/.test(role ?? '')) return { view: 'verify', token: role };
   return { view: 'landing', anchor: landingIds.has(section) ? section : '' };
 }
 
@@ -146,9 +159,11 @@ function render(keepScroll = false) {
   else if (route.view === 'signup') app.innerHTML = signup(state);
   else if (route.view === 'legal') app.innerHTML = legalPage(state, route.page);
   else if (route.view === 'reset') app.innerHTML = resetPage(state, route.token);
+  else if (route.view === 'verify') { app.innerHTML = `<main id="main" class="auth-page"><section class="container"><h1 class="sr-only">이메일 인증</h1><p class="muted" style="text-align:center;padding:80px 0">이메일 인증을 확인하고 있어요…</p></section></main>`; runVerify(route.token); }
   else if (!keepScroll || previous?.view !== 'landing') { app.innerHTML = landing(state, slideIndex); startSlides(); }
   else app.innerHTML = landing(state, slideIndex);
   if (route.view !== 'landing') clearInterval(slideTimer);
+  stackTables(app);
 
   if (focusKey) {
     const input = app.querySelector(`[data-ui="${focusKey}"]`);
@@ -168,10 +183,27 @@ function notify(message, tone = '') {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 4200);
 }
 
+// 모바일(760px 이하)에서 표를 카드형 목록으로 보여 주기 위해 각 칸에 머리글 이름을 붙인다 (CSS가 data-label을 표시).
+function stackTables(root) {
+  for (const table of root.querySelectorAll('.table-scroll table:not(.card-table)')) {
+    const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    if (!heads.length) continue;
+    const main = heads.findIndex(text => text);
+    for (const tr of table.querySelectorAll('tbody tr')) {
+      [...tr.children].forEach((cell, i) => {
+        if (cell.colSpan > 1) { cell.dataset.wide = ''; return; }
+        cell.dataset.label = heads[i] ?? '';
+        if (i === main) cell.dataset.main = '';
+      });
+    }
+    table.classList.add('card-table');
+  }
+}
 function dialog(title, body, css = '') {
   modal.className = css;
   modal.innerHTML = `<div class="dialog-inner"><div class="panel-head"><h2 id="dialog-title">${title}</h2><button type="button" class="icon-btn" data-action="close" aria-label="닫기">${icon('close', 21)}</button></div>${body}</div>`;
   modal.setAttribute('aria-labelledby', 'dialog-title');
+  stackTables(modal);
   if (!modal.open) modal.showModal();
   modal.querySelector('input:not([type=hidden]):not([disabled]), textarea')?.focus();
 }
@@ -477,6 +509,13 @@ async function onAction(event) {
       refresh(`출석 완료! ${result.points} P 적립 · ${result.count}일 연속 출석 🎉`, 'celebrate');
       break;
     }
+    case 'verify-email': {
+      const sent = await act('requestEmailVerify');
+      const link = sent?.link ?? (sent?.token && !sent?.sent ? `${location.origin}${location.pathname}#verify/${sent.token}` : '');
+      if (link) dialog('이메일 인증 링크 (데모)', `<p class="muted">데모 환경이라 메일 대신 링크를 바로 보여 드립니다. 운영 환경에서는 가입한 이메일로 발송됩니다.</p><a class="btn primary block" href="${escape(link.slice(link.indexOf('#')))}" data-action="close">이메일 인증하기</a>`);
+      else notify('인증 메일을 보냈습니다. 메일함(스팸함 포함)을 확인해 주세요.');
+      break;
+    }
     case 'copy':
       navigator.clipboard?.writeText(value).then(() => notify('복사했습니다.'), () => notify('복사하지 못했습니다. 직접 선택해 주세요.'));
       break;
@@ -659,7 +698,7 @@ async function submitForm(form, kind) {
       case 'signup': {
         const account = await act('signup', { ...data, terms: checked('terms'), privacy: checked('privacy'), age: checked('age'), marketing: checked('marketing') });
         const bonus = state.settings.signupBonus + (data.referral ? state.settings.referralBonus : 0);
-        afterLogin(account, bonus ? `가입을 축하해요! 첫 포인트 교환을 마치면 ${format(bonus)} P를 드려요. 🎉` : '가입을 축하해요! 🎉');
+        afterLogin(account, bonus ? `가입을 축하해요! ${bonusWhen(state.settings)} ${format(bonus)} P를 드려요. 🎉` : '가입을 축하해요! 🎉');
         break;
       }
       case 'social-demo': {

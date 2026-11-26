@@ -1,4 +1,4 @@
-import { animals, announcementSeeds, bankCodes, banks, grades, partnerSeeds, productSeeds, testPassword, ticketCategories } from './catalog.js';
+import { animals, announcementSeeds, bankCodes, banks, bonusWhen, grades, partnerSeeds, productSeeds, testPassword, ticketCategories } from './catalog.js';
 
 export const storageKey = 'smilepoint-demo-v2';
 export const types = {
@@ -85,7 +85,7 @@ export function freshState(now = new Date()) {
   ];
   const state = {
     version: 2, seq: 1023,
-    settings: { ...feeDefaults, rewardCashout: false, withdrawHoldHours: 0, requireStaffTotp: true, fee: 500, dailyWithdrawLimit: 500000, attendancePoints: 10, attendanceBonus: 50, signupBonus: 1000, referralBonus: 500, giftMinimum: 1000, dailyGiftLimit: 100000, maintenance: false, mockWebhardBalance: true, payoutMode: 'api', payoutAutoLimit: 0, ...chargeDefaults },
+    settings: { ...feeDefaults, rewardCashout: false, withdrawHoldHours: 0, requireStaffTotp: true, fee: 500, dailyWithdrawLimit: 500000, attendancePoints: 10, attendanceBonus: 50, signupBonus: 1000, referralBonus: 500, bonusMinExchange: 10000, referralMonthlyCap: 10, giftMinimum: 1000, dailyGiftLimit: 100000, maintenance: false, mockWebhardBalance: true, payoutMode: 'api', payoutAutoLimit: 0, ...chargeDefaults },
     session: null,
     // flow 'push': 웹하드 쪽에서 회원이 전환을 신청하면 수수료를 뺀 포인트가 API로 넘어온다 (미확정 → 확정 요청 → 웹하드 사용 승인)
     // demoAutoApprove: 데모에서 웹하드 서버의 자동 승인을 흉내 낸다 (그린파일은 담당자가 직접 승인하는 예시)
@@ -189,6 +189,7 @@ export function freshState(now = new Date()) {
     const closed = statementPeriods(state, 'cloud', 8).filter(period => !period.current && period.live.count);
     if (closed.length) issueStatement(state, 'a1', 'cloud', closed[closed.length - 1].from);
   } catch { /* 샘플이 없으면 건너뛴다 */ }
+  state.mailQueue = []; // 샘플 알림은 메일로 보내지 않는다
   return state;
 }
 
@@ -264,18 +265,19 @@ export function signup(state, input, now = new Date()) {
     provider: input.provider || 'email', status: 'active', createdAt: now.toISOString(), referral: uniqueReferral(state),
     password: input.provider && input.provider !== 'email' ? '' : security.hash(input.password), avatar: Math.floor(Math.random() * animals.length), photo: '',
     bank: null, links: {}, notify: { email: true, sms: false, marketing: !!input.marketing }, ...(referrer ? { referredBy: referrer.id, referralPaid: false } : {}),
+    emailVerified: false, // 이메일 소유 확인 전 (인증 메일의 링크를 누르면 true)
     consent: { terms: now.toISOString(), privacy: now.toISOString(), marketing: input.marketing ? now.toISOString() : null },
   };
   state.accounts.push(created);
-  // 가입·추천 보너스는 '적립 예정'으로 두었다가 첫 포인트 교환이 완료되면 지급한다 (다계정 가입으로 쿠폰을 뽑아 가는 악용 방지).
+  // 가입·추천 보너스는 '적립 예정'으로 두었다가 교환 누적이 기준 금액(bonusMinExchange) 이상이 되면 지급한다 (다계정 가입으로 쿠폰을 뽑아 가는 악용 방지).
   const held = (points, memo) => points > 0 && record(state, { userId: created.id, type: 'reward', points, status: 'pending', memo, hold: 'first-exchange' });
   held(state.settings.signupBonus, '회원가입 축하 포인트');
   if (referrer) {
     held(state.settings.referralBonus, '추천인 코드 입력 보너스');
-    notify(state, referrer.id, `${name}님이 추천 코드로 가입했어요. 첫 포인트 교환이 완료되면 ${state.settings.referralBonus} P를 드려요.`, 'app/user/gift');
+    notify(state, referrer.id, `${name}님이 추천 코드로 가입했어요. 친구가 ${bonusWhen(state.settings)} ${state.settings.referralBonus} P를 드려요.`, 'app/user/gift');
   }
   const bonus = state.settings.signupBonus + (referrer ? state.settings.referralBonus : 0);
-  notify(state, created.id, bonus > 0 ? `가입을 환영합니다! 첫 포인트 교환이 완료되면 ${bonus.toLocaleString('ko-KR')} P를 드려요.` : '가입을 환영합니다!', 'app/user/overview');
+  notify(state, created.id, bonus > 0 ? `가입을 환영합니다! ${bonusWhen(state.settings)} ${bonus.toLocaleString('ko-KR')} P를 드려요.` : '가입을 환영합니다!', 'app/user/overview');
   notify(state, 'admin', `신규 회원 가입: ${name}`, 'app/admin/members');
   startSession(state, created, created.provider);
   return created;
@@ -417,6 +419,16 @@ const partnerOf = (state, id) => state.partners.find(item => item.id === id);
 
 export function notify(state, to, text, link = '', date = new Date().toISOString()) {
   state.notifications.unshift({ id: 'N-' + (state.notifications.length + 1) + '-' + Date.parse(date).toString(36), to, text, link, date, read: false });
+  queueMail(state, to, text, link, date);
+}
+// 이메일 알림 대기열: 회원이 이메일 알림을 켜 두었으면 서버(server.mjs)가 메일 발송 서비스(MAIL_WEBHOOK_URL)로 보낸다.
+// 발송 설정이 없으면 서버가 대기열을 비우고 앱 안 알림만 남는다. 브라우저 데모에서는 쓰지 않는다.
+function queueMail(state, to, text, link, date) {
+  const target = (state.accounts ?? []).find(item => item.id === to);
+  if (!target || target.role !== 'user' || target.status !== 'active' || target.notify?.email === false || !target.email || target.email.endsWith('.invalid')) return;
+  state.mailQueue ??= [];
+  state.mailQueue.push({ id: 'M-' + Date.parse(date).toString(36) + Math.random().toString(36).slice(2, 6), to: target.email, name: target.name, text, link, date });
+  if (state.mailQueue.length > 500) state.mailQueue.splice(0, state.mailQueue.length - 500);
 }
 export function notificationsFor(state, viewer) {
   if (!viewer) return [];
@@ -807,7 +819,7 @@ export function statementPeriods(state, partnerId, count = 8) {
     const live = statementTotals(state, partnerId, period.from, period.to);
     const record = activeStatement(state, partnerId, period.from) ?? null;
     const current = period.to >= today;
-    if (current || live.count || record) list.push({ ...period, cycle, current, live, record, changed: !!record && (record.points !== live.points || record.count !== live.count) });
+    if (current || live.count || record) list.push({ ...period, cycle, current, live, record, changed: !!record && ((record.gross ?? record.points) !== live.points || record.count !== live.count) });
     period = periodOf(cycle, dayAdd(period.from, -1));
   }
   return list;
@@ -815,13 +827,14 @@ export function statementPeriods(state, partnerId, count = 8) {
 // 받을 돈: 발행했지만 입금 전 + 기간이 끝났지만 아직 발행 전 + 진행 중인 기간 누적
 export function receivables(state, partnerId) {
   const ids = partnerId ? [partnerId] : state.partners.map(p => p.id);
-  const out = { issued: 0, unissued: 0, current: 0, paidThisMonth: 0 };
+  const out = { issued: 0, unissued: 0, current: 0, paidThisMonth: 0, carry: 0 };
   const month = kstDay().slice(0, 7);
   for (const id of ids) {
     for (const period of statementPeriods(state, id, 12)) {
       if (period.current) out.current += period.live.points;
       else if (!period.record) out.unissued += period.live.points;
     }
+    out.carry += pendingAdjust(state, id);
     for (const item of (state.statements ?? []).filter(s => s.partner === id)) {
       if (item.status === 'issued') out.issued += item.points;
       if (item.status === 'paid' && kstDay(item.paidAt).slice(0, 7) === month) out.paidThisMonth += item.paidAmount ?? item.points;
@@ -845,12 +858,66 @@ export function issueStatement(state, adminId, partnerId, from) {
   const id = state.statements.some(s => s.id === base) ? `${base}-${state.statements.filter(s => s.id.startsWith(base)).length + 1}` : base;
   const now = new Date().toISOString();
   const due = dayAdd(period.to, partner.settleDue ?? 10);
-  const record = { id, partner: partnerId, cycle, ...period, ...totals, status: 'issued', issuedAt: now, issuedBy: adminId, due };
+  // 이전에 입금 끝난 정산서에서 회수된 교환이 있으면 이번 정산 금액에서 차감한다 (정산 금액보다 크면 남은 금액은 다음으로 넘김).
+  const deductions = applyAdjust(state, partnerId, id, totals.points);
+  const deduct = deductions.reduce((sum, item) => sum + item.points, 0);
+  const points = totals.points - deduct;
+  const record = { id, partner: partnerId, cycle, ...period, ...totals, gross: totals.points, deduct, points, ...(deduct ? { deductions: deductions.map(item => ({ exchangeId: item.exchangeId, statementId: item.statementId, points: item.points })) } : {}), status: 'issued', issuedAt: now, issuedBy: adminId, due };
   state.statements.unshift(record);
-  notify(state, 'partner:' + partnerId, `${period.from} ~ ${period.to} 정산서가 발행되었습니다. 정산 금액 ${totals.points.toLocaleString('ko-KR')}원 · 입금 기한 ${due}`, 'app/partner/statements');
-  queueWebhook(state, partnerId, 'settlement.issued', { statementId: id, from: period.from, to: period.to, count: totals.count, amount: totals.points, source: totals.source, due });
-  log(state, adminId, '정산서 발행', partner.name, `${period.from}~${period.to} · ${totals.count}건 · ${totals.points.toLocaleString('ko-KR')}원 · 기한 ${due}`);
+  const note = deduct ? ` (승인 ${totals.points.toLocaleString('ko-KR')}원 − 회수 차감 ${deduct.toLocaleString('ko-KR')}원)` : '';
+  notify(state, 'partner:' + partnerId, `${period.from} ~ ${period.to} 정산서가 발행되었습니다. 정산 금액 ${points.toLocaleString('ko-KR')}원${note} · 입금 기한 ${due}`, 'app/partner/statements');
+  queueWebhook(state, partnerId, 'settlement.issued', { statementId: id, from: period.from, to: period.to, count: totals.count, amount: points, gross: totals.points, deduct, source: totals.source, due });
+  log(state, adminId, '정산서 발행', partner.name, `${period.from}~${period.to} · ${totals.count}건 · ${points.toLocaleString('ko-KR')}원${note} · 기한 ${due}`);
   return record;
+}
+// ───────── 정산 조정: 발행된 정산서에 포함된 교환이 회수된 경우 ─────────
+// 아직 차감하지 않은 조정 금액 합계
+export const pendingAdjust = (state, partnerId) => (state.settleAdjust ?? []).filter(item => item.partner === partnerId && !item.applied).reduce((sum, item) => sum + item.points, 0);
+// 대기 중인 조정을 먼저 생긴 순서로 room(정산 금액) 안에서 차감한다. 일부만 들어가면 나눠서 남은 금액은 다음 정산서로 넘긴다.
+function applyAdjust(state, partnerId, statementId, room) {
+  state.settleAdjust ??= [];
+  const used = [];
+  for (const item of state.settleAdjust.filter(entry => entry.partner === partnerId && !entry.applied)) {
+    if (room <= 0) break;
+    const take = Math.min(item.points, room);
+    if (take < item.points) state.settleAdjust.push({ ...item, id: item.id + '-' + (state.settleAdjust.length + 1), points: item.points - take });
+    Object.assign(item, { points: take, applied: statementId });
+    room -= take;
+    used.push(item);
+  }
+  return used;
+}
+// 교환 회수 시 호출: 입금 전 정산서는 금액을 다시 계산하고, 입금 끝난 정산서라면 다음 정산서에서 차감하도록 기록한다.
+function settleReversal(state, row, actorId) {
+  const day = kstDay(row.updated ?? row.date);
+  const item = (state.statements ?? []).find(entry => entry.partner === row.partner && entry.status !== 'canceled' && entry.from <= day && day <= entry.to);
+  if (!item) return null;
+  state.settleAdjust ??= [];
+  const name = partnerOf(state, row.partner)?.name ?? row.partner;
+  const at = new Date().toISOString();
+  const amount = row.points.toLocaleString('ko-KR');
+  if (item.status === 'issued') {
+    const before = item.points;
+    const totals = statementTotals(state, row.partner, item.from, item.to);
+    let deduct = item.deduct ?? 0;
+    if (deduct > totals.points) {
+      // 차감할 금액이 새 정산 금액보다 크면 넘치는 만큼 다음 정산서로 돌려보낸다.
+      state.settleAdjust.push({ id: `ADJ-${item.id}-back-${state.settleAdjust.length + 1}`, partner: row.partner, exchangeId: '', statementId: item.id, points: deduct - totals.points, at, by: actorId, note: '차감 이월' });
+      deduct = totals.points;
+    }
+    Object.assign(item, { count: totals.count, source: totals.source, gross: totals.points, deduct, points: totals.points - deduct });
+    item.adjustments = [...(item.adjustments ?? []), { at, by: actorId, exchangeId: row.id, points: -row.points }];
+    delete item.ack; // 금액이 바뀌었으니 웹하드가 다시 확인한다
+    notify(state, 'partner:' + row.partner, `${item.from} ~ ${item.to} 정산서에 포함된 교환 ${amount}원이 회수되어 정산 금액이 ${before.toLocaleString('ko-KR')}원 → ${item.points.toLocaleString('ko-KR')}원으로 조정되었습니다.`, 'app/partner/statements');
+    queueWebhook(state, row.partner, 'settlement.adjusted', { statementId: item.id, before, amount: item.points, exchangeId: row.id, reason: 'exchange.reversed' });
+    log(state, actorId, '정산서 금액 조정', name, `${item.from}~${item.to} · ${before.toLocaleString('ko-KR')}원 → ${item.points.toLocaleString('ko-KR')}원 (교환 ${row.id} 회수)`);
+    return { statement: item.id, mode: 'recalculated' };
+  }
+  state.settleAdjust.push({ id: 'ADJ-' + row.id, partner: row.partner, exchangeId: row.id, statementId: item.id, points: row.points, at, by: actorId });
+  notify(state, 'partner:' + row.partner, `입금 완료된 ${item.from} ~ ${item.to} 정산서에 포함된 교환 ${amount}원이 회수되었습니다. 다음 정산서에서 차감됩니다.`, 'app/partner/statements');
+  notify(state, 'admin', `${name} 입금 완료 정산서(${item.from}~${item.to})에 포함된 교환 ${amount}원이 회수되어 다음 정산서에서 차감합니다.`, 'app/admin/statements');
+  log(state, actorId, '정산 차감 예정', name, `${item.from}~${item.to} 정산서 · 교환 ${row.id} ${amount}원`);
+  return { statement: item.id, mode: 'carried' };
 }
 const statementOf = (state, id) => (state.statements ?? []).find(item => item.id === id) ?? fail('정산서를 찾을 수 없습니다.', 404);
 export function markStatementPaid(state, adminId, id, { amount, memo = '' } = {}) {
@@ -874,6 +941,7 @@ export function cancelStatement(state, adminId, id, reason) {
   reason = clip(reason, 100);
   if (!reason) fail('취소 사유를 입력해 주세요.');
   Object.assign(item, { status: 'canceled', canceledAt: new Date().toISOString(), canceledBy: adminId, reason });
+  for (const entry of state.settleAdjust ?? []) if (entry.applied === item.id) delete entry.applied; // 차감했던 조정은 다음 정산서로 돌아간다
   notify(state, 'partner:' + item.partner, `${item.from} ~ ${item.to} 정산서가 취소되었습니다. 사유: ${reason}`, 'app/partner/statements');
   queueWebhook(state, item.partner, 'settlement.canceled', { statementId: item.id, reason });
   log(state, adminId, '정산서 취소', partnerOf(state, item.partner)?.name ?? item.partner, `${item.from}~${item.to} · ${reason}`);
@@ -1317,6 +1385,7 @@ export function reverseExchange(state, actorId, id, reason) {
   record(state, { userId: row.userId, type: 'reversal', points: row.points, status: 'complete', ref: row.id, partner: row.partner, memo: reason, handler: actorId });
   notify(state, row.userId, `${partnerOf(state, row.partner)?.name} 교환 ${row.points.toLocaleString('ko-KR')} P가 회수되었습니다. 사유: ${reason}`, 'app/user/activity');
   log(state, actorId, '교환 회수', row.id, `${account(state, row.userId)?.name} · ${row.points.toLocaleString('ko-KR')} P · ${reason}`);
+  settleReversal(state, row, actorId);
   if (actor.role === 'admin') queueWebhook(state, row.partner, 'exchange.reversed', { exchangeId: row.id, member: row.member ?? null, amount: row.source, points: row.points, reason });
   // 회수로 잔액이 마이너스가 됐는데 진행 중인 출금이 있으면 운영팀이 바로 알 수 있게 한다.
   const left = balances(state, row.userId).available;
@@ -1410,7 +1479,7 @@ export function updateSettings(state, adminId, input) {
   }
   if (input.rewardCashout !== undefined) next.rewardCashout = !!input.rewardCashout;
   if (input.requireStaffTotp !== undefined) next.requireStaffTotp = !!input.requireStaffTotp;
-  for (const key of ['fee', 'withdrawalMinimum', 'dailyWithdrawLimit', 'attendancePoints', 'attendanceBonus', 'signupBonus', 'referralBonus', 'giftMinimum', 'dailyGiftLimit', 'payoutAutoLimit', 'chargeMinimum', 'chargeMaximum', 'dailyChargeLimit']) {
+  for (const key of ['fee', 'withdrawalMinimum', 'dailyWithdrawLimit', 'attendancePoints', 'attendanceBonus', 'signupBonus', 'referralBonus', 'bonusMinExchange', 'referralMonthlyCap', 'giftMinimum', 'dailyGiftLimit', 'payoutAutoLimit', 'chargeMinimum', 'chargeMaximum', 'dailyChargeLimit']) {
     if (input[key] === undefined || input[key] === '') continue;
     const value = int(Number(input[key]));
     if (!(value >= 0 && value <= 100000000)) fail('설정값은 0 이상 1억 이하의 정수여야 합니다.');
@@ -1634,7 +1703,7 @@ const hideCode = row => row.type === 'coupon' && row.coupon && !row.coupon.revea
 const hideHookCode = hook => hook.data?.code ? { ...hook, data: { ...hook.data, code: '••••••' } } : hook;
 
 // 로그인하지 않은 방문자에게 보내는 운영 설정 (메인·이용 안내·FAQ에 쓰는 값만)
-const publicSettingKeys = ['withdrawFeeRate', 'withdrawalMinimum', 'gradeFeeDiscount', 'dailyWithdrawLimit', 'attendancePoints', 'attendanceBonus', 'signupBonus', 'referralBonus', 'giftMinimum', 'dailyGiftLimit', 'maintenance', 'chargeEnabled', 'chargeMinimum', 'chargeMaximum', 'dailyChargeLimit', 'rewardCashout'];
+const publicSettingKeys = ['withdrawFeeRate', 'withdrawalMinimum', 'gradeFeeDiscount', 'dailyWithdrawLimit', 'attendancePoints', 'attendanceBonus', 'signupBonus', 'referralBonus', 'bonusMinExchange', 'referralMonthlyCap', 'giftMinimum', 'dailyGiftLimit', 'maintenance', 'chargeEnabled', 'chargeMinimum', 'chargeMaximum', 'dailyChargeLimit', 'rewardCashout'];
 // 운영진만 쓰는 설정 (지급 자동 승인 한도 등)
 const staffSettingKeys = new Set(['payoutAutoLimit', 'mockWebhardBalance', 'requireStaffTotp']);
 function settingsFor(state, viewer) {
@@ -1661,7 +1730,7 @@ export function snapshot(state, viewer, options = {}) {
   if (!viewer) return base;
   const mine = notificationsFor(state, viewer);
   if (viewer.role === 'admin') {
-    const { resets, webhardBalances, ...rest } = state;
+    const { resets, verifies, mailQueue, webhardBalances, ...rest } = state;
     return { ...base, ...rest, settings: base.settings, products: base.products, partners: state.partners.map(adminPartner), accounts: state.accounts.map(a => privateAccount(a, { maskBank: true })), webhooks: (state.webhooks ?? []).map(hideHookCode),
       transactions: state.transactions.map(hideCode), // 회원이 아직 열어 보지 않은 쿠폰 번호는 운영진에게도 보내지 않는다
       notifications: mine, session: base.session, stats: base.stats, events: base.events };
@@ -1676,6 +1745,7 @@ export function snapshot(state, viewer, options = {}) {
       apiLogs: (state.apiLogs ?? []).filter(item => item.partner === viewer.partnerId).slice(0, 100), webhooks: (state.webhooks ?? []).filter(item => item.partner === viewer.partnerId).slice(0, 50),
       linkRequests: linkRequests(state, viewer.partnerId), confirmations: (state.confirmations ?? []).filter(item => item.partner === viewer.partnerId),
       statements: (state.statements ?? []).filter(item => item.partner === viewer.partnerId && item.status !== 'canceled'),
+      settleAdjust: (state.settleAdjust ?? []).filter(item => item.partner === viewer.partnerId),
       settlements: Object.fromEntries(Object.entries(state.settlements ?? {}).filter(([key]) => key.startsWith(viewer.partnerId + ':'))) };
   }
   const rows = state.transactions.filter(row => row.userId === viewer.id);
@@ -1705,21 +1775,37 @@ function uniqueReferral(state) {
 }
 
 // 교환 승인 후: 추천인 보너스(첫 교환 완료 시) · 진행 중인 교환 이벤트 적립
+// 교환 누적(완료·회수 제외) 포인트
+export const exchangedTotal = (state, userId) => state.transactions.filter(item => item.userId === userId && item.type === 'exchange' && item.status === 'complete' && !item.reversed).reduce((sum, item) => sum + item.points, 0);
+// 이번 달(한국 시간) 추천인에게 지급된 추천 보너스 건수
+export function referralsThisMonth(state, referrerId, now = new Date()) {
+  const month = kstDay(now).slice(0, 7);
+  return state.transactions.filter(item => item.userId === referrerId && item.type === 'reward' && (item.bonus === 'referral' || /추천 보너스/.test(item.memo ?? '')) && kstDay(item.date).slice(0, 7) === month).length;
+}
 function afterExchange(state, row, owner) {
   if (!owner) return;
-  // 가입·추천 보너스(적립 예정)를 첫 교환 완료와 함께 지급한다.
-  for (const held of state.transactions.filter(item => item.userId === owner.id && item.hold === 'first-exchange' && item.status === 'pending')) {
-    held.status = 'complete';
-    held.updated = new Date().toISOString();
-    delete held.hold;
-    notify(state, owner.id, `${held.memo} ${held.points.toLocaleString('ko-KR')} P가 지급되었습니다.`, 'app/user/activity');
-  }
-  if (owner.referredBy && !owner.referralPaid) {
-    const referrer = account(state, owner.referredBy);
-    owner.referralPaid = true;
-    if (referrer?.status === 'active') {
-      credit(state, referrer.id, 'reward', state.settings.referralBonus, `${owner.name}님 추천 보너스 (첫 교환 완료)`);
-      notify(state, referrer.id, `${owner.name}님이 첫 교환을 완료해 추천 보너스 ${state.settings.referralBonus} P가 적립되었습니다.`, 'app/user/activity');
+  // 가입·추천 보너스(적립 예정)는 교환 누적이 기준 금액 이상이 되면 지급한다. 소액 교환만 하는 다계정 가입으로 보너스를 받아 가는 것을 막는다.
+  const need = Math.max(0, state.settings.bonusMinExchange ?? 0);
+  if (exchangedTotal(state, owner.id) >= need) {
+    for (const held of state.transactions.filter(item => item.userId === owner.id && item.hold === 'first-exchange' && item.status === 'pending')) {
+      held.status = 'complete';
+      held.updated = new Date().toISOString();
+      delete held.hold;
+      notify(state, owner.id, `${held.memo} ${held.points.toLocaleString('ko-KR')} P가 지급되었습니다.`, 'app/user/activity');
+    }
+    if (owner.referredBy && !owner.referralPaid) {
+      const referrer = account(state, owner.referredBy);
+      owner.referralPaid = true;
+      if (referrer?.status === 'active' && state.settings.referralBonus > 0) {
+        const cap = Math.max(0, state.settings.referralMonthlyCap ?? 0);
+        if (cap && referralsThisMonth(state, referrer.id) >= cap) {
+          owner.referralPaid = 'capped';
+          notify(state, referrer.id, `${owner.name}님이 교환을 완료했지만 이번 달 추천 보너스 한도(${cap}명)를 넘어 보너스가 지급되지 않았습니다.`, 'app/user/gift');
+        } else {
+          record(state, { userId: referrer.id, type: 'reward', points: state.settings.referralBonus, status: 'complete', memo: `${owner.name}님 추천 보너스 (교환 완료)`, bonus: 'referral' });
+          notify(state, referrer.id, `${owner.name}님이 교환을 완료해 추천 보너스 ${state.settings.referralBonus} P가 적립되었습니다.`, 'app/user/activity');
+        }
+      }
     }
   }
   const today = kstDay();
@@ -1809,6 +1895,31 @@ export function resetWithToken(state, token, password, now = Date.now()) {
   state.resets = state.resets.filter(item => item.accountId !== target.id);
   log(state, target.id, '비밀번호 재설정', target.email, '재설정 링크 사용');
   return target;
+}
+
+// ───────── 이메일 인증 ─────────
+// 이메일로 가입한 회원은 인증 메일의 링크를 눌러야 출금·선물을 할 수 있다 (서버에 메일 발송이 설정된 경우). 소셜·기존 회원은 인증된 것으로 본다.
+export const emailVerified = item => item?.emailVerified !== false;
+export function requestEmailVerify(state, userId, now = Date.now()) {
+  const target = user(state, userId);
+  if (emailVerified(target)) fail('이미 인증된 이메일입니다.');
+  state.verifies = (state.verifies ?? []).filter(item => item.expires > now && item.accountId !== target.id);
+  const token = security.token();
+  state.verifies.push({ hash: security.tokenHash(token), accountId: target.id, email: target.email, expires: now + 24 * 3600000 });
+  return { token, account: target };
+}
+export function verifyEmail(state, token, now = Date.now()) {
+  const hash = security.tokenHash(String(token ?? ''));
+  const entry = (state.verifies ?? []).find(item => item.hash === hash && item.expires > now);
+  if (!entry) fail('인증 링크가 만료되었거나 올바르지 않습니다. 내 지갑에서 인증 메일을 다시 받아 주세요.');
+  const target = account(state, entry.accountId);
+  if (!target || target.status !== 'active' || target.email !== entry.email) fail('인증할 수 없는 계정입니다.');
+  target.emailVerified = true;
+  target.emailVerifiedAt = new Date(now).toISOString();
+  state.verifies = state.verifies.filter(item => item.accountId !== target.id);
+  notify(state, target.id, '이메일 인증이 완료되었습니다. 이제 출금과 선물을 이용할 수 있어요.', 'app/user/overview');
+  log(state, target.id, '이메일 인증', target.email, '인증 링크 사용');
+  return { id: target.id, email: target.email };
 }
 
 // ───────── 쿠폰 취소·환불 ─────────
@@ -1936,6 +2047,9 @@ export function normalize(state, demo = true) {
   state.settings.rewardCashout ??= false; // 혜택 포인트는 기본으로 쿠폰·상품권 전용
   state.settings.withdrawHoldHours ??= 0;
   state.settings.requireStaffTotp ??= true; // 운영 모드에서 운영진 2단계 인증 필수
+  state.settings.bonusMinExchange ??= 10000; // 가입·추천 보너스는 교환 누적이 이 금액 이상일 때 지급
+  state.settings.referralMonthlyCap ??= 10; // 추천인 보너스는 한 달 최대 인원 (0이면 제한 없음)
+  state.settleAdjust ??= []; // 입금 끝난 정산서에 포함된 교환이 회수되면 다음 정산서에서 차감할 금액
   // 이전 버전(건당 고정 수수료) 데이터는 처음 한 번 새 출금 정책(수수료 5.5%, 최소 1만 P)으로 바꾼다.
   if (state.settings.withdrawFeeRate === undefined) Object.assign(state.settings, feeDefaults);
   state.settings = { ...feeDefaults, ...chargeDefaults, ...state.settings };

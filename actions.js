@@ -11,6 +11,8 @@ const anyone = run => ({ run });
 const open = (run, extra = {}) => ({ public: true, run, ...extra });
 const consentOf = p => ({ terms: !!p.terms, privacy: !!p.privacy, age: !!p.age, marketing: !!p.marketing });
 const demoOnly = (result, o) => { if (o.demo) return result; const { code, ...rest } = result; return rest; };
+// 이메일 인증 확인 (서버에 메일 발송이 설정됐거나 서버 데모일 때 o.emailVerify가 켜진다)
+const verified = (a, o, what) => { if (o.emailVerify && !S.emailVerified(a)) throw new S.AppError(`이메일 인증을 마친 뒤 ${what}할 수 있습니다. 내 지갑 상단의 [인증 메일 받기]를 눌러 주세요.`, 403, { code: 'email_unverified' }); };
 
 export const ops = {
   // 인증
@@ -49,7 +51,7 @@ export const ops = {
   linkPartner: user((s, a, p, o) => demoOnly(S.linkPartner(s, a.id, p.partnerId, p.loginId), o)),
   confirmLink: user((s, a, p) => S.confirmLink(s, a.id, p.partnerId, p.code)),
   unlinkPartner: user((s, a, p) => S.unlinkPartner(s, a.id, p.partnerId)),
-  withdraw: user((s, a, p) => S.withdraw(s, a.id, p.amount)),
+  withdraw: user((s, a, p, o) => { verified(a, o, '출금'); return S.withdraw(s, a.id, p.amount); }),
   setBank: user((s, a, p, o) => demoOnly(S.setBank(s, a.id, p), o)),
   confirmBank: user((s, a, p) => S.confirmBank(s, a.id, p.code)),
   cancelBankRequest: user((s, a) => S.cancelBankRequest(s, a.id)),
@@ -62,7 +64,10 @@ export const ops = {
   setCouponUsed: user((s, a, p) => S.setCouponUsed(s, a.id, p.id, !!p.used)),
   cancelCoupon: { role: ['user', 'admin'], run: (s, a, p) => S.cancelCoupon(s, a.id, p.id, p.reason) },
   attend: user((s, a) => S.attend(s, a.id)),
-  gift: user((s, a, p) => S.gift(s, a.id, p.email, p.amount, p.message)),
+  gift: user((s, a, p, o) => { verified(a, o, '선물'); return S.gift(s, a.id, p.email, p.amount, p.message); }),
+  // 이메일 인증: 링크(토큰)는 서버가 메일로 보낸다 (데모는 화면에 표시)
+  requestEmailVerify: user((s, a, p, o) => { const r = S.requestEmailVerify(s, a.id); return o.demo ? { token: r.token } : { sent: true, token: r.token }; }),
+  verifyEmail: open((s, _, p) => S.verifyEmail(s, p.token)),
   openTicket: user((s, a, p) => S.openTicket(s, a.id, p)),
   seenTickets: user((s, a) => { for (const t of s.tickets) if (t.userId === a.id && t.status === 'answered') t.seen = true; }),
   deleteAccount: user((s, a, p) => S.deleteAccount(s, a.id, p)),

@@ -22,6 +22,7 @@ test('테스트 계정·이메일 로그인과 정지 계정 차단', () => {
 
 test('회원가입: 약관·비밀번호 검증, 가입·추천 보너스, 소셜 로그인 재사용', () => {
   const state = legacy(fresh());
+  state.settings.bonusMinExchange = 0; // 기준 교환액 0 = 첫 교환 완료 시 지급 (기준 교환액은 bonus.test.js에서 검증)
   const base = { name: '홍길동', email: 'hong@test.com', password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true };
   assert.throws(() => S.signup(state, { ...base, age: false }), /약관/);
   assert.throws(() => S.signup(state, { ...base, password: 'short', confirm: 'short' }));
@@ -423,6 +424,7 @@ test('웹하드 전환: 미확정 적립 → 일부 확정(먼저 들어온 순)
 
 test('전체 확정·첫 확정 보너스·데모 자동 승인·탈퇴 제한', () => {
   const state = fresh();
+  state.settings.bonusMinExchange = 0;
   const n = S.signup(state, { name: '새회원', email: 'push@test.com', password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true });
   link(state, n.id, 'cloud', 'push_cloud');
   link(state, n.id, 'green', 'push_green');
@@ -527,10 +529,13 @@ test('웹하드 정산서: 기간 계산, 발행·입금 확인·취소, 웹하�
   assert.equal(st.dispute.message, '자사 집계와 1건 차이');
   S.ackStatement(state, 'p1', st.id);
   assert.ok(st.ack && !st.dispute, '확인하면 이의가 정리된다');
-  // 발행 후 회수되면 변동 표시 → 취소 후 재발행
+  // 입금 전 정산서에 포함된 교환이 회수되면 정산 금액을 자동으로 다시 계산하고 웹하드 재확인을 요청한다 → 취소 후 재발행도 가능
   S.reverseExchange(state, 'a1', row.id, '테스트 회수');
   const changed = S.statementPeriods(state, 'green').find(p => p.from === period.from);
-  assert.equal(changed.changed, true);
+  assert.equal(changed.changed, false, '자동 재계산되어 변동 없음');
+  assert.equal(st.points, before.points - row.points);
+  assert.equal(st.adjustments.length, 1);
+  assert.ok(!st.ack, '금액이 바뀌면 웹하드가 다시 확인');
   assert.throws(() => S.cancelStatement(state, 'a1', st.id, ''), /사유/);
   S.cancelStatement(state, 'a1', st.id, '회수 반영');
   const again = before.count > 1 ? S.issueStatement(state, 'a1', 'green', period.from) : null;

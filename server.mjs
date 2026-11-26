@@ -8,6 +8,7 @@ import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from
 import { lookup } from 'node:dns';
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { extname, join } from 'node:path';
@@ -338,6 +339,7 @@ async function handlePartnerApi(request, response, url) {
   const finish = (status, body) => {
     if (partner) { S.apiLog(db, { partner: partner.id, method: request.method, path: url.pathname, status, ms: Date.now() - started, source: 'partner-api', ip: ip(request) }); persist(); }
     if (db.webhooks?.some(item => item.status === 'queued')) setImmediate(deliverWebhooks);
+    if (db.mailQueue?.length) setImmediate(deliverMails);
     json(response, status, body);
   };
   if (!partner) {
@@ -403,7 +405,7 @@ async function handlePartnerApi(request, response, url) {
     // ── 정산서: 발행된 정산서 목록 (웹훅 settlement.issued 로도 전달)
     if (request.method === 'GET' && parts[2] === 'statements' && parts.length === 3) {
       const list = (db.statements ?? []).filter(item => item.partner === partner.id && item.status !== 'canceled')
-        .map(item => ({ id: item.id, from: item.from, to: item.to, count: item.count, amount: item.points, source: item.source, status: item.status, due: item.due, issuedAt: item.issuedAt, paidAt: item.paidAt ?? null, paidAmount: item.paidAmount ?? null }));
+        .map(item => ({ id: item.id, from: item.from, to: item.to, count: item.count, amount: item.points, gross: item.gross ?? item.points, deduct: item.deduct ?? 0, adjustments: item.adjustments ?? [], source: item.source, status: item.status, due: item.due, issuedAt: item.issuedAt, paidAt: item.paidAt ?? null, paidAmount: item.paidAmount ?? null }));
       return finish(200, { data: list });
     }
     // ── 포인트 확정 요청: 회원이 확정하면 웹훅 points.confirm_requested 로 알리고, 웹하드가 승인·거절 API를 호출한다
@@ -634,19 +636,48 @@ function servePhoto(response, viewer, id) {
   response.end(buffer);
 }
 // 메일 발송: MAIL_WEBHOOK_URL(메일 발송 서비스의 웹훅)이 있으면 그곳으로 보내고, 없으면 서버 로그와 관리자 알림으로 남긴다.
+// 메일 1통 보내기: 성공하면 true. MAIL_WEBHOOK_URL에 { to, subject, text, kind }를 POST한다.
+async function sendMail(to, subject, text, kind) {
+  if (!env.MAIL_WEBHOOK_URL) return false;
+  try {
+    const res = await fetch(env.MAIL_WEBHOOK_URL, { method: 'POST', signal: AbortSignal.timeout(5000), headers: { 'Content-Type': 'application/json', ...(env.MAIL_WEBHOOK_TOKEN ? { Authorization: `Bearer ${env.MAIL_WEBHOOK_TOKEN}` } : {}) }, body: JSON.stringify({ to, subject, text, kind }) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return true;
+  } catch (error) { console.error('[mail] 발송 실패:', error.message); return false; }
+}
 async function deliverResetMail(account, link) {
   const text = `${account.name}님, 아래 링크에서 30분 안에 비밀번호를 다시 설정해 주세요.\n${link}\n요청하지 않았다면 이 메일을 무시하세요.`;
-  if (env.MAIL_WEBHOOK_URL) {
-    try {
-      await fetch(env.MAIL_WEBHOOK_URL, { method: 'POST', signal: AbortSignal.timeout(5000), headers: { 'Content-Type': 'application/json', ...(env.MAIL_WEBHOOK_TOKEN ? { Authorization: `Bearer ${env.MAIL_WEBHOOK_TOKEN}` } : {}) }, body: JSON.stringify({ to: account.email, subject: '[스마일 포인트] 비밀번호 재설정 안내', text }) });
-      return;
-    } catch (error) { console.error('[mail] 발송 실패:', error.message); }
-  }
+  if (await sendMail(account.email, '[스마일 포인트] 비밀번호 재설정 안내', text, 'password_reset')) return;
   console.log(`[mail] 메일 발송 설정 없음 — ${account.email} 재설정 링크: ${link}`);
   if (!demo) { S.notify(db, 'admin', `비밀번호 재설정 요청: ${account.email} (메일 발송 설정이 없어 서버 로그에 링크를 남겼습니다)`, 'app/admin/integrations'); persist(); }
 }
+async function deliverVerifyMail(account, token) {
+  const link = `${publicUrl}/#verify/${token}`;
+  const sent = await sendMail(account.email, '[스마일 포인트] 이메일 인증 안내', `${account.name}님, 아래 링크를 눌러 이메일 인증을 완료해 주세요 (24시간 유효).\n${link}\n인증을 마치면 출금과 선물을 이용할 수 있습니다.`, 'email_verify');
+  if (!sent) console.log(`[mail] 메일 발송 설정 없음 — ${account.email} 인증 링크: ${link}`);
+  return link;
+}
+// 회원 알림 메일: state.notify가 쌓은 대기열을 10초마다 보낸다. 발송 설정이 없으면 대기열만 비운다 (앱 안 알림은 그대로).
+let mailing = false;
+async function deliverMails() {
+  if (mailing || !(db.mailQueue ?? []).length) return;
+  mailing = true;
+  try {
+    const batch = db.mailQueue.splice(0, 20);
+    persist();
+    if (!env.MAIL_WEBHOOK_URL) return;
+    const retry = [];
+    for (const item of batch) {
+      const ok = await sendMail(item.to, '[스마일 포인트] 알림', `${item.name}님, ${item.text}${item.link ? `\n\n바로 가기: ${publicUrl}/#${item.link}` : ''}\n\n알림 메일은 내 프로필 > 알림 설정에서 끌 수 있습니다.`, 'notification');
+      if (!ok && (item.tries ?? 0) < 2) retry.push({ ...item, tries: (item.tries ?? 0) + 1 });
+    }
+    if (retry.length) { db.mailQueue = [...retry, ...(db.mailQueue ?? [])]; persist(); }
+  } finally { mailing = false; }
+}
+setInterval(deliverMails, 10000).unref();
+const emailVerifyOn = () => demo || !!env.MAIL_WEBHOOK_URL; // 메일을 보낼 수 있을 때만 이메일 인증을 요구한다
 function health() {
-  return { ok: true, mode: 'server', demo, version: 2, oauth: Object.fromEntries(Object.keys(oauth).map(key => [key, !!oauth[key]])), webhooks: webhookDelivery, mail: !!env.MAIL_WEBHOOK_URL, bankVerify: !!env.BANK_VERIFY_URL,
+  return { ok: true, mode: 'server', demo, version: 2, oauth: Object.fromEntries(Object.keys(oauth).map(key => [key, !!oauth[key]])), webhooks: webhookDelivery, mail: !!env.MAIL_WEBHOOK_URL, emailVerify: emailVerifyOn(), bankVerify: !!env.BANK_VERIFY_URL,
     payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, coupon: couponLive, time: new Date().toISOString() };
 }
 const sessionOps = { changePassword: 1, resetPassword: 1, setStaffStatus: 1, setMemberStatus: 1, resetWithToken: 1, deleteAccount: 1 };
@@ -670,6 +701,8 @@ async function handleApi(request, response, url) {
     if (op === 'login' && (limited(loginKeys[0]) || limited(loginKeys[1], 30) || limited(loginKeys[2], 10, 15 * 60000))) return json(response, 429, { error: '로그인 시도가 너무 많습니다. 10~15분 뒤 다시 시도해 주세요.' });
     if (op === 'signup' && limited('signup:' + who, 3, 3600000)) return json(response, 429, { error: '같은 곳에서 가입이 너무 많습니다. 1시간 뒤 다시 시도해 주세요.' });
     if (op === 'requestReset' && limited('reset:' + who, 5, 3600000)) return json(response, 429, { error: '요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요.' });
+    if (op === 'requestEmailVerify' && limited('verify:' + who, 5, 3600000)) return json(response, 429, { error: '인증 메일 요청이 너무 많습니다. 1시간 뒤 다시 시도해 주세요.' });
+    if (op === 'verifyEmail' && limited(`code:${who}`, 30)) return json(response, 429, { error: '인증 시도가 너무 많습니다. 10분 뒤 다시 시도해 주세요.' });
     if (['confirmLink', 'confirmBank', 'socialComplete'].includes(op) && limited(`code:${who}`, 30)) return json(response, 429, { error: '인증 시도가 너무 많습니다. 10분 뒤 다시 시도해 주세요.' });
     if (viewer && duplicateGuarded.has(op)) {
       const key = `${viewer.id}:${op}:${createHash('sha1').update(JSON.stringify(payload)).digest('hex')}`;
@@ -687,7 +720,7 @@ async function handleApi(request, response, url) {
     db.session = null;
     backup = JSON.stringify(db); // 처리 중 오류가 나면 이 시점으로 되돌린다 (백업~저장 사이에 await가 없어 다른 요청과 섞이지 않음)
     let result;
-    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive }); }
+    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive, emailVerify: emailVerifyOn() }); }
     catch (error) {
       if (op === 'login') for (const key of loginKeys) failed(key, key.startsWith('login-email') ? 15 * 60000 : 10 * 60000);
       if (['confirmLink', 'confirmBank', 'socialComplete'].includes(op)) failed(`code:${who}`);
@@ -723,10 +756,20 @@ async function handleApi(request, response, url) {
       if (result) await deliverResetMail(result.account, link);
       result = { sent: true, ...(demo && link ? { link } : {}) };
     }
+    if (op === 'requestEmailVerify' && viewer) {
+      failed('verify:' + who, 3600000);
+      const link = await deliverVerifyMail(S.account(db, viewer.id), result.token);
+      result = { sent: true, ...(demo ? { link } : {}) }; // 운영에서는 링크를 메일로만 보낸다
+    }
+    if (op === 'signup' && result?.id && !demo && env.MAIL_WEBHOOK_URL) {
+      // 이메일 가입 직후 인증 메일을 자동으로 보낸다
+      try { const issued = S.requestEmailVerify(db, result.id); persist(); deliverVerifyMail(issued.account, issued.token); } catch {}
+    }
     if (db.webhooks?.some(item => item.status === 'queued')) setImmediate(deliverWebhooks);
+    if (db.mailQueue?.length) setImmediate(deliverMails);
     schedulePayouts();
     scheduleMockConfirms();
-    const plain = typeof result === 'string' && ['resetPassword', 'regenerateKey'].includes(op) ? result : op === 'requestReset' ? result : clean(result);
+    const plain = typeof result === 'string' && ['resetPassword', 'regenerateKey'].includes(op) ? result : ['requestReset', 'requestEmailVerify'].includes(op) ? result : clean(result);
     return json(response, 200, { result: plain, state: view(next) }, headers);
   } catch (error) {
     if (dupKey) recent.delete(dupKey);
@@ -757,9 +800,36 @@ function serveStatic(request, response, path) {
     response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...securityHeaders }).end('페이지를 찾을 수 없습니다.');
     return;
   }
-  response.writeHead(200, { 'Content-Type': contentTypes[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'Content-Length': statSync(file).size, ...securityHeaders });
+  const info = statSync(file);
+  const type = contentTypes[extname(file)] || 'application/octet-stream';
+  // 캐시: 버전(?v=)이 붙은 파일은 1년, 이미지는 7일, 나머지(index.html·버전 없는 모듈)는 매번 확인
+  const cache = /^\?v=[\w.-]+$/.test(request.url.slice(request.url.indexOf('?') >= 0 ? request.url.indexOf('?') : request.url.length)) ? 'public, max-age=31536000, immutable'
+    : path.startsWith('/assets/') ? 'public, max-age=604800' : 'no-cache';
+  const etag = `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}"`;
+  const base = { 'Content-Type': type, 'Cache-Control': cache, ETag: etag, Vary: 'Accept-Encoding', ...securityHeaders };
+  if (request.headers['if-none-match'] === etag) { response.writeHead(304, base).end(); return; }
+  // 글자 파일(html·css·js·svg)은 brotli 또는 gzip으로 압축해 보낸다 (파일이 바뀔 때까지 메모리에 보관)
+  const accept = String(request.headers['accept-encoding'] ?? '');
+  const encoding = /\b(text|svg)/.test(type) && info.size > 1024 ? (/\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : '') : '';
+  if (encoding) {
+    const body = compressed(file, info, encoding);
+    response.writeHead(200, { ...base, 'Content-Encoding': encoding, 'Content-Length': body.length });
+    response.end(request.method === 'HEAD' ? undefined : body);
+    return;
+  }
+  response.writeHead(200, { ...base, 'Content-Length': info.size });
   if (request.method === 'HEAD') response.end();
   else createReadStream(file).on('error', () => response.destroy()).pipe(response);
+}
+const compressCache = new Map();
+function compressed(file, info, encoding) {
+  const key = `${file}:${encoding}`;
+  const hit = compressCache.get(key);
+  if (hit && hit.mtime === info.mtimeMs && hit.size === info.size) return hit.body;
+  const raw = readFileSync(file);
+  const body = encoding === 'br' ? brotliCompressSync(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9 } }) : gzipSync(raw, { level: 9 });
+  compressCache.set(key, { mtime: info.mtimeMs, size: info.size, body });
+  return body;
 }
 
 const server = createServer(async (request, response) => {

@@ -1,6 +1,6 @@
-import { animals, banks, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
+import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=fix-1126';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=ux-1126c';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -379,7 +379,8 @@ export function profilePage(state, me) {
         <label for="profile-email">이메일</label><input id="profile-email" value="${escape(me.email)}" disabled>
         ${isUser && (me.bank || me.bankRequest) ? '<p class="muted small">출금 계좌를 등록해 이름은 바꿀 수 없습니다.</p>' : ''}
         <button class="btn primary sm" type="submit">저장</button></form></section>
-      ${isUser ? `<section class="panel"><h2>알림 설정</h2><form class="stack" data-form="notify">${[['email', '이메일 알림'], ['sms', '문자 알림'], ['marketing', '이벤트·혜택 수신']].map(([k, l]) => `<label class="switch"><input type="checkbox" name="${k}" ${me.notify?.[k] ? 'checked' : ''} data-autosubmit><i></i>${l}</label>`).join('')}</form></section>
+      ${isUser ? `<section class="panel"><h2>알림 설정</h2><form class="stack" data-form="notify">${notifyOptions(state).map(([k, l, note, off]) => `<label class="switch"><input type="checkbox" name="${k}" ${me.notify?.[k] && !off ? 'checked' : ''} ${off ? 'disabled' : ''} data-autosubmit><i></i>${l}${note ? ` <small class="muted">${note}</small>` : ''}</label>`).join('')}</form>
+        <p class="muted small">앱 안 알림(종 모양)은 설정과 관계없이 항상 받습니다.</p></section>
       <section class="panel"><h2>출금 계좌</h2>${me.bank ? `<p><b>${escape(me.bank.bank)}</b> ${maskAccount(me.bank.number)} ${pill('인증', 'complete')}</p>` : '<p class="muted small">등록된 계좌가 없습니다.</p>'}${button(me.bank ? '계좌 관리' : '계좌 등록', '#app/user/withdrawal', 'text-btn', 'chevron')}</section>` : ''}
       <section class="panel"><h2>로그인 · 보안</h2><p class="muted small">가입 방법 <b>${providerName(me.provider)}</b>${me.lastLogin ? ' · 최근 로그인 ' + showTime(me.lastLogin) : ''}</p>
         ${me.password ? `<form class="stack" data-form="password"><label for="pw-now">현재 비밀번호</label><input id="pw-now" name="before" type="password" autocomplete="current-password" required><label for="pw-new">새 비밀번호</label><input id="pw-new" name="after" type="password" autocomplete="new-password" required placeholder="영문+숫자 8자 이상"><button class="btn outline sm" type="submit">비밀번호 변경</button></form>` : `<p class="muted small">${escape(providers[me.provider]?.name ?? '')} 계정으로 로그인합니다.</p>`}</section>
@@ -425,7 +426,7 @@ function benefitsPage(state, me) {
       <section class="panel"><h2>포인트 모으는 방법</h2><ul class="integration-list">
         <li><span class="feature-icon tone-0">${icon('exchange', 20)}</span><div><strong>웹하드 포인트 교환</strong><small>제휴 웹하드 포인트를 스마일 포인트로 교환 · 등급도 함께 올라요</small></div>${button('교환', '#app/user/exchange', 'text-btn', 'chevron')}</li>
         <li><span class="feature-icon tone-3">${icon('calendar', 20)}</span><div><strong>출석체크 ${format(s.attendancePoints)} P</strong><small>7일 연속 출석하면 보너스 ${format(s.attendanceBonus)} P</small></div>${button('출석', '#app/user/attendance', 'text-btn', 'chevron')}</li>
-        <li><span class="feature-icon tone-1">${icon('users', 20)}</span><div><strong>친구 초대 ${format(s.referralBonus)} P</strong><small>친구가 첫 교환을 완료하면 적립 · 내 코드 <code>${me.referral}</code></small></div>${action('코드 복사', 'copy', `data-value="${me.referral}"`, 'text-btn')}</li>
+        <li><span class="feature-icon tone-1">${icon('users', 20)}</span><div><strong>친구 초대 ${format(s.referralBonus)} P</strong><small>친구가 ${bonusWhen(s)} 적립${s.referralMonthlyCap ? ` · 한 달 ${format(s.referralMonthlyCap)}명까지` : ''} · 내 코드 <code>${me.referral}</code></small></div>${action('코드 복사', 'copy', `data-value="${me.referral}"`, 'text-btn')}</li>
         <li><span class="feature-icon tone-2">${icon('megaphone', 20)}</span><div><strong>교환 이벤트</strong><small>이벤트 기간에 교환하면 승인과 함께 추가 포인트 자동 적립</small></div></li></ul></section>
       <section class="panel"><h2>내가 받은 혜택</h2><ul class="fee-list"><li><span>출석 적립</span><b>${format(sum(row => row.type === 'attendance' || /출석/.test(row.memo ?? '')))} P</b></li><li><span>친구 초대</span><b>${format(sum(row => /추천/.test(row.memo ?? '')))} P</b></li><li><span>가입·이벤트</span><b>${format(sum(row => row.type === 'reward' && !/추천|출석/.test(row.memo ?? '')))} P</b></li><li class="on"><span>혜택 합계</span><b>${format(sum(() => true))} P</b></li></ul></section>
     </div>`;
@@ -439,7 +440,26 @@ function alertsPage(state, me) {
     <p class="muted small">알림 수신 방법(이메일·문자)은 ${button('내 프로필', '#app/user/profile', 'text-btn', '')}에서 바꿀 수 있습니다.</p>`;
 }
 
+// 알림 수신 항목: 메일은 서버에 메일 발송이 설정된 경우에만, 문자는 발송 연동 전이라 준비 중으로 표시한다.
+function notifyOptions(state) {
+  const server = state.server?.mode === 'server';
+  const mail = !!state.server?.mail;
+  return [
+    ['email', '이메일 알림', server && !mail ? '(메일 발송 연동 준비 중 — 지금은 앱 안 알림만 받아요)' : '출금 완료·확정 승인·쿠폰 등 거래 알림', false],
+    ['sms', '문자 알림', '(문자 발송 연동 준비 중)', true],
+    ['marketing', '이벤트·혜택 수신', '광고성 정보 수신 동의', false],
+  ];
+}
+// 이메일 인증 안내 (서버가 이메일 인증을 요구할 때만)
+function verifyNotice(state, me) {
+  if (!state.server?.emailVerify || me.emailVerified !== false) return '';
+  return `<div class="notice-bar warn">${icon('mail', 18)}<span><b>이메일 인증이 필요해요.</b> ${escape(me.email)}로 받은 인증 메일의 링크를 누르면 출금·선물을 이용할 수 있어요.</span>${action('인증 메일 받기', 'verify-email', '', 'btn outline sm')}</div>`;
+}
 export function userPage(state, me, page, ui) {
+  const notice = ['overview', 'withdrawal', 'gift'].includes(page) && !ui.bankEdit ? verifyNotice(state, me) : '';
+  return notice + userBody(state, me, page, ui);
+}
+function userBody(state, me, page, ui) {
   switch (page) {
     case 'overview': return overview(state, me);
     case 'exchange': return exchangePage(state, me);

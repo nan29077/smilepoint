@@ -1,10 +1,10 @@
 import { escape, format, grades, icon } from '../catalog.js';
 import { account, balances, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=fix-1126';
-import { pendingQueue, settlementTable } from './partner.js?v=fix-1126';
-import { slides } from './site.js?v=fix-1126';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=fix-1126';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=fix-1126';
+import { statementsPage } from './settle.js?v=ux-1126c';
+import { pendingQueue, settlementTable } from './partner.js?v=ux-1126c';
+import { slides } from './site.js?v=ux-1126c';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=ux-1126c';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=ux-1126c';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -231,7 +231,7 @@ function content(state) {
 
 function settings(state) {
   const s = state.settings;
-  const field = (name, label, hint) => `<div><label for="set-${name}">${label}</label><div class="amount-field"><input id="set-${name}" name="${name}" type="number" min="0" value="${s[name]}" required><span>P</span></div><small class="muted">${hint}</small></div>`;
+  const field = (name, label, hint, unit = 'P') => `<div><label for="set-${name}">${label}</label><div class="amount-field"><input id="set-${name}" name="${name}" type="number" min="0" value="${s[name]}" required><span>${unit}</span></div><small class="muted">${hint}</small></div>`;
   return `<form class="stack" data-form="settings"><section class="panel"><h2>출금 정책</h2><div class="field-grid three">
       <div><label for="set-withdrawFeeRate">출금 수수료율</label><div class="amount-field"><input id="set-withdrawFeeRate" name="withdrawFeeRate" type="number" min="0" max="30" step="0.01" value="${s.withdrawFeeRate}" required><span>%</span></div><small class="muted">부가세 포함 · 출금 금액 × 수수료율 (원 단위 반올림)</small></div>
       ${field('withdrawalMinimum', '최소 출금 금액', '이 금액 이상부터 출금 신청 가능')}${field('dailyWithdrawLimit', '1인 일일 출금 한도', '신청 기준 합계')}</div>
@@ -246,7 +246,7 @@ function settings(state) {
       <div><label for="set-payoutMode">지급 방식</label><select id="set-payoutMode" name="payoutMode"><option value="manual" ${s.payoutMode === 'api' ? '' : 'selected'}>수동 지급 (송금 후 완료 처리)</option><option value="api" ${s.payoutMode === 'api' ? 'selected' : ''}>지급대행 API (승인 시 자동 이체)</option></select><small class="muted">자동 이체는 지급대행 API 키가 필요합니다</small></div>
       ${field('payoutAutoLimit', '자동 승인 한도', '이 금액 이하는 심사 없이 바로 이체 · 0이면 모두 심사')}</div>
       <p class="muted small">${payoutNote(state)}</p></section>
-    <section class="panel"><h2>적립 정책</h2><div class="field-grid three">${field('signupBonus', '회원가입 축하', '첫 교환 완료 시 지급')}${field('referralBonus', '추천 가입 보너스', '추천인·가입자 각각, 첫 교환 완료 시')}${field('attendancePoints', '출석체크', '하루 1회')}${field('attendanceBonus', '7일 연속 보너스', '7·14·21일째')}${field('giftMinimum', '최소 선물 금액', '회원 간 선물')}${field('dailyGiftLimit', '1인 하루 선물 한도', '보낸 선물 합계')}</div></section>
+    <section class="panel"><h2>적립 정책</h2><div class="field-grid three">${field('signupBonus', '회원가입 축하', '지급 기준 교환액 달성 시 지급')}${field('referralBonus', '추천 가입 보너스', '추천인·가입자 각각, 기준 달성 시')}${field('bonusMinExchange', '보너스 지급 기준 교환액', '교환 누적이 이 금액 이상이면 지급 · 0이면 첫 교환')}${field('referralMonthlyCap', '추천 보너스 월 상한', '추천인 1명이 한 달에 받는 인원 · 0이면 제한 없음', '명')}${field('attendancePoints', '출석체크', '하루 1회')}${field('attendanceBonus', '7일 연속 보너스', '7·14·21일째')}${field('giftMinimum', '최소 선물 금액', '회원 간 선물')}${field('dailyGiftLimit', '1인 하루 선물 한도', '보낸 선물 합계')}</div></section>
     <section class="panel"><h2>서비스 상태</h2><label class="switch"><input type="checkbox" name="maintenance" ${s.maintenance ? 'checked' : ''}><i></i>점검 모드 (메인 상단에 점검 안내 표시)</label>
       <label class="switch"><input type="checkbox" name="requireStaffTotp" ${s.requireStaffTotp !== false ? 'checked' : ''}><i></i>운영 모드에서 운영진(최고·웹하드 관리자) 2단계 인증 필수 (권장: 켬)</label></section>
     <div class="sticky-save"><button class="btn primary" type="submit">설정 저장 ${icon('check', 17)}</button>${state.server?.demo !== false ? `<button class="btn outline" type="button" data-action="reset-demo">${icon('refresh', 17)} 데모 데이터 초기화</button>` : ''}</div></form>`;

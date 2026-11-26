@@ -1,7 +1,7 @@
 // 웹하드 정산서 화면 — 최고 관리자와 웹하드 관리자가 함께 사용한다.
 import { escape, format, icon } from '../catalog.js';
-import { account, kstDay, receivables, settleCycles, statementPeriods, statementRows } from '../state.js';
-import { action, blank, panel, pill, showDate, showTime } from './ui.js?v=fix-1126';
+import { account, kstDay, pendingAdjust, receivables, settleCycles, statementPeriods, statementRows } from '../state.js';
+import { action, blank, panel, pill, showDate, showTime } from './ui.js?v=ux-1126c';
 
 const won = value => format(value) + '원';
 
@@ -39,7 +39,7 @@ export function statementsPage(state, viewer, ui = {}) {
     const amount = record ? record.points : period.live.points;
     return `<tr><td><strong>${period.from} ~ ${period.to}</strong><small>${record ? escape(record.id) : period.current ? '집계 중' : '정산서 미발행'}</small></td>
       <td class="numeric">${format(record ? record.count : period.live.count)}건</td>
-      <td class="numeric"><strong>${won(amount)}</strong>${period.changed ? `<small class="cell-note warn-text">발행 후 변동 · 현재 ${won(period.live.points)}</small>` : ''}${record?.status === 'paid' && record.paidAmount !== record.points ? `<small class="cell-note">입금 ${won(record.paidAmount)}${record.memo ? ' · ' + escape(record.memo) : ''}</small>` : ''}</td>
+      <td class="numeric"><strong>${won(amount)}</strong>${period.changed ? `<small class="cell-note warn-text">발행 후 변동 · 현재 ${won(period.live.points)}</small>` : ''}${record?.deduct ? `<small class="cell-note">승인 ${won(record.gross)} − 회수 차감 ${won(record.deduct)}</small>` : ''}${record?.adjustments?.length ? `<small class="cell-note warn-text">발행 후 회수 ${record.adjustments.length}건 반영</small>` : ''}${record?.status === 'paid' && record.paidAmount !== record.points ? `<small class="cell-note">입금 ${won(record.paidAmount)}${record.memo ? ' · ' + escape(record.memo) : ''}</small>` : ''}</td>
       <td class="numeric">${format(record ? record.source : period.live.source)} P</td>
       <td>${statusOf(period, today)}</td>
       <td>${record ? (record.status === 'paid' ? `<small>입금 ${showDate(record.paidAt)}</small>` : escape(record.due)) : '—'}</td>
@@ -52,12 +52,13 @@ export function statementsPage(state, viewer, ui = {}) {
       const due = (state.statements ?? []).some(s => s.partner === p.id && s.status === 'issued' && s.due < today);
       return `<button type="button" class="tab ${p.id === partner.id ? 'active' : ''}" data-action="ui" data-key="sp" data-value="${p.id}">${escape(p.name)} <b>${format(r.issued + r.unissued)}</b>${due ? ' ⚠' : ''}</button>`;
     }).join('')}</div>` : ''}
+    ${pendingAdjust(state, partner.id) ? `<div class="notice-bar">${icon('alert', 18)}<span>입금 완료된 정산서에 포함된 교환이 회수되어 <b>${won(pendingAdjust(state, partner.id))}</b>을 다음 정산서에서 차감합니다.</span></div>` : ''}
     ${unissued.length && isAdmin ? `<div class="notice-bar warn">${icon('alert', 18)}<span><b>${escape(partner.name)}</b> 기간이 끝났지만 발행하지 않은 정산이 ${unissued.length}건 (${won(unissued.reduce((s, p) => s + p.live.points, 0))}) 있습니다.</span></div>` : ''}
     <section class="panel" data-csv><div class="panel-head"><h2>${escape(partner.name)} 정산서</h2><span class="row-actions">${pill(settleCycles[partner.settleCycle ?? 'monthly'] ?? '월 1회')}${action('CSV', 'csv', `data-name="정산서_${escape(partner.name)}"`, 'btn outline sm', 'download')}</span></div>
       <p class="muted small">정산 금액 = 기간 안에 ${escape(partner.name)}이(가) 사용 승인한 스마일 포인트 합계 (1 P = 1원, 회수된 건 제외) · 입금 기한: 기간 종료 후 ${partner.settleDue ?? 10}일${isAdmin ? ' · 정산 주기와 기한은 제휴사 관리 > 정책 수정에서 바꿉니다.' : ''}</p>
       ${periods.length ? `<div class="table-scroll"><table><thead><tr><th>정산 기간</th><th class="numeric">건수</th><th class="numeric">정산 금액</th><th class="numeric">웹하드 차감</th><th>상태</th><th>입금 기한</th><th>웹하드 확인</th><th><span class="sr-only">처리</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : blank('아직 정산할 거래가 없습니다.', 'chart')}
     </section>
-    <p class="muted small">기간 중 집계는 실시간으로 바뀝니다. 정산서를 발행하면 그 시점 금액으로 고정되고, 이후 회수 등으로 금액이 바뀌면 '발행 후 변동'으로 표시됩니다 (취소 후 다시 발행 가능).</p>
+    <p class="muted small">기간 중 집계는 실시간으로 바뀝니다. 발행한 정산서에 포함된 교환이 회수되면, 입금 전이면 정산 금액을 자동으로 다시 계산하고(웹하드 재확인 필요), 입금 후면 다음 정산서에서 차감합니다.</p>
     ${isAdmin ? '' : `<p class="muted small">자사 서버에서는 <code>GET /api/v1/statements</code> 또는 웹훅 <code>settlement.issued</code>로 정산서를 받을 수 있습니다. 현재 미수 합계 ${won(mine.issued)}.</p>`}`;
 }
 
@@ -69,7 +70,8 @@ export function statementDetail(state, viewer, key) {
   if (!period) return blank('정산 기간을 찾을 수 없습니다.');
   const rows = statementRows(state, partnerId, period.from, period.to).sort((a, b) => (a.updated ?? a.date).localeCompare(b.updated ?? b.date));
   const record = period.record;
-  return `<div class="form-summary"><div><span>제휴사</span><strong>${escape(partner.name)}</strong></div><div><span>기간</span><strong>${period.from} ~ ${period.to}</strong></div><div><span>정산서</span><strong>${record ? `${escape(record.id)} · ${showTime(record.issuedAt)} 발행` : period.current ? '진행 중' : '미발행'}</strong></div>${record ? `<div><span>발행 금액</span><strong>${won(record.points)} (${format(record.count)}건)</strong></div>` : ''}<div class="total"><span>현재 집계</span><strong>${won(period.live.points)} (${format(period.live.count)}건)</strong></div></div>
+  return `<div class="form-summary"><div><span>제휴사</span><strong>${escape(partner.name)}</strong></div><div><span>기간</span><strong>${period.from} ~ ${period.to}</strong></div><div><span>정산서</span><strong>${record ? `${escape(record.id)} · ${showTime(record.issuedAt)} 발행` : period.current ? '진행 중' : '미발행'}</strong></div>${record ? `<div><span>정산 금액</span><strong>${won(record.points)} (${format(record.count)}건)</strong></div>` : ''}${record?.deduct ? `<div><span>회수 차감</span><strong>−${won(record.deduct)} (승인 ${won(record.gross)})</strong></div>` : ''}<div class="total"><span>현재 집계</span><strong>${won(period.live.points)} (${format(period.live.count)}건)</strong></div></div>
+    ${record?.adjustments?.length ? `<div class="notice-bar">${icon('alert', 18)}<span><b>발행 후 조정</b> ${record.adjustments.map(item => `${showTime(item.at)} 교환 ${escape(item.exchangeId)} 회수 ${won(item.points)}`).join(' · ')}</span></div>` : ''}
     ${record?.dispute ? `<div class="notice-bar warn">${icon('alert', 18)}<span><b>이의 제기</b> ${escape(record.dispute.message)} · ${showTime(record.dispute.at)}</span></div>` : ''}
     <section data-csv>${rows.length ? `<div class="panel-head"><h4>확정 승인 내역</h4>${action('CSV', 'csv', `data-name="정산내역_${escape(partner.name)}_${period.from}"`, 'btn outline sm', 'download')}</div><div class="table-scroll"><table><thead><tr><th>승인 일시</th><th>회원</th><th>웹하드 아이디</th><th>거래번호</th><th class="numeric">웹하드 차감</th><th class="numeric">정산 금액</th></tr></thead><tbody>${rows.map(row => `<tr><td>${showTime(row.updated ?? row.date)}</td><td>${escape(account(state, row.userId)?.name ?? '—')}</td><td>${escape(row.member ?? '—')}</td><td>${escape(row.transferId ?? row.id)}</td><td class="numeric">${format(row.source)} P</td><td class="numeric">${won(row.points)}</td></tr>`).join('')}</tbody></table></div>` : blank('이 기간에 확정 승인된 거래가 없습니다.')}</section>`;
 }

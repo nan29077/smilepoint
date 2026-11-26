@@ -1,7 +1,7 @@
-import { business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
+import { bonusWhen, business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
 import { current, publicStats } from '../state.js';
-import { legalBody, legalDocs } from './legal.js?v=fix-1126';
-import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=fix-1126';
+import { legalBody, legalDocs } from './legal.js?v=ux-1126c';
+import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=ux-1126c';
 
 export const slides = [
   { image: 'hero-exchange-v2', mobileImage: 'hero-exchange-mobile-v3', label: '포인트 교환', title: ['흩어진 포인트,', '한곳에 모으세요.'], copy: '여러 웹하드에 쌓인 포인트를 스마일 포인트로 모아\n계좌로 출금하거나 모바일 쿠폰으로 바꿔 보세요.', button: '포인트 교환하기', page: 'exchange' },
@@ -111,10 +111,22 @@ function webhardCards(state) {
   </li>`).join('')}</ul>`;
 }
 
+const statsMinMembers = 1000;
 function stats(state) {
   const summary = state.stats ?? publicStats(state);
   const exchanged = summary.exchanged;
   const members = summary.members;
+  // 운영 초기(회원 1,000명 미만)에는 작은 숫자 대신 서비스 특징을 보여 준다. 데모는 그대로 숫자를 보여 준다.
+  if (!demoOf(state) && members < statsMinMembers) {
+    const rate = Math.round((state.settings.withdrawFeeRate ?? 0) * 100) / 100;
+    const features = [
+      ['exchange', '한곳에서', '여러 웹하드 포인트 교환'],
+      ['bank', `수수료 ${rate}%`, '본인 계좌로 출금'],
+      ['gift', `${state.products.filter(item => item.active).length || '다양한'}${state.products.some(item => item.active) ? '종' : ''}`, '모바일 쿠폰 상품'],
+      ['shield', '안전하게', '본인 명의 계좌만 출금'],
+    ];
+    return `<div class="stats-band"><div class="container stats-grid">${features.map(([glyph, value, label]) => `<div>${icon(glyph, 24)}<strong>${value}</strong><span>${label}</span></div>`).join('')}</div></div>`;
+  }
   const items = [
     ['exchange', format(exchanged) + ' P', '누적 교환 포인트'],
     ['users', format(members) + '명', '함께하는 회원'],
@@ -131,7 +143,7 @@ export function landing(state, index) {
   const example = `<div class="story-example"><span>그린파일 12,000 P</span><strong>스마일 6,000 P 적립</strong></div>`;
   const terms = [['최소 신청 금액', format(state.settings.withdrawalMinimum) + ' P'], ['출금 수수료', rateText + ' (부가세 포함)'], ['예상 입금일', '승인 후 다음 영업일']];
   const steps = [
-    ['user', '회원가입', `카카오·네이버 또는 이메일로 30초 만에 가입하세요. 첫 교환을 마치면 가입 축하 ${format(state.settings.signupBonus)} P를 드려요.`],
+    ['user', '회원가입', `카카오·네이버 또는 이메일로 30초 만에 가입하세요. ${bonusWhen(state.settings)} 가입 축하 ${format(state.settings.signupBonus)} P를 드려요.`],
     ['link', '웹하드 연결', '포인트가 있는 웹하드 계정을 스마일 포인트에 연결하세요.'],
     ['exchange', '전환하고 확정', '웹하드에서 스마일 포인트로 전환을 신청하고, 넘어온 포인트를 확정하면 바로 사용할 수 있어요.'],
     ['gift', '출금 또는 쇼핑', '계좌로 출금하거나 모바일 쿠폰을 사고, 친구에게 선물할 수도 있어요.'],
@@ -163,7 +175,7 @@ export function landing(state, index) {
         <div class="wallet-states">${[['clock', '적립 예정', '교환을 신청하고 제휴사 승인을 기다리는 포인트예요.'], ['wallet', '사용 가능', '지금 출금하거나 쿠폰을 사고 선물할 수 있는 포인트예요.'], ['bank', '처리 중', '출금을 신청해 지급 결과를 기다리는 포인트예요.']].map(([glyph, title, copy]) => `<div>${icon(glyph, 20)}<div><strong>${title}</strong><p>${copy}</p></div></div>`).join('')}</div>
       </div>
     </section>
-    <section class="cta-band"><div class="container cta-inner"><div><h2>첫 교환을 마치면 ${format(state.settings.signupBonus)} P를 더 드려요</h2><p>카카오·네이버로 3초 만에 시작하고, 친구를 초대하면 둘 다 ${format(state.settings.referralBonus)} P!</p></div>
+    <section class="cta-band"><div class="container cta-inner"><div><h2>가입 축하 ${format(state.settings.signupBonus)} P를 더 드려요</h2><p>${bonusWhen(state.settings)} 지급돼요. 카카오·네이버로 3초 만에 시작하고, 친구를 초대하면 둘 다 ${format(state.settings.referralBonus)} P!</p></div>
       <div class="cta-actions">${button('회원가입', '#signup', 'btn lime', 'arrow')}<a class="btn ghost" href="#login">로그인</a></div></div></section>
     <section class="help-section section" id="support"><div class="container">
       <div class="section-head">${heading('고객센터', '무엇을 도와드릴까요?', `자주 묻는 질문을 먼저 확인해 보세요. 고객센터 ${config.support} · ${config.hours}`)}${button('1:1 문의하기', '#app/user/support', 'btn outline')}</div>
@@ -224,7 +236,7 @@ export function login(state, notice = '') {
 
 export function signup(state) {
   return `${header(state)}<main id="main" class="auth-page"><div class="auth-shell">
-    ${authAside(`첫 교환을 마치면 ${format(state.settings.signupBonus)} P를 드려요.`, '소셜 계정으로 3초 만에, 이메일로도 간단하게 시작할 수 있어요.')}
+    ${authAside(`${bonusWhen(state.settings)} ${format(state.settings.signupBonus)} P를 드려요.`, '소셜 계정으로 3초 만에, 이메일로도 간단하게 시작할 수 있어요.')}
     <div class="auth-card"><span class="eyebrow">회원가입</span><h1>${config.name} 시작하기</h1>
       ${socialButtons(state, 'signup')}
       <form class="stack auth-form" data-form="signup" novalidate>
@@ -243,7 +255,7 @@ export function signup(state) {
           <label class="check"><input type="checkbox" name="marketing" data-term> [선택] 이벤트·혜택 알림 수신 동의</label>
         </fieldset>
         <button class="btn primary block" type="submit">가입하기 ${icon('arrow', 17)}</button>
-        <p class="muted small center">가입 축하 ${format(state.settings.signupBonus)} P${state.settings.referralBonus ? `(추천 코드 입력 시 +${format(state.settings.referralBonus)} P)` : ''}는 첫 포인트 교환이 완료되면 지급됩니다.</p>
+        <p class="muted small center">가입 축하 ${format(state.settings.signupBonus)} P${state.settings.referralBonus ? `(추천 코드 입력 시 +${format(state.settings.referralBonus)} P)` : ''}는 ${bonusWhen(state.settings)} 지급됩니다.</p>
       </form>
       <p class="auth-switch">이미 회원이신가요? <a href="#login">로그인</a></p>
     </div>

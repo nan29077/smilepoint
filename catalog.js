@@ -68,6 +68,8 @@ export const animals = [
 ];
 
 const won = value => new Intl.NumberFormat('ko-KR').format(value);
+// 가입·추천 보너스 지급 조건 문구 (운영 설정의 bonusMinExchange 기준)
+export const bonusWhen = (settings = {}) => (settings.bonusMinExchange ?? 0) > 0 ? `포인트 교환이 누적 ${won(settings.bonusMinExchange)} P가 되면` : '첫 포인트 교환을 마치면';
 export const faqFor = (settings = {}) => [
   ['어떤 포인트를 교환할 수 있나요?', '제휴 웹하드의 판매 적립·활동 적립 포인트를 스마일 포인트로 전환할 수 있습니다. 이용 중인 웹하드에서 스마일 포인트로 전환을 신청하면, 웹하드 수수료를 뺀 포인트가 넘어옵니다.'],
   ['포인트가 넘어왔는데 왜 사용할 수 없나요?', '웹하드에서 넘어온 포인트는 먼저 미확정 포인트로 보관됩니다. 포인트 교환·확정 화면에서 [포인트 확정]을 누르면(전액 또는 일부) 웹하드에 사용 승인을 요청하고, 승인되면 바로 출금·쿠폰·상품권 구매에 사용할 수 있습니다.'],
@@ -78,7 +80,7 @@ export const faqFor = (settings = {}) => [
   ['웹하드 계정은 어떻게 연결하나요?', '포인트 교환 화면에서 웹하드 아이디를 입력하면 해당 웹하드로 인증번호가 전송됩니다. 웹하드에서 받은 6자리 번호를 입력하면 연결이 완료됩니다. 다른 사람의 아이디는 연결할 수 없습니다.'],
   ['출석체크는 어떻게 하나요?', `내 지갑에서 하루 한 번 출석체크를 하면 ${won(settings.attendancePoints ?? 10)} P가 적립됩니다. 7일 연속 출석하면 보너스 ${won(settings.attendanceBonus ?? 50)} P를 드립니다.`],
   ['다른 회원에게 포인트를 선물할 수 있나요?', `포인트 교환을 1회 이상 완료한 회원은 받는 분의 이메일로 ${won(settings.giftMinimum ?? 1000)} P부터 선물할 수 있습니다. 하루 선물 한도는 ${won(settings.dailyGiftLimit ?? 100000)} P입니다.`],
-  ['가입·친구 초대 보너스는 언제 받나요?', `가입 축하 ${won(settings.signupBonus ?? 1000)} P와 추천 코드 입력 보너스 ${won(settings.referralBonus ?? 500)} P는 첫 포인트 교환이 완료되면 지급됩니다. 추천한 분도 친구가 첫 교환을 완료하면 ${won(settings.referralBonus ?? 500)} P를 받습니다.`],
+  ['가입·친구 초대 보너스는 언제 받나요?', `가입 축하 ${won(settings.signupBonus ?? 1000)} P와 추천 코드 입력 보너스 ${won(settings.referralBonus ?? 500)} P는 ${bonusWhen(settings)} 지급됩니다. 추천한 분도 같은 조건을 친구가 달성하면 ${won(settings.referralBonus ?? 500)} P를 받습니다${settings.referralMonthlyCap ? ` (추천 보너스는 한 달 ${won(settings.referralMonthlyCap)}명까지)` : ''}.`],
 ];
 
 export const announcementSeeds = [

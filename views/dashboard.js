@@ -1,9 +1,9 @@
 import { escape, icon, roles } from '../catalog.js';
 import { linkRequests, notificationsFor } from '../state.js';
-import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=fix-1126';
-import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=fix-1126';
-import { avatar, brand, setPaging } from './ui.js?v=fix-1126';
-import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=fix-1126';
+import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=ux-1126c';
+import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=ux-1126c';
+import { avatar, brand, setPaging } from './ui.js?v=ux-1126c';
+import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=ux-1126c';
 
 export const menus = { user: userMenu, partner: partnerMenu, admin: adminMenu };
 const descriptions = { user: userDescriptions, partner: partnerDescriptions, admin: adminDescriptions };
@@ -50,6 +50,17 @@ export function dashboard(state, me, page, ui) {
       ${state.settings?.maintenance ? `<div class="notice-bar warn">${icon('alert', 18)}<span><b>서비스 점검 중</b> ${role === 'user' ? '교환·출금·구매·선물·출석·계좌 등록은 점검이 끝난 뒤 이용할 수 있습니다.' : role === 'admin' ? '사용자의 거래 기능이 막혀 있습니다. 운영 설정에서 점검 모드를 끌 수 있습니다.' : '사용자의 신규 교환 신청이 일시 중지되었습니다.'}</span></div>` : ''}
       ${page === 'overview' ? '' : `<div class="dash-title"><h1>${pageTitle(role, page)}</h1><p>${descriptions[role][page] ?? ''}</p></div>`}
       ${body}
-    </main></div>
+    </main>${tabbar(role, page, count)}</div>
   </div>`;
+}
+// 모바일 하단 탭: 자주 쓰는 화면 4개 + 전체 메뉴(더보기). 760px 이하에서만 보인다.
+const tabs = {
+  user: [['overview', 'home', '지갑'], ['exchange', 'exchange', '교환'], ['withdrawal', 'bank', '출금'], ['shop', 'shop', '쇼핑']],
+  partner: [['overview', 'home', '개요'], ['confirms', 'check', '확정'], ['statements', 'file', '정산서'], ['integration', 'link', '연동']],
+  admin: [['overview', 'home', '개요'], ['requests', 'exchange', '심사'], ['payouts', 'bank', '출금'], ['members', 'users', '회원']],
+};
+function tabbar(role, page, count) {
+  const items = (tabs[role] ?? []).filter(([id]) => pages(role).some(([pid]) => pid === id));
+  return `<nav class="tabbar" aria-label="빠른 메뉴">${items.map(([id, glyph, label]) => `<a href="#app/${role}/${id}" ${id === page ? 'aria-current="page"' : ''}>${icon(glyph, 21)}<span>${label}</span>${count[id] ? `<b class="badge">${count[id] > 9 ? '9+' : count[id]}</b>` : ''}</a>`).join('')}
+    <button type="button" data-action="dash-menu" aria-controls="dash-menu" aria-expanded="false">${icon('menu', 21)}<span>더보기</span></button></nav>`;
 }

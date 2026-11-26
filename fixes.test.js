@@ -156,6 +156,7 @@ test('6-9 첫 교환 이벤트 보너스는 확정 요청 단위로 계산한다
   assert.deepEqual(eventBonus(state, member.id), []);
   // 가입·추천 보너스도 확정 1건에 한 번만 지급
   state = fresh();
+  state.settings.bonusMinExchange = 0;
   member = S.signup(state, { name: '추천가입', email: 'ref@test.kr', password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true, referral: 'SMILE3070' });
   const link = S.linkPartner(state, member.id, 'cloud', 'refcloud1');
   S.confirmLink(state, member.id, 'cloud', link.code);
