@@ -2,7 +2,7 @@
 // 화면 데이터 노출 범위, 실패 요청 재시도, 첫 교환 이벤트, 만료 쿠폰, 미확정 보유 중 연결 해제)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -77,7 +77,7 @@ test('6-3 회수로 잔액이 마이너스면 출금 승인·재시도를 막고
 test('6-4 운영 모드에서는 쿠폰 공급사 연동 전 구매를 막는다', () => {
   const state = fresh();
   assert.throws(() => dispatch(state, 'u1', 'order', { productId: 'coffee', quantity: 1 }, { demo: false }), error => error.status === 503);
-  assert.equal(dispatch(state, 'u1', 'order', { productId: 'coffee', quantity: 1 }, { demo: false, coupon: true }).length, 1, '연동되면 판매');
+  assert.equal(dispatch(state, 'u1', 'order', { productId: 'coffee', quantity: 1 }, { demo: false, coupon: true, couponSkus: { coffee: "COFFEE" } }).length, 1, '연동되면 판매');
   assert.equal(dispatch(state, 'u1', 'order', { productId: 'coffee', quantity: 1 }, { demo: true }).length, 1, '데모는 그대로');
 });
 
@@ -122,7 +122,8 @@ test('6-7 운영 모드에서 2단계 인증 전 웹하드 관리자에게 API �
   assert.ok(S.snapshot(fresh(), S.account(fresh(), 'p1')).partners.find(p => p.id === 'green').apiKey, '데모는 그대로');
 });
 
-test('6-9 첫 교환 이벤트 보너스는 확정 요청 단위로 계산한다', () => {
+test('6-9 첫 교환 이벤트 보너스는 확정 요청 단위로 계산한다', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-20T03:00:00Z') });
   // 전환 2건을 한 번에 확정
   let state = fresh();
   let member = newMember(state, 'disk', 'newdisk1');
@@ -184,9 +185,10 @@ test('작은 사항: 만료 쿠폰 번호 보기 차단, 미확정 보유 중 �
 const port = 5500 + Math.floor(Math.random() * 400);
 const base = `http://127.0.0.1:${port}`;
 const dirs = [];
-function start(extra = {}) {
+function start(extra = {}, initialState) {
   const dir = mkdtempSync(join(tmpdir(), 'smilepoint-fix-'));
   dirs.push(dir);
+  if (initialState) writeFileSync(join(dir, 'db.json'), JSON.stringify(initialState));
   return new Promise((resolve, reject) => {
     const proc = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, PORT: String(port), DATA_DIR: dir, WEBHOOK_DELIVERY: 'off', ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
     proc.stdout.on('data', chunk => { if (String(chunk).includes('서버 http')) resolve(proc); });
@@ -229,5 +231,50 @@ test('서버(운영): 쿠폰 공급사 연동 전 구매 503', async () => {
     const order = await call('order', { productId: 'coffee', quantity: 1 }, member.cookie);
     assert.equal(order.status, 503);
     assert.match(order.body.error, /쿠폰 발행 연동/);
+  } finally { await stop(proc); }
+});
+
+test('운영 서버에서 채널 인증을 분리하고 두 간편 로그인 인증 요청을 구성한다', async () => {
+  const v = 'V'.repeat(40), a = 'A'.repeat(40);
+  const initial = S.freshState();
+  const recipient = S.signup(initial, { name: '검수회원', email: 'connector@example.test', password: 'Testing1234', confirm: 'Testing1234', terms: true, privacy: true, age: true });
+  S.adjust(initial, 'a1', recipient.id, 10000, '검수 적립');
+  recipient.notify.alimtalk = true;
+  const proc = await start({ DEMO_MODE: 'off', ADMIN_PASSWORD: 'IntegrationTest2026!',
+    VOUCHER_ENABLED: 'on', VOUCHER_CONNECTOR_TOKEN: v, VOUCHER_PRODUCT_MAP: '{"market":"CERT"}',
+    ALIMTALK_ENABLED: 'on', ALIMTALK_CONNECTOR_TOKEN: a,
+    KAKAO_CLIENT_ID: 'test-kakao', KAKAO_CLIENT_SECRET: 'test-secret',
+    NAVER_CLIENT_ID: 'test-naver', NAVER_CLIENT_SECRET: 'test-secret' }, initial);
+  try {
+    for (const [channel, token, wrong] of [['voucher', v, a], ['alimtalk', a, v]]) {
+      const jobs = key => fetch(base + '/api/connectors/' + channel + '/jobs', { headers: { Authorization: 'Bearer ' + key } });
+      assert.equal((await jobs(wrong)).status, 401);
+      assert.deepEqual(await (await jobs(token)).json(), { jobs: [] });
+    }
+    const health = await (await fetch(base + '/api/health')).json();
+    assert.deepEqual(health.couponProducts, ['market']);
+    assert.equal(health.alimtalk, true);
+    const member = await call('login', { email: recipient.email, password: 'Testing1234' });
+    const receipt = await call('order', { productId: 'market', quantity: 1 }, member.cookie);
+    assert.equal(receipt.status, 200);
+    const id = receipt.body.result[0].id;
+    const report = (key, channel, body) => fetch(base + '/api/connectors/' + channel + '/result', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const issued = { id, operation: 'issue', result: 'issued', code: 'TEST-12345', expires: '2099-01-01' };
+    assert.equal((await report(a, 'voucher', issued)).status, 401);
+    assert.equal((await report(v, 'voucher', issued)).status, 200);
+    assert.equal((await report(v, 'voucher', issued)).status, 200);
+    const alerts = await (await fetch(base + '/api/connectors/alimtalk/jobs', { headers: { Authorization: 'Bearer ' + a } })).json();
+    assert.deepEqual(alerts.jobs, [{ id, operation: 'voucher_issued', recipientId: recipient.id }]);
+    assert.equal((await report(a, 'alimtalk', { id, operation: 'voucher_issued', result: 'sent' })).status, 200);
+    assert.equal((await call('revealCoupon', { id }, member.cookie)).body.result.code, issued.code);
+    for (const [provider, host] of [['kakao', 'kauth.kakao.com'], ['naver', 'nid.naver.com']]) {
+      const res = await fetch(base + '/auth/' + provider, { redirect: 'manual' });
+      const target = new URL(res.headers.get('location'));
+      assert.equal(target.hostname, host);
+      assert.equal(target.searchParams.get('client_id'), 'test-' + provider);
+      assert.ok(target.searchParams.get('state'));
+      assert.ok(target.searchParams.get('redirect_uri').endsWith('/auth/' + provider + '/callback'));
+    }
   } finally { await stop(proc); }
 });

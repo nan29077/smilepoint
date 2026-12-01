@@ -1,10 +1,10 @@
 import { escape, format, grades, icon } from '../catalog.js';
 import { account, balances, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=ux-1126c';
-import { pendingQueue, settlementTable } from './partner.js?v=ux-1126c';
-import { slides } from './site.js?v=ux-1126c';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=ux-1126c';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=ux-1126c';
+import { statementsPage } from './settle.js?v=integrations-1201';
+import { pendingQueue, settlementTable } from './partner.js?v=integrations-1201';
+import { slides } from './site.js?v=integrations-1201';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=integrations-1201';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=integrations-1201';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -373,7 +373,8 @@ function integrations(state) {
     ['users', 'Google 로그인', '.env의 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET · Redirect URI: /auth/google/callback', status(server.oauth?.google)],
     ['users', 'Apple 로그인', 'Apple Developer 서비스 ID와 키(.p8)로 client_secret(JWT) 생성 필요', status(false, '', '준비 중')],
     ['send', '웹하드 웹훅 발송', live ? (server.webhooks ? 'HMAC 서명 · 실패 시 최대 3회 재시도' : 'WEBHOOK_DELIVERY=off 로 꺼져 있음') : '서버 실행 시 동작', status(live && server.webhooks, '동작 중', '대기')],
-    ['gift', '모바일 쿠폰 공급사', '기프티쇼 비즈 등 계약 후 상품 조회·발행·취소 API 연결 (현재 자체 발급 코드)', status(false, '', '계약 전')],
+    ['gift', '기프티콘·상품권 공급사', '계약 상품별 발행·취소 결과를 주문에 반영합니다.', status(server.coupon, '접수 가능', '계약 전')],
+    ['send', '거래 알림톡', '수신 신청한 회원의 쿠폰 발행·PG 입금 완료 알림', status(server.alimtalk, '전달 가능', '계약 전')],
     ['bank', '출금 지급대행(펌뱅킹)', pay.live ? `${escape(pay.name)} API 연동 · 결과 통지 주소 /api/payout/webhook${pay.webhook ? '' : ' (PAYOUT_WEBHOOK_SECRET 미설정: 상태 조회로 확인)'}` : `.env의 PAYOUT_API_URL / PAYOUT_API_KEY 입력 시 자동 이체 · 현재 ${pay.api ? '모의 지급대행으로 흐름만 재현' : '관리자가 수동 지급'}`, status(pay.live, '연동됨', pay.api ? '모의' : '수동 지급')],
     ['bank', '계좌 1원 인증', live ? (server.bankVerify ? '.env의 BANK_VERIFY_URL로 1원 송금 요청 → 회원이 입금자명 숫자 입력' : 'BANK_VERIFY_URL 미설정 · 회원 관리에서 관리자가 명의 확인 후 승인') : '데모: 화면에 인증 숫자 표시', status(live && server.bankVerify, '연동됨', live ? '관리자 승인' : '데모')],
     ['shield', '본인 확인', '휴대폰 본인인증(PASS 등)으로 실명·명의 확인 (계약 후 가입 단계에 연결)', status(false, '', '계약 전')],

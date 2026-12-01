@@ -325,7 +325,7 @@ export function updateProfile(state, id, { name, phone, notify: prefs }) {
   }
   if (prefs && typeof prefs === 'object') {
     const next = { ...(target.notify ?? {}) };
-    for (const key of ['email', 'sms', 'marketing']) if (key in prefs) next[key] = !!prefs[key];
+    for (const key of ['email', 'sms', 'marketing', 'alimtalk']) if (key in prefs) next[key] = !!prefs[key];
     target.notify = next;
   }
   return target;
@@ -369,7 +369,7 @@ export function balances(state, userId) {
       totals.available -= amount;
       if (row.status === 'complete') totals.spent += amount;
       else totals.reserved += amount; // 심사 대기·이체 중
-      if (row.type === 'coupon' && row.status === 'complete') { chargeUsed += row.paid?.charge ?? 0; bonusUsed += row.paid?.bonus ?? 0; }
+      if (row.type === 'coupon') { chargeUsed += row.paid?.charge ?? 0; bonusUsed += row.paid?.bonus ?? 0; }
     }
   }
   totals.charged = Math.max(0, chargeIn - chargeUsed);
@@ -417,6 +417,10 @@ const user = (state, id) => {
 };
 const partnerOf = (state, id) => state.partners.find(item => item.id === id);
 
+export function queueTransactionAlert(state, row, event) {
+  if (account(state, row.userId)?.notify?.alimtalk === true)
+    row.alert = { event, status: 'queued', date: new Date().toISOString() };
+}
 export function notify(state, to, text, link = '', date = new Date().toISOString()) {
   state.notifications.unshift({ id: 'N-' + (state.notifications.length + 1) + '-' + Date.parse(date).toString(36), to, text, link, date, read: false });
   queueMail(state, to, text, link, date);
@@ -1140,6 +1144,7 @@ export function payoutResult(state, id, { ok, ref, provider, error } = {}) {
     row.updated = now;
     Object.assign(row.payout, { status: 'paid', paidAt: now });
     delete row.payout.error;
+    queueTransactionAlert(state, row, 'payout_paid');
     notify(state, row.userId, `출금 ${amount} P(실수령 ${(row.points - (row.fee ?? 0)).toLocaleString('ko-KR')}원)가 ${row.bank ?? '등록 계좌'}로 입금되었습니다.`, 'app/user/withdrawal');
     log(state, row.handler === 'auto' ? '자동 승인' : row.handler, '출금 지급', row.id, `${owner?.name} · ${amount} P · ${row.payout.provider || '지급대행'}${row.payout.ref ? ' ' + row.payout.ref : ''}`);
   } else {
@@ -1212,7 +1217,7 @@ export function runMockPayouts(state) {
 }
 
 // ───────── 쇼핑·쿠폰 ─────────
-export function order(state, userId, productId, quantity = 1) {
+export function order(state, userId, productId, quantity = 1, supplierSku = null) {
   user(state, userId);
   const product = state.products.find(item => item.id === productId);
   quantity = int(quantity);
@@ -1230,14 +1235,16 @@ export function order(state, userId, productId, quantity = 1) {
     chargeLeft -= fromCharge;
     const fromBonus = Math.min(bonusLeft, product.cost - fromCharge);
     bonusLeft -= fromBonus;
-    rows.push(record(state, { userId, type: 'coupon', product: productId, points: product.cost, status: 'complete',
+    rows.push(record(state, { userId, type: 'coupon', product: productId, points: product.cost, status: supplierSku ? 'pending' : 'complete',
+      ...(supplierSku ? { fulfillment: { operation: 'issue', sku: supplierSku, results: {} } } : {}),
       paid: { charge: fromCharge, bonus: fromBonus, point: product.cost - fromCharge - fromBonus }, supply: product.supplyPrice ?? null,
-      coupon: { code: randomDigits(12), expires: new Date(Date.now() + 90 * day).toISOString(), used: false, revealed: false } }));
+      coupon: { code: supplierSku ? '' : randomDigits(12), expires: supplierSku ? '' : new Date(Date.now() + 90 * day).toISOString(), used: false, revealed: false } }));
   }
   return rows;
 }
 export function setCouponUsed(state, userId, id, used = true) {
   const row = state.transactions.find(item => item.id === id && item.userId === userId && item.type === 'coupon' && item.status === 'complete') ?? fail('쿠폰을 찾을 수 없습니다.');
+  if (row.fulfillment && !row.coupon.revealed) fail('먼저 쿠폰 번호를 확인해 주세요.');
   row.coupon.used = !!used;
   if (used) row.coupon.revealed ||= new Date().toISOString();
   return row;
@@ -1934,6 +1941,14 @@ export function cancelCoupon(state, actorId, id, reason = '') {
   if (!isAdmin && row.coupon?.revealed) fail('쿠폰 번호를 확인한 쿠폰은 직접 취소할 수 없습니다. 사용하지 않았다면 고객센터로 문의해 주세요.');
   if (!isAdmin && Date.now() - new Date(row.date) > 7 * 86400000) fail('구매 후 7일이 지나 취소할 수 없습니다. 고객센터로 문의해 주세요.');
   if (isAdmin && !String(reason).trim()) fail('취소 사유를 입력해 주세요.');
+  if (row.fulfillment) {
+    if (row.fulfillment.results.cancel) fail('공급사가 취소를 거절한 주문입니다. 고객센터로 문의해 주세요.');
+    row.fulfillment.operation = 'cancel';
+    row.status = 'pending';
+    row.handler = actorId;
+    row.reason = String(reason).trim().slice(0, 100);
+    return { id: row.id, points: row.points, status: row.status };
+  }
   row.status = 'canceled';
   row.updated = new Date().toISOString();
   row.handler = actorId;
@@ -2024,7 +2039,7 @@ export function disableTotp(state, id, code) {
 export function deleteAccount(state, userId, { password, confirm } = {}) {
   const target = user(state, userId);
   if (target.password ? !security.verify(String(password ?? ''), target.password) : String(confirm ?? '').trim() !== '탈퇴') fail(target.password ? '비밀번호가 일치하지 않습니다.' : "확인을 위해 '탈퇴'를 입력해 주세요.");
-  if (state.transactions.some(row => row.userId === userId && ['pending', 'processing'].includes(row.status) && ['exchange', 'withdrawal'].includes(row.type))) fail('처리 중인 교환·출금이 있어 탈퇴할 수 없습니다. 처리가 끝난 뒤 다시 시도해 주세요.');
+  if (state.transactions.some(row => row.userId === userId && ['pending', 'processing'].includes(row.status) && ['exchange', 'withdrawal', 'coupon'].includes(row.type))) fail('처리 중인 교환·출금·쿠폰 주문이 있어 탈퇴할 수 없습니다. 처리가 끝난 뒤 다시 시도해 주세요.');
   if (state.transactions.some(row => row.userId === userId && row.type === 'exchange' && ['held', 'confirming'].includes(row.status))) fail('웹하드에서 넘어온 미확정 포인트가 있어 탈퇴할 수 없습니다. 포인트를 확정해 사용하거나 고객센터로 문의해 주세요.');
   const left = Math.max(0, balances(state, userId).available);
   for (const [partnerId, link] of Object.entries(target.links ?? {})) if (link.verified) queueWebhook(state, partnerId, 'member.unlinked', { member: link.loginId });

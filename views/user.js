@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=ux-1126c';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=integrations-1201';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -25,7 +25,7 @@ export const userDescriptions = {
 const unlinkedNote = '<p class="muted small">웹하드 아이디를 입력하면 해당 웹하드로 인증번호가 전송됩니다. 웹하드에서 받은 번호를 입력해야 연결이 완료되고, 연결된 계정으로만 웹하드 포인트를 넘겨받을 수 있습니다.</p>';
 const demoMode = state => state.server?.demo !== false;
 // 운영 모드에서 쿠폰 공급사 연동 전이면 구매를 막는다 (서버도 같은 기준으로 막음)
-export const shopLocked = state => !demoMode(state) && !state.server?.coupon;
+export const shopLocked = (state, productId) => !demoMode(state) && (!state.server?.coupon || (productId && !state.server?.couponProducts?.includes(productId)));
 
 function partnerExchangeCards(state, me) {
   const demo = demoMode(state);
@@ -258,15 +258,17 @@ function couponsPage(state, me, ui) {
   const now = new Date().toISOString();
   const mine = visibleTransactions(state, me).filter(row => row.type === 'coupon');
   const all = mine.filter(row => row.status === 'complete');
+  const pending = mine.filter(row => row.status === 'pending' && row.fulfillment);
   const groups = { usable: all.filter(row => !row.coupon.used && row.coupon.expires > now), used: all.filter(row => row.coupon.used), expired: all.filter(row => !row.coupon.used && row.coupon.expires <= now), canceled: mine.filter(row => row.status === 'canceled') };
   const labels = { usable: '사용 가능', used: '사용 완료', expired: '기간 만료', canceled: '취소·환불' };
   const list = groups[tab];
-  return `<div class="tabs" role="tablist">${Object.entries(labels).map(([id, label]) => `<button type="button" role="tab" class="tab ${tab === id ? 'active' : ''}" aria-selected="${tab === id}" data-action="ui" data-key="couponTab" data-value="${id}">${label} <b>${groups[id].length}</b></button>`).join('')}</div>
+  const processing = pending.map(row => `<li>${escape(productName(state, row.product))} · ${row.fulfillment.operation === 'cancel' ? '취소 확인 중' : '발행 대기'} · ${money(row.points)}</li>`).join('');
+  return `${processing ? '<section class="panel"><h2>처리 중인 주문</h2><ul>' + processing + '</ul></section>' : ''}<div class="tabs" role="tablist">${Object.entries(labels).map(([id, label]) => `<button type="button" role="tab" class="tab ${tab === id ? 'active' : ''}" aria-selected="${tab === id}" data-action="ui" data-key="couponTab" data-value="${id}">${label} <b>${groups[id].length}</b></button>`).join('')}</div>
     ${list.length ? `<div class="card-grid coupon-grid">${list.map(row => {
       const product = state.products.find(item => item.id === row.product);
       const left = Math.ceil((new Date(row.coupon.expires) - Date.now()) / 86400000);
       const hidden = !row.coupon.revealed || !row.coupon.code;
-      const code = hidden ? '' : `<button type="button" class="barcode-btn" data-action="barcode" data-id="${row.id}" aria-label="바코드 크게 보기">${barcode(row.coupon.code)}<code>${escape(row.coupon.code).replace(/(\d{4})(?=\d)/g, '$1 ')}</code></button>`;
+      const code = hidden ? '' : `<button type="button" class="barcode-btn" data-action="barcode" data-id="${row.id}" aria-label="바코드 크게 보기">${row.fulfillment ? '' : barcode(row.coupon.code)}<code>${escape(row.coupon.code).replace(/(\d{4})(?=\d)/g, '$1 ')}</code></button>`;
       const reveal = `<button type="button" class="barcode-btn locked" data-action="coupon-reveal" data-id="${row.id}">${icon('eye', 22)}<span>쿠폰 번호 보기</span><small>번호를 확인하면 직접 취소할 수 없어요</small></button>`;
       const canCancel = hidden && Date.now() - new Date(row.date) <= 7 * 86400000;
       return `<article class="coupon ${row.coupon.used ? 'used' : ''}"><div class="coupon-top"><span class="eyebrow">${escape(product?.brand ?? '')}</span>${tab === 'usable' ? pill('D-' + left, left < 15 ? 'pending' : 'complete') : pill(labels[tab])}</div>
@@ -446,6 +448,7 @@ function notifyOptions(state) {
   const mail = !!state.server?.mail;
   return [
     ['email', '이메일 알림', server && !mail ? '(메일 발송 연동 준비 중 — 지금은 앱 안 알림만 받아요)' : '출금 완료·확정 승인·쿠폰 등 거래 알림', false],
+    ['alimtalk', '거래 알림톡', '쿠폰 발행·출금 완료 안내', !state.server?.alimtalk],
     ['sms', '문자 알림', '(문자 발송 연동 준비 중)', true],
     ['marketing', '이벤트·혜택 수신', '광고성 정보 수신 동의', false],
   ];

@@ -15,6 +15,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clean, dispatch, ops } from './actions.js';
 import { testPassword } from './catalog.js';
+import { providerConfig, pendingJobs, finishJob } from './provider-jobs.mjs';
 import { createPayoutProvider } from './payout.mjs';
 import * as S from './state.js';
 
@@ -37,7 +38,8 @@ const staffSessionHours = Math.max(1, Number(env.STAFF_SESSION_HOURS) || 12); //
 if (demo && !loopback) console.warn('\n[보안 경고] 외부에서 접속할 수 있는 주소에서 데모 모드가 켜져 있습니다. 누구나 테스트 계정(최고 관리자 포함)으로 로그인할 수 있습니다. 운영 전 DEMO_MODE=off로 바꾸세요.\n');
 const payout = createPayoutProvider(env, { demo }); // 실제 지급대행 | 모의(데모) | null(운영 모드에서 미설정)
 // 쿠폰 공급사(기프티콘 등) API 연동 여부. 연동 전 운영 모드에서는 쿠폰 구매를 막는다 (자체 생성 번호는 실제 매장에서 쓸 수 없음).
-const couponLive = false;
+const connectors = providerConfig(env, demo);
+const couponLive = !!connectors.voucher;
 
 // ───────── 비밀번호: scrypt ─────────
 S.security.hash = text => {
@@ -153,7 +155,14 @@ for (const [key, entry] of Object.entries(sessions)) if (revokeAtBoot.has(entry.
 function writeAtomic(file, value) {
   const temp = `${file}.${process.pid}.tmp`;
   writeFileSync(temp, JSON.stringify(value));
-  renameSync(temp, file);
+  // Windows에서 백업이나 다른 읽기 핸들이 잠시 열려 있어도 원자적 교체를 유지한다.
+  for (let attempt = 0; ; attempt++) {
+    try { renameSync(temp, file); return; }
+    catch (error) {
+      if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt >= 5) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
+    }
+  }
 }
 // 하루 한 번(한국 시간 기준) 저장 직전의 db.json을 backups/db-YYYY-MM-DD.json으로 남기고, 오래된 백업은 정리한다.
 let backupDay = '';
@@ -276,7 +285,7 @@ const oauth = {
     authorize: 'https://kauth.kakao.com/oauth/authorize', token: 'https://kauth.kakao.com/oauth/token', id: env.KAKAO_CLIENT_ID, secret: env.KAKAO_CLIENT_SECRET, scope: 'profile_nickname account_email',
     profile: async token => { const r = await (await fetch('https://kapi.kakao.com/v2/user/me', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) })).json(); const a = r.kakao_account ?? {}; return { id: r.id, name: a.profile?.nickname, email: a.email, emailVerified: !!(a.is_email_valid && a.is_email_verified) }; },
   },
-  naver: env.NAVER_CLIENT_ID && {
+  naver: env.NAVER_CLIENT_ID && env.NAVER_CLIENT_SECRET && {
     authorize: 'https://nid.naver.com/oauth2.0/authorize', token: 'https://nid.naver.com/oauth2.0/token', id: env.NAVER_CLIENT_ID, secret: env.NAVER_CLIENT_SECRET, scope: '',
     profile: async token => { const r = (await (await fetch('https://openapi.naver.com/v1/nid/me', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) })).json()).response ?? {}; return { id: r.id, name: r.name ?? r.nickname, email: r.email, emailVerified: /@naver\.com$/i.test(r.email ?? '') }; },
   },
@@ -678,10 +687,29 @@ setInterval(deliverMails, 10000).unref();
 const emailVerifyOn = () => demo || !!env.MAIL_WEBHOOK_URL; // 메일을 보낼 수 있을 때만 이메일 인증을 요구한다
 function health() {
   return { ok: true, mode: 'server', demo, version: 2, oauth: Object.fromEntries(Object.keys(oauth).map(key => [key, !!oauth[key]])), webhooks: webhookDelivery, mail: !!env.MAIL_WEBHOOK_URL, emailVerify: emailVerifyOn(), bankVerify: !!env.BANK_VERIFY_URL,
-    payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, coupon: couponLive, time: new Date().toISOString() };
+    payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, coupon: couponLive, couponProducts: Object.keys(connectors.skus), alimtalk: !!connectors.alimtalk, time: new Date().toISOString() };
 }
 const sessionOps = { changePassword: 1, resetPassword: 1, setStaffStatus: 1, setMemberStatus: 1, resetWithToken: 1, deleteAccount: 1 };
 async function handleApi(request, response, url) {
+  const route = /^\/api\/connectors\/(voucher|alimtalk)\/(jobs|result)$/.exec(url.pathname);
+  if (route) {
+    const [, channel, action] = route;
+    if (!connectors[channel]) return json(response, 404, { error: 'disabled' });
+    if (!sameText(request.headers.authorization || '', 'Bearer ' + connectors[channel])) return json(response, 401, { error: 'unauthorized' });
+    if (action === 'jobs' && request.method === 'GET')
+      return json(response, 200, { jobs: pendingJobs(db, channel, url.searchParams.get('after') || '') });
+    if (action !== 'result' || request.method !== 'POST') return json(response, 405, { error: 'method_not_allowed' });
+    try {
+      const body = await readBody(request, 4096);
+      const before = structuredClone(db);
+      try { finishJob(db, channel, body); persist(); }
+      catch (error) { db = before; throw error; }
+      return json(response, 200, { ok: true });
+    } catch (error) {
+      if (error instanceof S.AppError) return json(response, error.status, { error: error.message });
+      throw error;
+    }
+  }
   if (url.pathname === '/api/health') return json(response, 200, health());
   const viewer = viewerOf(request);
   if (url.pathname === '/api/state' && request.method === 'GET') return json(response, 200, { state: view(viewer), server: health() });
@@ -720,7 +748,7 @@ async function handleApi(request, response, url) {
     db.session = null;
     backup = JSON.stringify(db); // 처리 중 오류가 나면 이 시점으로 되돌린다 (백업~저장 사이에 await가 없어 다른 요청과 섞이지 않음)
     let result;
-    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive, emailVerify: emailVerifyOn() }); }
+    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive, couponSkus: connectors.skus, emailVerify: emailVerifyOn() }); }
     catch (error) {
       if (op === 'login') for (const key of loginKeys) failed(key, key.startsWith('login-email') ? 15 * 60000 : 10 * 60000);
       if (['confirmLink', 'confirmBank', 'socialComplete'].includes(op)) failed(`code:${who}`);

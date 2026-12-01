@@ -58,7 +58,9 @@ export const ops = {
   // 쿠폰 발행: 데모는 자체 번호로 흐름만 보여 준다. 운영은 쿠폰 공급사 API 연동 후에만 판매한다.
   order: user((s, a, p, o) => {
     if (!o.demo && !o.coupon) throw new S.AppError('모바일 쿠폰 발행 연동을 준비 중입니다. 연동이 끝나면 구매할 수 있습니다.', 503);
-    return S.order(s, a.id, p.productId, p.quantity).map(row => ({ ...row, coupon: { ...row.coupon, code: '' } }));
+    const sku = !o.demo && o.couponSkus && Object.hasOwn(o.couponSkus, p.productId) ? o.couponSkus[p.productId] : null;
+    if (!o.demo && !sku) throw new S.AppError('공급사에 연결된 상품만 구매할 수 있습니다.', 503);
+    return S.order(s, a.id, p.productId, p.quantity, sku).map(row => ({ ...row, coupon: { ...row.coupon, code: '' } }));
   }),
   revealCoupon: user((s, a, p) => S.revealCoupon(s, a.id, p.id)),
   setCouponUsed: user((s, a, p) => S.setCouponUsed(s, a.id, p.id, !!p.used)),

@@ -166,7 +166,8 @@ test('선물·계좌 악용 방지와 쿠폰 취소', () => {
   assert.throws(() => S.cancelCoupon(state, 'a1', used.id, '사유'), /사용한/);
 });
 
-test('이벤트 적립·정산 대사·비밀번호 재설정·웹훅 주소 검증', () => {
+test('이벤트 적립·정산 대사·비밀번호 재설정·웹훅 주소 검증', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-20T03:00:00Z') });
   const state = legacy(fresh());
   link(state, 'u1', 'disk', 'disk_user');
   const row = S.exchange(state, 'u1', 'disk', 4000);
