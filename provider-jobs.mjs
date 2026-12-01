@@ -25,7 +25,7 @@ export function providerConfig(env, demo) {
 function jobFor(state, channel, row) {
   if (channel === 'voucher' && row.status === 'pending' && row.fulfillment) {
     const { operation, sku } = row.fulfillment;
-    return { id: row.id, operation, sku };
+    return { id: row.id, operation, sku, ...(row.fulfillment.review ? { review: row.fulfillment.review } : {}) };
   }
   if (channel === 'alimtalk' && row.alert?.status === 'queued' && Date.now() - Date.parse(row.alert.date) < 86400000) {
     const member = account(state, row.userId);
@@ -59,6 +59,10 @@ export function finishJob(state, channel, body) {
   if (result === 'issued') {
     if (typeof body.code !== 'string' || !/^[A-Za-z0-9-]{4,128}$/.test(body.code) || !Number.isFinite(Date.parse(body.expires)))
       throw new AppError('발행 번호와 유효기간을 확인해 주세요.', 400);
+    if (Date.parse(body.expires) <= Date.now()) {
+      f.review = 'expired';
+      return { review: true };
+    }
     Object.assign(row.coupon, { code: body.code, expires: new Date(body.expires).toISOString() });
     queueTransactionAlert(state, row, 'voucher_issued');
   }
@@ -70,6 +74,7 @@ export function finishJob(state, channel, body) {
   }
   row.status = refund ? 'canceled' : 'complete';
   row.updated = new Date().toISOString();
+  delete f.review;
   f.results[operation] = result;
   notify(state, row.userId, { issued: '쿠폰·상품권이 발행되었습니다.', not_issued: '발행이 거절되어 포인트를 돌려드렸습니다.', canceled: '공급사 취소가 완료되어 포인트를 돌려드렸습니다.', not_canceled: '공급사에서 취소를 거절했습니다. 고객센터에서 확인해 주세요.' }[result], 'app/user/coupons');
 }

@@ -9,7 +9,7 @@ export const types = {
 export const statuses = { pending: '처리 대기', processing: '이체 중', complete: '완료', rejected: '반려', canceled: '취소', held: '미확정', confirming: '승인 대기' };
 export const chargeMethods = { card: '신용·체크카드', easy: '간편결제', transfer: '계좌이체' };
 // 출금의 지급대행 이체 단계 (row.payout.status)
-export const payoutLabels = { queued: '이체 요청 대기', sent: '이체 처리 중', paid: '입금 완료', failed: '이체 실패' };
+export const payoutLabels = { queued: '이체 요청 대기', sending: '지급대행 요청 중', sent: '이체 처리 중', checking: '지급 결과 확인 중', paid: '입금 완료', failed: '이체 실패' };
 const credits = new Set(['exchange', 'attendance', 'reward', 'gift_in', 'charge']);
 const day = 86400000;
 // 출금 수수료: 출금 금액의 %(부가세 포함) · 최소 출금 금액 — 최고 관리자가 운영 설정에서 바꾼다.
@@ -346,7 +346,7 @@ export const direction = row => credits.has(row.type) || (row.type === 'adjust' 
 // locked: 확정 직후 출금 대기 시간(운영 설정) 안에 있는 포인트 · withdrawable: 출금·선물 가능 = 사용 가능 − 충전 − 혜택 − 출금 대기
 export const bonusTypes = new Set(['attendance', 'reward']);
 export function balances(state, userId) {
-  const totals = { available: 0, pending: 0, reserved: 0, earned: 0, spent: 0, unconfirmed: 0, confirming: 0, charged: 0, bonus: 0, locked: 0, withdrawable: 0 };
+  const totals = { available: 0, pending: 0, reserved: 0, withdrawalReserved: 0, couponReserved: 0, earned: 0, spent: 0, unconfirmed: 0, confirming: 0, charged: 0, bonus: 0, locked: 0, withdrawable: 0 };
   const settings = state.settings ?? {};
   const bonusOnly = settings.rewardCashout === false; // 혜택 포인트 현금 출금 막기 (기본: 막음)
   const holdMs = Math.max(0, Number(settings.withdrawHoldHours) || 0) * 3600000;
@@ -368,7 +368,11 @@ export function balances(state, userId) {
     } else if (row.status === 'pending' || row.status === 'processing' || row.status === 'complete') {
       totals.available -= amount;
       if (row.status === 'complete') totals.spent += amount;
-      else totals.reserved += amount; // 심사 대기·이체 중
+      else {
+        totals.reserved += amount;
+        if (row.type === 'withdrawal') totals.withdrawalReserved += amount;
+        if (row.type === 'coupon') totals.couponReserved += amount;
+      }
       if (row.type === 'coupon') { chargeUsed += row.paid?.charge ?? 0; bonusUsed += row.paid?.bonus ?? 0; }
     }
   }
@@ -1126,7 +1130,13 @@ const payoutRow = (state, id) => state.transactions.find(item => item.id === id 
 // 지급대행사가 요청을 접수함 (최종 결과는 웹훅 또는 상태 조회로 받는다)
 export function payoutSent(state, id, { ref = '', provider = '' } = {}) {
   const row = payoutRow(state, id);
-  Object.assign(row.payout, { status: 'sent', ref: String(ref).slice(0, 80), provider: String(provider).slice(0, 30), sentAt: new Date().toISOString(), attempts: (row.payout.attempts ?? 0) + 1 });
+  if (row.payout.status === 'queued') payoutSending(state, id, provider);
+  Object.assign(row.payout, { status: 'sent', ref: String(ref).slice(0, 80), provider: String(provider).slice(0, 30) });
+  return row;
+}
+export function payoutSending(state, id, provider) {
+  const row = payoutRow(state, id);
+  Object.assign(row.payout, { status: 'sending', ref: '', provider: String(provider).slice(0, 30), sentAt: new Date().toISOString(), attempts: (row.payout.attempts ?? 0) + 1 });
   delete row.payout.error;
   return row;
 }
@@ -1148,7 +1158,7 @@ export function payoutResult(state, id, { ok, ref, provider, error } = {}) {
     notify(state, row.userId, `출금 ${amount} P(실수령 ${(row.points - (row.fee ?? 0)).toLocaleString('ko-KR')}원)가 ${row.bank ?? '등록 계좌'}로 입금되었습니다.`, 'app/user/withdrawal');
     log(state, row.handler === 'auto' ? '자동 승인' : row.handler, '출금 지급', row.id, `${owner?.name} · ${amount} P · ${row.payout.provider || '지급대행'}${row.payout.ref ? ' ' + row.payout.ref : ''}`);
   } else {
-    Object.assign(row.payout, { status: 'failed', failedAt: now, error: String(error || '이체 실패').slice(0, 100) });
+    Object.assign(row.payout, { status: 'failed', confirmedUnpaid: true, failedAt: now, error: String(error || '이체 실패').slice(0, 100) });
     notify(state, 'admin', `이체 실패: ${owner?.name} · ${amount} P · ${row.payout.error}`, 'app/admin/payouts');
   }
   return row;
@@ -1162,7 +1172,9 @@ const failedPayout = (state, id) => {
 // 이미 송금됐으면 완료로, 처리 중이면 결과 대기로 바꾸고 다시 보내지 않는다. 조회가 안 되면 재시도를 막는다.
 export function retryPayout(state, adminId, id, check = null) {
   admin(state, adminId);
-  const row = failedPayout(state, id);
+  const row = payoutRow(state, id);
+  if (row.payout.status === 'checking' && !check) fail('지급 결과를 먼저 확인해 주세요.', 409);
+  if (!['failed', 'checking'].includes(row.payout.status)) fail('결과 확인 중이거나 실패한 출금만 처리할 수 있습니다.');
   if (check?.state === 'unknown') fail(`지급대행사에서 이체 여부를 확인하지 못해 재시도를 멈췄습니다. 잠시 뒤 다시 시도하거나 지급대행사 관리 화면에서 확인해 주세요. (${String(check.error ?? '').slice(0, 60)})`, 503);
   if (check?.state === 'paid') {
     Object.assign(row.payout, { status: 'sent' });
@@ -1241,6 +1253,9 @@ export function order(state, userId, productId, quantity = 1, supplierSku = null
       coupon: { code: supplierSku ? '' : randomDigits(12), expires: supplierSku ? '' : new Date(Date.now() + 90 * day).toISOString(), used: false, revealed: false } }));
   }
   return rows;
+}
+export function usableCoupon(row, now = Date.now()) {
+  return row.type === 'coupon' && row.status === 'complete' && !row.coupon?.used && Date.parse(row.coupon?.expires) > now;
 }
 export function setCouponUsed(state, userId, id, used = true) {
   const row = state.transactions.find(item => item.id === id && item.userId === userId && item.type === 'coupon' && item.status === 'complete') ?? fail('쿠폰을 찾을 수 없습니다.');
@@ -2055,6 +2070,14 @@ export function deleteAccount(state, userId, { password, confirm } = {}) {
 
 // 이전 버전에 저장된 데이터에 새 항목의 기본값을 채운다.
 export function normalize(state, demo = true) {
+  // 이전 버전의 실지급 실패에는 통신 오류도 섞여 있어 결과를 다시 조회한다.
+  for (const row of state.transactions ?? []) {
+    const p = row.payout;
+    if (row.status === 'processing' && p?.status === 'sending') p.status = 'checking';
+    if (row.status === 'processing' && p?.status === 'failed' && !p.confirmedUnpaid && p.provider !== '모의 지급대행' && p.error !== '출금 계좌를 확인할 수 없음') {
+      Object.assign(p, { status: 'checking', sentAt: p.failedAt || row.date });
+    }
+  }
   state.settings = { fee: 500, withdrawalMinimum: 5000, dailyWithdrawLimit: 500000, attendancePoints: 10, attendanceBonus: 50, signupBonus: 1000, referralBonus: 500, giftMinimum: 1000, dailyGiftLimit: 100000, maintenance: false, ...state.settings };
   state.settings.mockWebhardBalance ??= demo;
   state.settings.payoutMode ??= demo ? 'api' : 'manual';

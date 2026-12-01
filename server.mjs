@@ -551,23 +551,35 @@ async function processPayouts() {
       const request = S.payoutRequest(db, row);
       changed = true;
       if (!request?.bankCode) { S.payoutResult(db, id, { ok: false, provider: payout.name, error: '출금 계좌를 확인할 수 없음' }); continue; }
+      // 외부 전송 전에 저장해 재시작 시 같은 주문을 다시 보내지 않고 결과부터 조회한다.
+      S.payoutSending(db, id, payout.name);
+      persist();
       try {
         const result = await payout.transfer(request);
-        if (!apply(id, result)) S.payoutSent(db, id, { ref: result.ref, provider: payout.name });
+        const latest = db.transactions.find(item => item.id === id);
+        if (latest?.status !== 'processing' || latest.payout?.status !== 'sending') continue;
+        if (!apply(id, result)) {
+          if (result.state === 'unknown') latest.payout.status = 'checking';
+          else S.payoutSent(db, id, { ref: result.ref, provider: payout.name });
+        }
       } catch (error) {
         // 응답을 받지 못하면 송금 여부를 알 수 없다. 자동으로 다시 보내지 않고 관리자가 확인하게 한다.
         console.error('[지급대행] 이체 요청 실패:', id, error.message);
-        try { S.payoutResult(db, id, { ok: false, provider: payout.name, error: '응답 없음 · 지급대행사에서 이체 여부 확인 필요' }); } catch {}
+        const latest = db.transactions.find(item => item.id === id);
+        if (latest?.status === 'processing' && latest.payout?.status === 'sending') latest.payout.status = 'checking';
       }
     }
     // 접수 후 1분이 지나도 결과 통지가 없으면 상태를 조회한다.
-    const waiting = db.transactions.filter(row => row.type === 'withdrawal' && row.status === 'processing' && row.payout?.status === 'sent'
+    const waiting = db.transactions.filter(row => row.type === 'withdrawal' && row.status === 'processing' && ['sent', 'checking'].includes(row.payout?.status)
       && Date.now() - Date.parse(row.payout.sentAt) > 60000 && Date.now() - (row.payout.checkedAt ?? 0) > 60000).slice(0, 10);
-    for (const { id } of waiting) {
+    for (const pending of waiting) {
+      const { id } = pending;
+      const attempts = pending.payout.attempts;
+      pending.payout.checkedAt = Date.now();
       try {
         const result = await payout.status({ transferId: id });
         const row = db.transactions.find(item => item.id === id);
-        if (row?.payout?.status !== 'sent') continue;
+        if (!['sent', 'checking'].includes(row?.payout?.status) || row.payout.attempts !== attempts) continue;
         row.payout.checkedAt = Date.now();
         apply(id, result);
         changed = true;
@@ -616,7 +628,7 @@ async function handlePayoutWebhook(request, response) {
     S.notify(db, 'admin', `주의: 반려한 출금 ${row.id}이(가) 지급대행사에서는 송금 완료로 통지되었습니다. 회원 포인트를 확인해 주세요.`, 'app/admin/payouts');
     persist();
   }
-  if (row.status !== 'processing' || event.state === 'accepted') return json(response, 200, { ok: true, status: row.status });
+  if (row.status !== 'processing' || !['paid', 'failed'].includes(event.state)) return json(response, 200, { ok: true, status: row.status });
   // 실패로 기록된 뒤 늦게 도착한 성공 통지도 반영한다 (응답 없음 → 실제로는 송금된 경우).
   if (row.payout?.status === 'failed' && event.state === 'failed') return json(response, 200, { ok: true, status: row.status });
   S.payoutResult(db, row.id, { ok: event.state === 'paid', ref: event.ref, provider: payout.name, error: event.error });
@@ -702,7 +714,11 @@ async function handleApi(request, response, url) {
     try {
       const body = await readBody(request, 4096);
       const before = structuredClone(db);
-      try { finishJob(db, channel, body); persist(); }
+      try {
+        const outcome = finishJob(db, channel, body);
+        persist();
+        if (outcome?.review) return json(response, 422, { error: '만료된 발행 번호입니다. 공급사에서 유효한 번호 또는 미발행 여부를 확인해 주세요.' });
+      }
       catch (error) { db = before; throw error; }
       return json(response, 200, { ok: true });
     } catch (error) {
@@ -876,7 +892,7 @@ const server = createServer(async (request, response) => {
 });
 server.on('error', error => { console.error(`서버를 시작할 수 없습니다. ${error.message}`); process.exitCode = 1; });
 server.listen(port, host, () => {
-  console.log(`스마일 포인트 서버 http://localhost:${port}/`);
+  console.log(`스마일 포인트 서버 http://localhost:${server.address().port}/`);
   console.log(`  데이터: ${dbFile}`);
   console.log(`  데모 모드: ${demo ? '켜짐 (테스트 계정 로그인 가능)' : '꺼짐 (운영 모드)'}`);
   console.log(`  소셜 로그인: ${Object.entries(oauth).map(([k, v]) => `${k}=${v ? '연동' : '미설정'}`).join(', ')}`);

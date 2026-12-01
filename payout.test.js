@@ -117,9 +117,10 @@ test('지급대행: 응답 없음으로 실패한 출금은 재시도 전에 상
   assert.equal(first.status, 200, JSON.stringify(first.body));
   const id = first.body.result.id;
   await call('review', { id, status: 'complete' }, admin.cookie);
-  await until(async () => (await rowOf(admin.cookie, id)).payout.status === 'failed');
+  await until(async () => (await rowOf(admin.cookie, id)).payout.status === 'checking');
   const posts = () => received.filter(r => r.method === 'POST' && r.url === '/v1/transfers' && r.body?.transferId === id).length;
   assert.equal(posts(), 1);
+  assert.equal((await call('refundPayout', { id, reason: '지급 불명' }, admin.cookie)).status, 400);
   // 실제로는 송금된 경우: 조회 결과가 완료면 다시 보내지 않고 완료 처리
   reply = () => ({ code: 200, body: { status: 'COMPLETED', transferKey: 'TK-real' } });
   const retried = await call('retryPayout', { id }, admin.cookie);
@@ -134,10 +135,10 @@ test('지급대행: 응답 없음으로 실패한 출금은 재시도 전에 상
   reply = () => ({ code: 503, body: {} });
   const id2 = (await call('withdraw', { amount: 11000 }, user.cookie)).body.result.id;
   await call('review', { id: id2, status: 'complete' }, admin.cookie);
-  await until(async () => (await rowOf(admin.cookie, id2)).payout.status === 'failed');
+  await until(async () => (await rowOf(admin.cookie, id2)).payout.status === 'checking');
   const refused = await call('retryPayout', { id: id2 }, admin.cookie);
   assert.equal(refused.status, 503);
-  assert.equal((await rowOf(admin.cookie, id2)).payout.status, 'failed');
+  assert.equal((await rowOf(admin.cookie, id2)).payout.status, 'checking');
   // 조회 결과 미송금(실패)이면 다시 보낸다
   reply = () => ({ code: 200, body: { status: 'FAILED' } });
   assert.equal((await call('retryPayout', { id: id2 }, admin.cookie)).body.result.retryOutcome, 'requeued');

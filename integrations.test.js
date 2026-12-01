@@ -75,3 +75,43 @@ test('세 웹하드에서 같은 거래번호를 보내도 업체별로 한 번�
   assert.equal(rows.length, 3);
   assert.equal(new Set(rows.map(row => row.partner)).size, 3);
 });
+
+test('만료 번호는 확인 대기로 남고 정정 결과 또는 미발행 확정만 반영한다', () => {
+  for (const corrected of [true, false]) {
+    const db = S.freshState();
+    const before = S.balances(db, 'u1');
+    const row = buy(db, 'market');
+    const { id, points } = row;
+    const snapshot = () => S.balances(db, 'u1');
+    const issue = expires => finishJob(db, 'voucher', { id, operation: 'issue', result: 'issued', code: 'TEST-4321', expires });
+    assert.deepEqual(issue('2020-01-01'), { review: true });
+    assert.equal(pendingJobs(db, 'voucher')[0].review, 'expired');
+    assert.equal(snapshot().couponReserved, before.couponReserved + points);
+    assert.equal(snapshot().withdrawalReserved, before.withdrawalReserved);
+    assert.throws(() => S.revealCoupon(db, 'u1', id));
+    assert.deepEqual(pendingJobs(db, 'alimtalk'), []);
+    if (corrected) {
+      issue('2099-01-01');
+      issue('2099-01-01');
+      assert.equal(S.revealCoupon(db, 'u1', id).code, 'TEST-4321');
+      assert.equal(snapshot().available, before.available - points);
+    } else {
+      finishJob(db, 'voucher', { id, operation: 'issue', result: 'not_issued' });
+      assert.deepEqual(snapshot(), before);
+    }
+    assert.equal(snapshot().couponReserved, before.couponReserved);
+  }
+});
+
+test('이전 버전의 응답 불명 출금은 재시작해도 반려·재송금할 수 없다', () => {
+  const db = S.freshState();
+  const row = db.transactions.find(r => r.type === 'withdrawal');
+  row.status = 'processing';
+  row.payout = { status: 'failed', provider: '검수 PG', error: '응답 없음', failedAt: row.date };
+  S.normalize(db);
+  assert.equal(row.payout.status, 'checking');
+  assert.throws(() => S.refundPayout(db, 'a1', row.id, '지급 불명'));
+  assert.throws(() => S.retryPayout(db, 'a1', row.id));
+  S.payoutResult(db, row.id, { ok: false, error: '미지급 확정' });
+  assert.equal(S.refundPayout(db, 'a1', row.id, '미지급 확인').status, 'rejected');
+});

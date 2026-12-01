@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
-import { activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=integrations-1201';
+import { usableCoupon, activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=audit-fixes-1201';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -106,7 +106,7 @@ function overview(state, me) {
     <div class="card-grid metrics four">
       ${metric('사용 가능', money(bal.available), 'wallet', bal.charged || bal.bonus || bal.locked ? `출금 가능 ${format(bal.withdrawable)} P · 쿠폰 전용 ${format(bal.charged + bal.bonus)} P${bal.locked ? ` · 출금 대기 ${format(bal.locked)} P` : ''}` : '출금·쇼핑·선물에 사용', 0)}
       ${metric('미확정', money(bal.unconfirmed + bal.confirming), 'clock', bal.confirming ? `웹하드 승인 대기 ${format(bal.confirming)} P` : '확정하면 사용 가능', 1)}
-      ${metric('처리 중', money(bal.reserved), 'bank', '진행 중인 출금 신청', 2)}
+      ${metric('처리 중', money(bal.reserved), 'bank', `출금 ${money(bal.withdrawalReserved)} · 쿠폰 주문 ${money(bal.couponReserved)}`, 2)}
       ${metric('이번 달 적립', money(monthIn), 'star', '교환·출석·이벤트 합계', 3, trend(thisWeek, prevWeek))}
     </div>
     ${active.length ? panel('진행 중인 신청', `<div class="track-list">${active.map(row => trackCard(state, row)).join('')}</div>`, pill(active.length + '건 진행 중', 'pending')) : ''}
@@ -246,7 +246,7 @@ function chargePage(state, me) {
 
 function shopPage(state, me) {
   const bal = balances(state, me.id);
-  const owned = visibleTransactions(state, me).filter(row => row.type === 'coupon' && !row.coupon?.used).length;
+  const owned = visibleTransactions(state, me).filter(row => usableCoupon(row)).length;
   return `<div class="shop-bar"><div><span>사용 가능</span><strong>${money(bal.available)}</strong></div>${bal.charged ? `<div><span>충전 포인트</span><strong>${money(bal.charged)}</strong></div>` : ''}${bal.bonus ? `<div><span>혜택 포인트</span><strong>${money(bal.bonus)}</strong></div>` : ''}<div><span>보유 쿠폰</span><strong>${owned}장</strong></div>${button('충전하기', '#app/user/charge', 'btn outline sm', 'card')}${button('쿠폰함', '#app/user/coupons', 'btn outline sm', 'ticket')}</div>
     ${bal.unconfirmed ? `<div class="notice-bar warn">${icon('clock', 18)}<span>미확정 포인트 <b>${format(bal.unconfirmed)} P</b>는 확정해야 쇼핑에 사용할 수 있어요.</span>${button('확정하기', '#app/user/exchange', 'btn outline sm', 'check')}</div>` : ''}
     ${shopLocked(state) ? `<div class="notice-bar warn">${icon('alert', 18)}<span>모바일 쿠폰 발행 연동을 준비 중입니다. 연동이 끝나면 바로 구매할 수 있어요.</span></div>` : ''}
@@ -259,10 +259,10 @@ function couponsPage(state, me, ui) {
   const mine = visibleTransactions(state, me).filter(row => row.type === 'coupon');
   const all = mine.filter(row => row.status === 'complete');
   const pending = mine.filter(row => row.status === 'pending' && row.fulfillment);
-  const groups = { usable: all.filter(row => !row.coupon.used && row.coupon.expires > now), used: all.filter(row => row.coupon.used), expired: all.filter(row => !row.coupon.used && row.coupon.expires <= now), canceled: mine.filter(row => row.status === 'canceled') };
+  const groups = { usable: all.filter(row => usableCoupon(row)), used: all.filter(row => row.coupon.used), expired: all.filter(row => !row.coupon.used && row.coupon.expires <= now), canceled: mine.filter(row => row.status === 'canceled') };
   const labels = { usable: '사용 가능', used: '사용 완료', expired: '기간 만료', canceled: '취소·환불' };
   const list = groups[tab];
-  const processing = pending.map(row => `<li>${escape(productName(state, row.product))} · ${row.fulfillment.operation === 'cancel' ? '취소 확인 중' : '발행 대기'} · ${money(row.points)}</li>`).join('');
+  const processing = pending.map(row => `<li>${escape(productName(state, row.product))} · ${row.fulfillment.review === 'expired' ? '공급사 유효기간 확인 중' : row.fulfillment.operation === 'cancel' ? '취소 확인 중' : '발행 대기'} · ${money(row.points)}</li>`).join('');
   return `${processing ? '<section class="panel"><h2>처리 중인 주문</h2><ul>' + processing + '</ul></section>' : ''}<div class="tabs" role="tablist">${Object.entries(labels).map(([id, label]) => `<button type="button" role="tab" class="tab ${tab === id ? 'active' : ''}" aria-selected="${tab === id}" data-action="ui" data-key="couponTab" data-value="${id}">${label} <b>${groups[id].length}</b></button>`).join('')}</div>
     ${list.length ? `<div class="card-grid coupon-grid">${list.map(row => {
       const product = state.products.find(item => item.id === row.product);
@@ -270,10 +270,11 @@ function couponsPage(state, me, ui) {
       const hidden = !row.coupon.revealed || !row.coupon.code;
       const code = hidden ? '' : `<button type="button" class="barcode-btn" data-action="barcode" data-id="${row.id}" aria-label="바코드 크게 보기">${row.fulfillment ? '' : barcode(row.coupon.code)}<code>${escape(row.coupon.code).replace(/(\d{4})(?=\d)/g, '$1 ')}</code></button>`;
       const reveal = `<button type="button" class="barcode-btn locked" data-action="coupon-reveal" data-id="${row.id}">${icon('eye', 22)}<span>쿠폰 번호 보기</span><small>번호를 확인하면 직접 취소할 수 없어요</small></button>`;
-      const canCancel = hidden && Date.now() - new Date(row.date) <= 7 * 86400000;
+      const declined = row.fulfillment?.results.cancel === 'not_canceled';
+      const canCancel = !declined && hidden && Date.now() - new Date(row.date) <= 7 * 86400000;
       return `<article class="coupon ${row.coupon.used ? 'used' : ''}"><div class="coupon-top"><span class="eyebrow">${escape(product?.brand ?? '')}</span>${tab === 'usable' ? pill('D-' + left, left < 15 ? 'pending' : 'complete') : pill(labels[tab])}</div>
         <h2>${escape(productName(state, row.product))}</h2>${tab === 'canceled' ? `<p class="canceled-note">취소된 쿠폰입니다${row.reason ? ' · ' + escape(row.reason) : ''}</p>` : hidden && tab !== 'expired' ? reveal : code}
-        <div class="coupon-foot"><small>~ ${showDate(row.coupon.expires)} · ${format(row.points)} P</small>${tab === 'usable' ? `<span class="coupon-actions">${canCancel ? action('취소', 'coupon-cancel', `data-id="${row.id}"`, 'text-btn muted-btn') : ''}${hidden ? '' : action('사용 완료', 'coupon-used', `data-id="${row.id}"`, 'text-btn')}</span>` : tab === 'used' ? action('되돌리기', 'coupon-unused', `data-id="${row.id}"`, 'text-btn') : tab === 'canceled' ? `<small>${row.points.toLocaleString('ko-KR')} P 환불</small>` : ''}</div></article>`;
+        <div class="coupon-foot"><small>~ ${showDate(row.coupon.expires)} · ${format(row.points)} P</small>${tab === 'usable' ? `<span class="coupon-actions">${declined ? button('취소 거절 · 고객센터 문의', '#app/user/support', 'text-btn', 'chevron') : ''}${canCancel ? action('취소', 'coupon-cancel', `data-id="${row.id}"`, 'text-btn muted-btn') : ''}${hidden ? '' : action('사용 완료', 'coupon-used', `data-id="${row.id}"`, 'text-btn')}</span>` : tab === 'used' ? action('되돌리기', 'coupon-unused', `data-id="${row.id}"`, 'text-btn') : tab === 'canceled' ? `<small>${row.points.toLocaleString('ko-KR')} P 환불</small>` : ''}</div></article>`;
     }).join('')}</div>` : blank(tab === 'usable' ? '사용 가능한 쿠폰이 없습니다. 포인트 쇼핑에서 골라 보세요.' : labels[tab] + ' 쿠폰이 없습니다.', 'ticket')}
     ${tab === 'usable' ? `<p class="center">${button('쿠폰 쇼핑하기', '#app/user/shop', 'btn outline', 'shop')}</p>` : ''}`;
 }

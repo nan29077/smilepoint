@@ -1,9 +1,9 @@
 import { escape, icon, roles } from '../catalog.js';
-import { linkRequests, notificationsFor } from '../state.js';
-import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=integrations-1201';
-import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=integrations-1201';
-import { avatar, brand, setPaging } from './ui.js?v=integrations-1201';
-import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=integrations-1201';
+import { usableCoupon, linkRequests, notificationsFor } from '../state.js';
+import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=audit-fixes-1201';
+import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=audit-fixes-1201';
+import { avatar, brand, setPaging } from './ui.js?v=audit-fixes-1201';
+import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=audit-fixes-1201';
 
 export const menus = { user: userMenu, partner: partnerMenu, admin: adminMenu };
 const descriptions = { user: userDescriptions, partner: partnerDescriptions, admin: adminDescriptions };
@@ -17,8 +17,7 @@ function badges(state, me) {
   const statements = (state.statements ?? []).filter(item => item.status === 'issued');
   if (me.role === 'admin') return { statements: statements.filter(item => item.due < today || item.dispute).length, requests: pending.filter(r => r.type === 'exchange').length + asks.length, payouts: pending.filter(r => r.type === 'withdrawal').length + state.transactions.filter(r => r.type === 'withdrawal' && r.status === 'processing' && r.payout?.status === 'failed').length, support: state.tickets.filter(t => t.status === 'open').length, members: state.accounts.filter(a => a.bankRequest).length };
   if (me.role === 'partner') return { statements: statements.filter(item => item.partner === me.partnerId && !item.ack && !item.dispute).length, confirms: asks.filter(item => item.partner === me.partnerId).length, requests: pending.filter(r => r.type === 'exchange' && r.partner === me.partnerId && !r.partnerApproved).length + (state.linkRequests ?? linkRequests(state, me.partnerId)).length };
-  const now = new Date().toISOString();
-  return { exchange: state.transactions.filter(r => r.userId === me.id && r.type === 'exchange' && r.status === 'held').length, coupons: state.transactions.filter(r => r.userId === me.id && r.type === 'coupon' && r.status === 'complete' && !r.coupon?.used && r.coupon?.expires > now).length, support: state.tickets.filter(t => t.userId === me.id && t.status === 'answered' && !t.seen).length, alerts: notificationsFor(state, me).filter(item => !item.read).length };
+  return { exchange: state.transactions.filter(r => r.userId === me.id && r.type === 'exchange' && r.status === 'held').length, coupons: state.transactions.filter(r => r.userId === me.id && usableCoupon(r)).length, support: state.tickets.filter(t => t.userId === me.id && t.status === 'answered' && !t.seen).length, alerts: notificationsFor(state, me).filter(item => !item.read).length };
 }
 
 export function dashboard(state, me, page, ui) {

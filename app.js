@@ -1,20 +1,21 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=integrations-1201';
-import { statementDetail } from './views/settle.js?v=integrations-1201';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=integrations-1201';
-import { legalBody } from './views/legal.js?v=integrations-1201';
-import { hero, landing, legalPage, login, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=integrations-1201';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=integrations-1201';
-import { notificationList, shopLocked } from './views/user.js?v=integrations-1201';
+import { memberDetail, partnerForm, productForm } from './views/admin.js?v=audit-fixes-1201';
+import { statementDetail } from './views/settle.js?v=audit-fixes-1201';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=audit-fixes-1201';
+import { legalBody } from './views/legal.js?v=audit-fixes-1201';
+import { hero, landing, legalPage, login, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=audit-fixes-1201';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=audit-fixes-1201';
+import { notificationList, shopLocked } from './views/user.js?v=audit-fixes-1201';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
 const toast = document.querySelector('#toast');
 toast?.addEventListener('click', () => { toast.hidden = true; }); // 알림 띠는 눌러서 바로 닫을 수 있다
 const landingIds = new Set(['partners', 'withdraw', 'shop', 'guide', 'support']);
-let state = S.load();
+const staticPreview = location.origin === 'https://nan29077.github.io' && location.pathname.startsWith('/smilepoint/');
+let state;
 let server = { mode: 'demo', demo: true, oauth: {} };
 let pollTimer;
 let dirty = false;
@@ -86,14 +87,23 @@ function scheduleMockPayouts() {
 }
 const withServer = value => Object.assign(value, { server });
 async function boot() {
-  try {
-    const health = await fetch('./api/health', { cache: 'no-store' }).then(r => r.ok ? r.json() : null);
-    if (health?.mode === 'server') {
+  if (staticPreview) {
+    state = withServer(S.load());
+    scheduleMockPayouts();
+  } else {
+    try {
+      const health = await api('./api/health');
+      if (health.mode !== 'server') throw new Error('서버 연결 실패');
+      const data = await api('./api/state');
+      if (!data.state?.accounts) throw new Error('상태 조회 실패');
       server = health;
-      state = withServer((await api('./api/state')).state);
+      state = withServer(data.state);
+    } catch {
+      app.innerHTML = '<main class="container"><h1>서버에 연결할 수 없습니다</h1><p>잠시 후 다시 연결해 주세요.</p><button class="btn primary" id="retry-connection">다시 연결</button></main>';
+      document.querySelector('#retry-connection').onclick = () => location.reload();
+      return;
     }
-  } catch {}
-  if (!live()) { try { S.save(state); } catch {} withServer(state); scheduleMockPayouts(); }
+  }
   render();
   clearInterval(pollTimer);
   if (live()) pollTimer = setInterval(poll, 15000);
@@ -320,7 +330,7 @@ function transactionDialog(id) {
   const api = state.settings.payoutMode === 'api';
   const options = [['complete', row.type === 'withdrawal' ? (api ? '승인 · 이체 요청' : '지급 완료') : '승인'], ['rejected', '반려'], ['canceled', '신청 취소']].filter(([status]) => S.canUpdate(row, viewer, status));
   const failedPayout = viewer.role === 'admin' && row.type === 'withdrawal' && row.status === 'processing' && row.payout?.status === 'failed';
-  const couponCancel = viewer.role === 'admin' && row.type === 'coupon' && row.status === 'complete' && !row.coupon?.used;
+  const couponCancel = viewer.role === 'admin' && row.type === 'coupon' && row.status === 'complete' && !row.coupon?.used && !row.fulfillment?.results.cancel;
   const reversible = row.type === 'exchange' && row.status === 'complete' && !row.reversed && (viewer.role === 'admin' || (viewer.role === 'partner' && Date.now() - new Date(row.updated ?? row.date) <= 30 * 86400000));
   const cancelable = row.type === 'exchange' && row.status === 'held' && row.transferId && (viewer.role === 'admin' || viewer.role === 'partner');
   const chargeCancel = viewer.role === 'admin' && row.type === 'charge' && row.status === 'complete';
@@ -791,6 +801,7 @@ app.addEventListener('touchend', event => {
 // 화면은 즉시 바꾸고, 서버 모드면 최신 데이터를 받아 달라진 경우에만 다시 그린다.
 let navSeq = 0;
 window.addEventListener('hashchange', async () => {
+  if (!state) return;
   if (modal.open) modal.close();
   closeMenus();
   dirty = false;
@@ -814,6 +825,6 @@ function closeMenus() {
   for (const toggle of document.querySelectorAll('[data-action="site-menu"], [data-action="dash-menu"]')) toggle.setAttribute('aria-expanded', 'false');
 }
 window.addEventListener('storage', event => {
-  if (!live() && (event.key === S.storageKey || event.key === null)) { state = withServer(S.load()); if (modal.open) modal.close(); render(true); }
+  if (staticPreview && state && (event.key === S.storageKey || event.key === null)) { state = withServer(S.load()); if (modal.open) modal.close(); render(true); }
 });
 boot();

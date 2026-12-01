@@ -33,15 +33,14 @@ function httpProvider(env) {
   const outcome = data => {
     const status = String(data?.status ?? data?.result ?? '').toUpperCase();
     if (['COMPLETED', 'COMPLETE', 'SUCCESS', 'PAID', 'DONE'].includes(status)) return 'paid';
-    if (['FAILED', 'FAIL', 'REJECTED', 'CANCELED', 'CANCELLED', 'ERROR'].includes(status)) return 'failed';
-    return 'accepted';
+    if (['FAILED', 'FAIL', 'REJECTED', 'CANCELED', 'CANCELLED'].includes(status)) return 'failed';
+    return ['ACCEPTED', 'PENDING', 'PROCESSING'].includes(status) ? 'accepted' : 'unknown';
   };
-  const result = (response, data) => {
+  const result = (response, data, submitting = false) => {
     const ref = String(data?.transferKey ?? data?.id ?? data?.ref ?? '');
-    // 5xx는 송금 여부를 알 수 없다 → 호출한 쪽에서 "확인 필요"로 처리한다.
-    if (response.status >= 500) throw new Error(`지급대행 서버 오류 (HTTP ${response.status})`);
-    if (!response.ok) return { state: 'failed', ref, error: String(data?.message ?? data?.error ?? `HTTP ${response.status}`) };
     const state = outcome(data);
+    const refused = submitting && [400, 422].includes(response.status) && state === 'failed';
+    if (!response.ok && !refused) throw new Error(`지급대행 응답 확인 필요 (HTTP ${response.status})`);
     return { state, ref, error: state === 'failed' ? String(data?.message ?? data?.error ?? '이체가 거절되었습니다') : '' };
   };
   return {
@@ -50,7 +49,7 @@ function httpProvider(env) {
     async transfer(request) {
       const body = JSON.stringify(transferBody(request));
       const response = await fetch(base + '/transfers', { method: 'POST', body, signal: AbortSignal.timeout(timeout), headers: { ...headers(body), 'Idempotency-Key': request.transferId } });
-      return result(response, await response.json().catch(() => ({})));
+      return result(response, await response.json().catch(() => ({})), true);
     },
     // 이체 결과 조회 (웹훅이 오지 않을 때 사용)
     async status({ transferId }) {

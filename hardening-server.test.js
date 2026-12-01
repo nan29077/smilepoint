@@ -8,17 +8,19 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
 const dir = mkdtempSync(join(tmpdir(), 'smilepoint-hard-'));
-const port = 5000 + Math.floor(Math.random() * 400);
-const base = `http://127.0.0.1:${port}`;
+let port, base;
 let child;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function start(extra = {}, dataDir = dir, p = port) {
+function start(extra = {}, dataDir = dir, p = 0) {
   return new Promise((resolve, reject) => {
     const proc = spawn(process.execPath, ['server.mjs'], { env: { ...process.env, PORT: String(p), DATA_DIR: dataDir, WEBHOOK_DELIVERY: 'off', ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
     proc.stderr.on('data', chunk => { err += chunk; });
-    proc.stdout.on('data', chunk => { if (String(chunk).includes('서버 http')) resolve(proc); });
+    proc.stdout.on('data', chunk => {
+      const match = String(chunk).match(/서버 http:\/\/localhost:(\d+)/);
+      if (match) { proc.port = Number(match[1]); resolve(proc); }
+    });
     proc.on('exit', code => reject(Object.assign(new Error('server exited ' + code), { code, stderr: err })));
     setTimeout(() => reject(new Error('timeout')), 8000);
   });
@@ -39,7 +41,7 @@ function slowPartnerRequest(key, path, head, tail) {
   return { finish: () => new Promise(resolve => { sock.on('close', () => resolve(response)); sock.write(tail); }) };
 }
 
-before(async () => { child = await start(); });
+before(async () => { child = await start(); port = child.port; base = `http://127.0.0.1:${port}`; });
 after(async () => { if (child) await stop(child); rmSync(dir, { recursive: true, force: true }); });
 
 test('제휴사 API가 실패해도 본문을 받는 동안 저장된 다른 요청은 사라지지 않는다', async () => {
@@ -97,8 +99,8 @@ test('데이터 파일이 깨져 있으면 덮어쓰지 않고 시작을 멈춘�
 
 test('운영 모드: 허용 IP를 등록한 제휴사는 다른 IP에서 호출할 수 없고, 운영진은 2단계 인증 전 조회만 가능', async () => {
   const prod = mkdtempSync(join(tmpdir(), 'smilepoint-prodip-'));
-  const p = port + 4;
-  const proc = await start({ DEMO_MODE: 'off', ADMIN_PASSWORD: 'Owner2026pass' }, prod, p);
+  const proc = await start({ DEMO_MODE: 'off', ADMIN_PASSWORD: 'Owner2026pass' }, prod);
+  const p = proc.port;
   try {
     const at = path => `http://127.0.0.1:${p}${path}`;
     const act = async (op, payload = {}, cookie = '') => { const r = await fetch(at('/api/action'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SmilePoint': '1', cookie }, body: JSON.stringify({ op, payload }) }); return { status: r.status, body: await r.json(), cookie: r.headers.get('set-cookie')?.split(';')[0] ?? cookie }; };

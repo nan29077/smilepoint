@@ -124,6 +124,7 @@ export function exchangeFlow(row) {
 }
 export function statusPill(row, viewer) {
   if (row.type === 'withdrawal' && row.status === 'processing') {
+    if (row.payout?.status === 'checking') return pill('지급 결과 확인 중', 'processing');
     const failed = row.payout?.status === 'failed';
     return failed && viewer?.role === 'admin' ? pill('이체 실패', 'rejected') : pill(failed ? '이체 확인 중' : '이체 중', 'processing');
   }
@@ -131,6 +132,10 @@ export function statusPill(row, viewer) {
   if (row.status === 'held') return pill('미확정', 'pending');
   if (row.status === 'confirming') return pill('승인 대기', 'processing');
   if (row.type === 'exchange' && row.flow === 'push' && row.status === 'complete' && !row.reversed) return pill('확정 완료', 'complete');
+  if (row.type === 'coupon' && row.status === 'pending') {
+    const message = row.fulfillment?.review === 'expired' ? '유효기간 확인 중' : row.fulfillment?.operation === 'cancel' ? '취소 확인 중' : '발행 대기';
+    return pill(message, 'pending');
+  }
   if (row.type === 'charge' && row.status === 'pending') return pill('결제 대기', 'pending');
   if (row.status === 'pending' && row.partnerApproved) return pill(viewer?.role === 'user' ? '승인 진행 중' : '2차 승인 대기', 'pending');
   if (row.reversed) return pill('회수됨', 'rejected');

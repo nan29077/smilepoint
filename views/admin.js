@@ -1,10 +1,10 @@
 import { escape, format, grades, icon } from '../catalog.js';
 import { account, balances, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=integrations-1201';
-import { pendingQueue, settlementTable } from './partner.js?v=integrations-1201';
-import { slides } from './site.js?v=integrations-1201';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=integrations-1201';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=integrations-1201';
+import { statementsPage } from './settle.js?v=audit-fixes-1201';
+import { pendingQueue, settlementTable } from './partner.js?v=audit-fixes-1201';
+import { slides } from './site.js?v=audit-fixes-1201';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=audit-fixes-1201';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=audit-fixes-1201';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -35,7 +35,7 @@ export const adminDescriptions = {
 
 // 자금 현황: 회원에게 줄 포인트(부채)와 웹하드에서 받을 정산금, 이번 달 수익
 function financePanel(state, users, money$) {
-  const totals = { available: 0, withdrawable: 0, charged: 0, bonus: 0, locked: 0, unconfirmed: 0, confirming: 0, reserved: 0 };
+  const totals = { available: 0, withdrawable: 0, charged: 0, bonus: 0, locked: 0, unconfirmed: 0, confirming: 0, withdrawalReserved: 0, couponReserved: 0 };
   for (const u of users) if (u.status !== 'deleted') { const b = balances(state, u.id); for (const k of Object.keys(totals)) totals[k] += b[k]; }
   const month = kstDay().slice(0, 7);
   const thisMonth = row => row.status === 'complete' && kstDay(row.updated ?? row.date).slice(0, 7) === month;
@@ -46,7 +46,8 @@ function financePanel(state, users, money$) {
   return `<section class="panel"><div class="panel-head"><h2>자금 현황</h2>${button('정산서', '#app/admin/statements', 'text-btn', 'chevron')}</div>
     <div class="finance-grid">
       ${cell('회원 사용 가능 포인트', format(totals.available) + ' P', `출금 가능 ${format(totals.withdrawable)} · 충전 잔액 ${format(totals.charged)}${totals.bonus ? ` · 혜택 ${format(totals.bonus)}` : ''}`)}
-      ${cell('출금 처리 중', format(totals.reserved) + ' P', '심사 대기·이체 중')}
+      ${cell('출금 처리 중', format(totals.withdrawalReserved) + ' P', '심사 대기·이체 중')}
+      ${cell('쿠폰 주문 처리 중', format(totals.couponReserved) + ' P', '발행·취소 확인 중')}
       ${cell('미확정 · 승인 대기', `${format(totals.unconfirmed)} · ${format(totals.confirming)} P`, '확정·승인 전 (정산 대상 아님)')}
       ${cell('웹하드 받을 정산금', format(money$.issued + money$.unissued) + '원', `발행 ${format(money$.issued)} · 발행 대기 ${format(money$.unissued)} · 진행 중 ${format(money$.current)}`, money$.issued + money$.unissued ? 'minus' : '')}
       ${cell('이번 달 수익', format(fee + margin) + '원', `출금 수수료 ${format(fee)} · 쿠폰 마진 ${format(margin)}`)}
@@ -147,7 +148,7 @@ export function memberDetail(state, me, id) {
   if (!u) return blank('회원을 찾을 수 없습니다.');
   const deleted = u.status === 'deleted';
   return `<div class="member-head">${avatar(u, 'profile-avatar')}<div><h3>${escape(u.name)} ${memberStatus(u)}</h3><p class="muted small">${escape(u.email)} · ${escape(u.phone || '연락처 없음')} · ${providerName(u.provider)} 가입 · ${g.name}</p></div></div>
-    <div class="summary-strip compact"><div><span>사용 가능</span><strong>${format(b.available)} P</strong></div><div><span>출금 가능</span><strong>${format(b.withdrawable)} P</strong>${b.bonus || b.locked ? `<small>혜택 ${format(b.bonus)} · 출금 대기 ${format(b.locked)}</small>` : ''}</div><div><span>충전 잔액</span><strong>${format(b.charged)} P</strong></div><div><span>미확정 · 승인 대기</span><strong>${format(b.unconfirmed)} · ${format(b.confirming)} P</strong></div><div><span>적립 예정</span><strong>${format(b.pending)} P</strong></div><div><span>처리 중</span><strong>${format(b.reserved)} P</strong></div></div>
+    <div class="summary-strip compact"><div><span>사용 가능</span><strong>${format(b.available)} P</strong></div><div><span>출금 가능</span><strong>${format(b.withdrawable)} P</strong>${b.bonus || b.locked ? `<small>혜택 ${format(b.bonus)} · 출금 대기 ${format(b.locked)}</small>` : ''}</div><div><span>충전 잔액</span><strong>${format(b.charged)} P</strong></div><div><span>미확정 · 승인 대기</span><strong>${format(b.unconfirmed)} · ${format(b.confirming)} P</strong></div><div><span>적립 예정</span><strong>${format(b.pending)} P</strong></div><div><span>출금 처리 중</span><strong>${format(b.withdrawalReserved)} P</strong></div><div><span>쿠폰 주문 처리 중</span><strong>${format(b.couponReserved)} P</strong></div></div>
     <div class="form-summary"><div><span>출금 계좌</span><strong>${u.bank ? `${escape(u.bank.bank)} ${maskAccount(u.bank.number)}` : '미등록'}</strong></div><div><span>연결 웹하드</span><strong>${Object.entries(u.links ?? {}).map(([k, link]) => escape(state.partners.find(p => p.id === k)?.name ?? k) + (link.verified ? '' : ' (인증 대기)')).join(', ') || '없음'}</strong></div><div><span>추천 코드</span><strong>${escape(u.referral ?? '—')}</strong></div><div><span>가입일</span><strong>${showDate(u.createdAt)}</strong></div>${deleted ? `<div><span>탈퇴일</span><strong>${showDate(u.deletedAt)}</strong></div>` : ''}</div>
     ${u.bankRequest ? `<div class="notice-bar warn">${icon('bank', 18)}<span><b>계좌 인증 대기</b> ${escape(u.bankRequest.bank)} ${escape(u.bankRequest.masked ?? '••••' + String(u.bankRequest.number ?? '').slice(-4))} · ${showTime(u.bankRequest.requestedAt)} 요청 · 예금주 명의를 확인한 뒤 승인하세요.</span>${action('명의 확인 후 승인', 'bank-approve', `data-id="${u.id}"`, 'btn primary sm', 'check')}</div>` : ''}
     <div class="panel-head"><h4>최근 거래</h4>${action('전체 거래 보기', 'member-tx', `data-id="${u.id}"`, 'text-btn', 'chevron')}</div>${rows.length ? `<ul class="mini-tx">${rows.slice(0, 6).map(r => `<li><span>${transactionLabel(state, r)} · ${statusPill(r)}</span><small>${showDate(r.date)}</small><b>${direction(r) === 'in' ? '+' : '−'}${format(Math.abs(r.points))} P</b></li>`).join('')}</ul>` : blank('거래가 없습니다.')}
@@ -210,7 +211,7 @@ function orders(state, me) {
   const byCat = {};
   for (const r of sold) { const c = state.products.find(p => p.id === r.product)?.category ?? '기타'; byCat[c] = (byCat[c] ?? 0) + r.points; }
   const palette = ['#18563e', '#f0a43a', '#4f6fbf', '#d65a5a', '#8b62c9', '#3aa5a0'];
-  return `<div class="summary-strip"><div><span>판매</span><strong>${sold.length}건</strong></div><div><span>판매 포인트</span><strong>${format(sold.reduce((s, r) => s + r.points, 0))} P</strong></div><div><span>사용 완료</span><strong>${used}건</strong></div><div><span>미사용</span><strong>${sold.length - used}건</strong></div><div><span>취소·환불</span><strong>${rows.length - sold.length}건</strong></div><div><span>쿠폰 마진</span><strong>${format(sold.reduce((s, r) => s + marginOf(state, r), 0))}원</strong></div><div><span>충전 포인트 결제</span><strong>${format(sold.reduce((s, r) => s + (r.paid?.charge ?? 0), 0))} P</strong></div></div>
+  return `<div class="summary-strip"><div><span>판매</span><strong>${sold.length}건</strong></div><div><span>판매 포인트</span><strong>${format(sold.reduce((s, r) => s + r.points, 0))} P</strong></div><div><span>사용 완료</span><strong>${used}건</strong></div><div><span>미사용</span><strong>${sold.length - used}건</strong></div><div><span>처리 중</span><strong>${rows.filter(r => r.status === 'pending').length}건</strong></div><div><span>취소·환불</span><strong>${rows.filter(r => r.status === 'canceled').length}건</strong></div><div><span>쿠폰 마진</span><strong>${format(sold.reduce((s, r) => s + marginOf(state, r), 0))}원</strong></div><div><span>충전 포인트 결제</span><strong>${format(sold.reduce((s, r) => s + (r.paid?.charge ?? 0), 0))} P</strong></div></div>
     <div class="dash-grid two-one"><section class="panel" data-csv><div class="panel-head"><h2>쿠폰 주문</h2>${action('CSV', 'csv', 'data-name="쿠폰주문"', 'btn outline sm', 'download')}</div>${table(state, rows, me, { showUser: true })}</section>
     ${panel('분류별 판매', donut(Object.entries(byCat).map(([label, value], i) => ({ label, value, color: palette[i % palette.length] })), `<strong>${sold.length}</strong><small>판매</small>`))}</div>
     <p class="muted small">미사용 쿠폰은 주문의 <b>상세</b>에서 사유를 입력해 취소·환불할 수 있습니다.</p>`;
