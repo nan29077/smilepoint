@@ -32,7 +32,8 @@ test('공급사 주문 재조회·재시작·중복 결과·취소와 잔액 복
   finishJob(db, 'voucher', issued);
   finishJob(db, 'voucher', issued);
   const alerts = pendingJobs(db, 'alimtalk');
-  assert.deepEqual(alerts, [{ id, operation: 'voucher_issued', recipientId: 'u1' }]);
+  assert.deepEqual(alerts.map(({ id, operation, recipientId, phone }) => ({ id, operation, recipientId, phone })), [{ id, operation: 'voucher_issued', recipientId: 'u1', phone: '01030701004' }]);
+  assert.equal(alerts[0].params.transactionId, id);
   S.account(db, 'u1').notify.alimtalk = false;
   assert.deepEqual(pendingJobs(db, 'alimtalk'), []);
   finishJob(db, 'alimtalk', { id, operation: 'voucher_issued', result: 'sent' });

@@ -1,4 +1,22 @@
-import { AppError, account, notify, queueTransactionAlert } from './state.js';
+import { AppError, account, mobileNumber, notify, queueTransactionAlert } from './state.js';
+// 알림톡 템플릿 변수 (공급사에 등록한 템플릿의 #{변수}와 맞춘다)
+function alertParams(state, row, member) {
+  const params = { name: member.name, transactionId: row.id, points: row.points, date: row.updated ?? row.date };
+  if (row.type === 'withdrawal') Object.assign(params, { amount: row.points - (row.fee ?? 0), bank: row.bank ?? '', ...(row.reason ? { reason: row.reason } : {}) });
+  if (row.type === 'coupon') Object.assign(params, { product: state.products.find(item => item.id === row.product)?.name ?? '', ...(row.coupon?.expires ? { expires: row.coupon.expires.slice(0, 10) } : {}) });
+  return params;
+}
+// 공급사 작업이 이 시간 넘게 끝나지 않으면 운영팀에 한 번 알린다.
+export const STALE_JOB_MS = 30 * 60000;
+export function staleVoucherJobs(state, now = Date.now()) {
+  const stale = state.transactions.filter(row => row.type === 'coupon' && row.status === 'pending' && row.fulfillment && !row.fulfillment.staleNotice
+    && now - Date.parse(row.fulfillment.requestedAt ?? row.date) > STALE_JOB_MS);
+  for (const row of stale) {
+    row.fulfillment.staleNotice = true;
+    notify(state, 'admin', `쿠폰 ${row.fulfillment.operation === 'cancel' ? '취소' : '발행'} 결과가 30분 넘게 오지 않았습니다: ${row.id} · 공급사 커넥터 상태를 확인해 주세요.`, 'app/admin/orders');
+  }
+  return stale.length;
+}
 
 // 계약 후 설치하는 공급사 커넥터가 이 규격을 공급사의 API로 변환한다.
 export function providerConfig(env, demo) {
@@ -29,8 +47,10 @@ function jobFor(state, channel, row) {
   }
   if (channel === 'alimtalk' && row.alert?.status === 'queued' && Date.now() - Date.parse(row.alert.date) < 86400000) {
     const member = account(state, row.userId);
-    if (member?.status === 'active' && member.notify?.alimtalk === true)
-      return { id: row.id, operation: row.alert.event, recipientId: member.id };
+    const phone = mobileNumber(member?.phone);
+    // 커넥터는 이 번호와 템플릿 변수(params)로 공급사 알림톡 API를 호출한다.
+    if (member?.status === 'active' && member.notify?.alimtalk === true && phone)
+      return { id: row.id, operation: row.alert.event, recipientId: member.id, phone, params: alertParams(state, row, member) };
   }
 }
 
@@ -66,15 +86,23 @@ export function finishJob(state, channel, body) {
     Object.assign(row.coupon, { code: body.code, expires: new Date(body.expires).toISOString() });
     queueTransactionAlert(state, row, 'voucher_issued');
   }
+  // 발행 대기 중에 취소를 요청했는데 공급사가 이미 발행해 취소를 거절한 경우: 발행된 번호를 받아 회원에게 전달한다.
+  if (operation === 'cancel' && result === 'not_canceled' && !row.coupon?.code) {
+    if (typeof body.code !== 'string' || !/^[A-Za-z0-9-]{4,128}$/.test(body.code) || !(Date.parse(body.expires) > Date.now()))
+      throw new AppError('발행된 쿠폰이라 취소가 거절된 경우 발행 번호(code)와 유효기간(expires)을 함께 보내 주세요.', 400);
+    Object.assign(row.coupon, { code: body.code, expires: new Date(body.expires).toISOString() });
+    f.results.issue ??= 'issued';
+  }
   const refund = result === 'not_issued' || result === 'canceled';
   if (refund) {
     const product = state.products.find(item => item.id === row.product);
     if (product) product.stock++;
     row.coupon.code = '';
   }
+  if (refund) queueTransactionAlert(state, row, 'voucher_refunded');
   row.status = refund ? 'canceled' : 'complete';
   row.updated = new Date().toISOString();
   delete f.review;
   f.results[operation] = result;
-  notify(state, row.userId, { issued: '쿠폰·상품권이 발행되었습니다.', not_issued: '발행이 거절되어 포인트를 돌려드렸습니다.', canceled: '공급사 취소가 완료되어 포인트를 돌려드렸습니다.', not_canceled: '공급사에서 취소를 거절했습니다. 고객센터에서 확인해 주세요.' }[result], 'app/user/coupons');
+  notify(state, row.userId, { issued: '쿠폰·상품권이 발행되었습니다.', not_issued: '발행이 거절되어 포인트를 돌려드렸습니다.', canceled: '공급사 취소가 완료되어 포인트를 돌려드렸습니다.', not_canceled: f.abandonedIssue ? '쿠폰이 이미 발행되어 취소되지 않았어요. 쿠폰함에서 번호를 확인하세요.' : '공급사에서 취소를 거절했습니다. 고객센터에서 확인해 주세요.' }[result], 'app/user/coupons');
 }

@@ -32,6 +32,7 @@ export const ops = {
   logout: open(s => S.logout(s)),
   requestReset: open((s, _, p) => S.requestReset(s, p.email)),
   resetWithToken: open((s, _, p) => S.resetWithToken(s, p.token, p.password)),
+  checkResetToken: open((s, _, p) => S.resetTokenValid(s, p.token)),
 
   // 사용자
   exchange: user((s, a, p) => S.exchange(s, a.id, p.partnerId, p.amount)),
@@ -43,6 +44,7 @@ export const ops = {
   // 포인트 충전: 데모는 모의 PG가 바로 승인한다. 운영은 PG 계약·연동 후 결제창을 거쳐 승인된다.
   charge: user((s, a, p, o) => {
     if (!o.demo && !o.pg) throw new S.AppError('카드 결제(PG) 연동을 준비 중입니다. 연동이 끝나면 충전할 수 있습니다.', 503);
+    // PG 연동 시: 대기 원장만 만들고 결제창 정보를 돌려준다. 승인은 결제창에서 돌아온 뒤 서버가 확인한다.
     const row = S.startCharge(s, a.id, p.amount, p.method);
     if (o.pg) return o.pg(row);
     return S.completeCharge(s, row.id, { provider: '모의 PG', ref: 'MOCK-PG-' + row.id });
@@ -116,7 +118,9 @@ export const ops = {
   retryPayout: admin((s, a, p, o) => S.retryPayout(s, a.id, p.id, o.payoutCheck ?? null)),
   refundPayout: admin((s, a, p) => S.refundPayout(s, a.id, p.id, p.reason)),
   completePayout: admin((s, a, p) => S.completePayoutManually(s, a.id, p.id)),
-  cancelCharge: admin((s, a, p) => S.cancelCharge(s, a.id, p.id, p.reason)),
+  resolvePayout: admin((s, a, p) => S.resolvePayout(s, a.id, p.id, p.outcome, p.note)),
+  // PG로 결제한 충전은 서버가 PG 취소까지 확인한 뒤 회원에게 알린다 (quiet).
+  cancelCharge: admin((s, a, p, o) => S.cancelCharge(s, a.id, p.id, p.reason, { quiet: !!(o.pgCancel && s.transactions.find(r => r.id === p.id)?.pg?.paymentKey) })),
   adjust: admin((s, a, p) => S.adjust(s, a.id, p.userId, p.amount, p.reason)),
   setMemberStatus: admin((s, a, p) => S.setMemberStatus(s, a.id, p.userId, p.status)),
   approveBank: admin((s, a, p) => S.approveBank(s, a.id, p.userId)),

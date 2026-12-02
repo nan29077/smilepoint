@@ -1,10 +1,10 @@
-import { escape, format, grades, icon } from '../catalog.js';
-import { account, balances, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=audit-fixes-1201';
-import { pendingQueue, settlementTable } from './partner.js?v=audit-fixes-1201';
-import { slides } from './site.js?v=audit-fixes-1201';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=audit-fixes-1201';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=audit-fixes-1201';
+import { business, escape, format, grades, icon } from '../catalog.js';
+import { account, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
+import { statementsPage } from './settle.js?v=fix3-1202';
+import { pendingQueue, settlementTable } from './partner.js?v=fix3-1202';
+import { slides } from './site.js?v=fix3-1202';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=fix3-1202';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=fix3-1202';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -61,7 +61,7 @@ function overview(state, me) {
   const pendingEx = rows.filter(r => r.type === 'exchange' && r.status === 'pending');
   const pendingOut = rows.filter(r => r.type === 'withdrawal' && r.status === 'pending');
   const transferring = rows.filter(r => r.type === 'withdrawal' && r.status === 'processing');
-  const failedOut = transferring.filter(r => r.payout?.status === 'failed');
+  const failedOut = transferring.filter(r => ['failed', 'checking'].includes(r.payout?.status));
   const couponToday = rows.filter(r => r.type === 'coupon' && kstDay(r.date) === today);
   const exSeries = series(rows.filter(r => r.type === 'exchange' && r.status !== 'canceled' && r.status !== 'rejected'), 14, r => r.points);
   const outSeries = series(rows.filter(r => r.type === 'withdrawal' && r.status !== 'canceled' && r.status !== 'rejected'), 14, r => r.points);
@@ -89,10 +89,11 @@ function overview(state, me) {
     pendingEx.length && ['exchange', `교환 심사 대기 ${pendingEx.length}건`, '#app/admin/requests', 'pending'],
     bankWaiting && ['bank', `계좌 인증 대기 ${bankWaiting}명`, '#app/admin/members', 'pending'],
     pendingOut.length && ['bank', `출금 심사 대기 ${pendingOut.length}건 · ${format(pendingOut.reduce((s, r) => s + r.points - r.fee, 0))}원`, '#app/admin/payouts', 'pending'],
-    failedOut.length && ['alert', `이체 실패 ${failedOut.length}건 · 재시도 또는 반려 필요`, '#app/admin/payouts', 'rejected'],
+    failedOut.length && ['alert', `출금 확인 필요 ${failedOut.length}건 (이체 실패·지급 결과 확인 중)`, '#app/admin/payouts', 'rejected'],
     openTickets && ['help', `답변 대기 문의 ${openTickets}건`, '#app/admin/support', 'pending'],
     lowStock.length && ['alert', `재고 부족 상품 ${lowStock.length}개 (${lowStock.slice(0, 2).map(p => escape(p.name)).join(', ')}${lowStock.length > 2 ? ' 외' : ''})`, '#app/admin/products', 'rejected'],
     state.settings.maintenance && ['settings', '점검 모드가 켜져 있습니다.', '#app/admin/settings', 'rejected'],
+    state.server?.mode === 'server' && state.server?.demo === false && !(state.settings.legal?.final && state.settings.business?.company) && ['file', '사업자 정보·약관이 확정되지 않았습니다. 운영 설정에서 입력해 주세요.', '#app/admin/settings', 'rejected'],
   ].filter(Boolean);
   const recent = users.filter(u => u.status !== 'deleted').sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
   return `<section class="dash-banner admin-banner"><div><span class="eyebrow">최고 관리자 · 운영 개요</span>
@@ -185,6 +186,8 @@ export function partnerForm(p, demo = false) {
     <div><label for="pe-ip">API 허용 IP (쉼표로 구분, 최대 10개)</label><input id="pe-ip" name="ip" value="${escape(p.ip ?? '')}" placeholder="203.0.113.10, 203.0.113.11"><small class="muted">비우면 IP 제한 없음 · 운영 모드에서 등록한 IP만 API 호출 허용</small></div>
     <div><label for="pe-credit">신용 한도 (미입금 정산금, 원)</label><input id="pe-credit" name="creditLimit" type="number" min="0" value="${p.creditLimit ?? 0}" required><small class="muted">0은 제한 없음 · 예치금·보증금 범위로 설정 권장</small></div></div>
     <label class="switch"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}><i></i>교환 서비스 운영</label>
+    <label class="switch"><input type="checkbox" name="signedRequests" ${p.signedRequests ? 'checked' : ''}><i></i>API 요청 서명 필수 (X-SmilePoint-Signature · 서명 키는 웹훅 서명 키와 같음)</label>
+    ${p.ip ? '' : '<p class="notice-bar warn small">API 허용 IP가 없습니다. 운영 전 웹하드 서버 IP를 등록하거나 요청 서명을 필수로 켜 두세요.</p>'}
     <div class="field-grid"><div><label for="pe-cycle">정산 주기</label><select id="pe-cycle" name="settleCycle">${Object.entries(settleCycles).map(([id, label]) => `<option value="${id}" ${(p.settleCycle ?? 'monthly') === id ? 'selected' : ''}>${label}</option>`).join('')}</select></div><div><label for="pe-due">입금 기한 (기간 종료 후 일)</label><input id="pe-due" name="settleDue" type="number" min="0" max="60" value="${p.settleDue ?? 10}" required></div></div>
     ${demo ? `<label class="switch"><input type="checkbox" name="demoAutoApprove" ${p.demoAutoApprove ? 'checked' : ''}><i></i>데모: 포인트 확정을 3초 뒤 자동 승인 (웹하드 서버 흉내)</label>` : ''}
     <p class="muted small">변경 내용은 즉시 사용자 화면에 반영되고 감사 기록에 남습니다. 이미 접수된 신청은 신청 당시 비율로 처리됩니다. 한도를 넘거나 기준보다 큰 교환·포인트 확정, 미입금 정산금이 신용 한도를 넘는 승인은 제휴사가 승인해도 최고 관리자 2차 승인 후 적립됩니다.</p>
@@ -248,9 +251,23 @@ function settings(state) {
       ${field('payoutAutoLimit', '자동 승인 한도', '이 금액 이하는 심사 없이 바로 이체 · 0이면 모두 심사')}</div>
       <p class="muted small">${payoutNote(state)}</p></section>
     <section class="panel"><h2>적립 정책</h2><div class="field-grid three">${field('signupBonus', '회원가입 축하', '지급 기준 교환액 달성 시 지급')}${field('referralBonus', '추천 가입 보너스', '추천인·가입자 각각, 기준 달성 시')}${field('bonusMinExchange', '보너스 지급 기준 교환액', '교환 누적이 이 금액 이상이면 지급 · 0이면 첫 교환')}${field('referralMonthlyCap', '추천 보너스 월 상한', '추천인 1명이 한 달에 받는 인원 · 0이면 제한 없음', '명')}${field('attendancePoints', '출석체크', '하루 1회')}${field('attendanceBonus', '7일 연속 보너스', '7·14·21일째')}${field('giftMinimum', '최소 선물 금액', '회원 간 선물')}${field('dailyGiftLimit', '1인 하루 선물 한도', '보낸 선물 합계')}</div></section>
+    ${businessSettings(state)}
     <section class="panel"><h2>서비스 상태</h2><label class="switch"><input type="checkbox" name="maintenance" ${s.maintenance ? 'checked' : ''}><i></i>점검 모드 (메인 상단에 점검 안내 표시)</label>
       <label class="switch"><input type="checkbox" name="requireStaffTotp" ${s.requireStaffTotp !== false ? 'checked' : ''}><i></i>운영 모드에서 운영진(최고·웹하드 관리자) 2단계 인증 필수 (권장: 켬)</label></section>
     <div class="sticky-save"><button class="btn primary" type="submit">설정 저장 ${icon('check', 17)}</button>${state.server?.demo !== false ? `<button class="btn outline" type="button" data-action="reset-demo">${icon('refresh', 17)} 데모 데이터 초기화</button>` : ''}</div></form>`;
+}
+
+// 사업자 정보·약관: 메인 하단과 약관 화면에 게시된다 (전자상거래법상 사업자 정보 표시 의무).
+function businessSettings(state) {
+  const b = { ...business, ...(state.settings.business ?? {}) };
+  const legal = state.settings.legal ?? {};
+  const input = (key, label, placeholder = '', type = 'text') => `<div><label for="biz-${key}">${label}</label><input id="biz-${key}" name="biz-${key}" type="${type}" value="${escape(b[key] ?? '')}" maxlength="${businessFields[key]}" placeholder="${placeholder}"></div>`;
+  return `<section class="panel"><div class="panel-head"><h2>사업자 정보·약관</h2>${pill(legal.final ? '약관 확정' : '약관 초안', legal.final ? 'complete' : 'pending')}</div>
+    <div class="field-grid three">${input('company', '상호', '주식회사 ○○')}${input('ceo', '대표자')}${input('bizNo', '사업자등록번호', '000-00-00000')}${input('mailOrderNo', '통신판매업 신고번호', '제2026-서울○○-0000호')}${input('privacyOfficer', '개인정보 보호책임자', '이름 · 이메일')}${input('hosting', '호스팅 제공자')}${input('email', '고객 문의 이메일', 'help@example.com', 'email')}${input('phone', '고객센터 전화')}</div>
+    ${input('address', '사업장 주소')}
+    <div class="field-grid three"><div><label for="legal-effective">약관 시행일</label><input id="legal-effective" name="legal-effective" type="date" value="${escape(legal.effective ?? '')}"></div></div>
+    <label class="switch"><input type="checkbox" name="legal-final" ${legal.final ? 'checked' : ''}><i></i>법률 검토를 마친 약관으로 게시 (끄면 약관에 '초안'으로 표시)</label>
+    <p class="muted small">상호를 입력하면 메인 하단에 사업자 정보와 공정위 사업자정보 확인 링크가 표시됩니다. 약관 본문을 바꾸려면 개발자에게 views/legal.js 수정을 요청하세요.</p></section>`;
 }
 
 // ───────── 지급대행 상태 ─────────
@@ -275,19 +292,20 @@ function payouts(state, me, ui) {
   const out = state.transactions.filter(r => r.type === 'withdrawal');
   const net = r => r.points - (r.fee ?? 0);
   const review = out.filter(r => r.status === 'pending');
-  const failed = out.filter(r => r.status === 'processing' && r.payout?.status === 'failed');
-  const moving = out.filter(r => r.status === 'processing' && r.payout?.status !== 'failed');
+  // 확인 필요 = 이체 실패 + 지급 결과 확인 중(응답 없음·조회 불가). 둘 다 운영팀이 직접 처리해야 끝난다.
+  const failed = out.filter(r => r.status === 'processing' && ['failed', 'checking'].includes(r.payout?.status));
+  const moving = out.filter(r => r.status === 'processing' && !['failed', 'checking'].includes(r.payout?.status));
   const done = out.filter(r => !['pending', 'processing'].includes(r.status));
   const paid = out.filter(r => r.status === 'complete');
   const p = payoutInfo(state);
   const tab = ui.ptab || 'review';
-  const tabs = [['review', '심사 대기', review.length], ['moving', '이체 중', moving.length], ['failed', '이체 실패', failed.length], ['done', '처리 내역', done.length]];
+  const tabs = [['review', '심사 대기', review.length], ['moving', '이체 중', moving.length], ['failed', '확인 필요', failed.length], ['done', '처리 내역', done.length]];
   const body = tab === 'review' ? pendingQueue(state, me, out, { approve: p.api ? '선택 승인 · 이체 요청' : '선택 지급 완료' })
     : tab === 'moving' ? panel('지급대행 이체 중', table(state, moving, me, { showUser: true, showUpdate: true, empty: '이체 중인 출금이 없습니다.' }))
-    : tab === 'failed' ? panel('이체 실패 — 확인 필요', `<p class="muted small">지급대행사에서 이체 여부를 먼저 확인한 뒤 <b>재시도</b>, <b>수동 지급 완료</b>, <b>반려(포인트 복원)</b> 중에서 처리하세요. 재시도는 같은 거래번호로 요청해 중복 송금을 막습니다.</p>${table(state, failed, me, { showUser: true, showUpdate: true, empty: '이체 실패 건이 없습니다. 👏' })}`)
+    : tab === 'failed' ? panel('확인 필요 — 이체 실패·지급 결과 확인 중', `<p class="muted small"><b>이체 실패</b>는 재시도·수동 지급 완료·반려(포인트 복원) 중에서 처리하세요. <b>지급 결과 확인 중</b>은 지급대행사 응답이 없었던 건이라 자동으로 다시 보내지 않습니다. 상세에서 <b>조회 후 처리</b>를 누르거나, 지급대행사 관리 화면에서 직접 확인한 결과를 기록하세요. 재시도는 같은 거래번호로 요청해 중복 송금을 막습니다.</p>${table(state, failed, me, { showUser: true, showUpdate: true, empty: '확인이 필요한 출금이 없습니다. 👏' })}`)
     : `<section class="panel" data-csv><div class="panel-head"><h2>처리 내역</h2>${action('CSV', 'csv', 'data-name="출금내역"', 'btn outline sm', 'download')}</div>${table(state, done, me, { showUser: true, showUpdate: true })}</section>`;
   return `<div class="notice-bar ${p.live ? 'ok' : ''}">${icon(p.api ? 'zap' : 'bank', 18)}<span><b>${p.api ? `지급대행 자동 이체${p.name ? ' · ' + escape(p.name) : ''}` : '수동 지급'}</b> ${p.api ? `승인하면 등록 계좌로 이체를 요청하고 입금이 확인되면 완료됩니다.${p.auto ? ` ${format(p.auto)} P 이하 신청은 자동 승인됩니다.` : ''}${p.mock ? ' (모의 지급대행: 실제 송금 없음)' : ''}` : '직접 송금한 뒤 지급 완료로 처리하세요.'} <a class="text-btn" href="#app/admin/settings">지급 설정</a></span></div>
-    <div class="summary-strip"><div><span>심사 대기</span><strong>${review.length}건</strong></div><div><span>지급 예정액</span><strong>${format([...review, ...moving, ...failed].reduce((s, r) => s + net(r), 0))}원</strong></div><div><span>이체 중</span><strong>${moving.length}건</strong></div><div><span>이체 실패</span><strong class="${failed.length ? 'minus' : ''}">${failed.length}건</strong></div><div><span>누적 지급</span><strong>${format(paid.reduce((s, r) => s + net(r), 0))}원</strong></div><div><span>수수료 수익</span><strong>${format(paid.reduce((s, r) => s + (r.fee ?? 0), 0))} P</strong></div></div>
+    <div class="summary-strip"><div><span>심사 대기</span><strong>${review.length}건</strong></div><div><span>지급 예정액</span><strong>${format([...review, ...moving, ...failed].reduce((s, r) => s + net(r), 0))}원</strong></div><div><span>이체 중</span><strong>${moving.length}건</strong></div><div><span>확인 필요</span><strong class="${failed.length ? 'minus' : ''}">${failed.length}건</strong></div><div><span>누적 지급</span><strong>${format(paid.reduce((s, r) => s + net(r), 0))}원</strong></div><div><span>수수료 수익</span><strong>${format(paid.reduce((s, r) => s + (r.fee ?? 0), 0))} P</strong></div></div>
     <div class="tabs" role="tablist">${tabs.map(([id, label, count]) => `<button type="button" role="tab" class="tab ${tab === id ? 'active' : ''}" aria-selected="${tab === id}" data-action="ui" data-key="ptab" data-value="${id}">${label} <b>${count}</b></button>`).join('')}</div>
     ${body}`;
 }
@@ -372,10 +390,11 @@ function integrations(state) {
     ['users', '카카오 로그인', '.env의 KAKAO_CLIENT_ID / KAKAO_CLIENT_SECRET · Redirect URI: /auth/kakao/callback', status(server.oauth?.kakao)],
     ['users', '네이버 로그인', '.env의 NAVER_CLIENT_ID / NAVER_CLIENT_SECRET · Redirect URI: /auth/naver/callback', status(server.oauth?.naver)],
     ['users', 'Google 로그인', '.env의 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET · Redirect URI: /auth/google/callback', status(server.oauth?.google)],
-    ['users', 'Apple 로그인', 'Apple Developer 서비스 ID와 키(.p8)로 client_secret(JWT) 생성 필요', status(false, '', '준비 중')],
+    ['users', 'Apple 로그인', '.env의 APPLE_CLIENT_ID(서비스 ID) / APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(.p8) · Return URL: /auth/apple/callback', status(server.oauth?.apple)],
     ['send', '웹하드 웹훅 발송', live ? (server.webhooks ? 'HMAC 서명 · 실패 시 최대 3회 재시도' : 'WEBHOOK_DELIVERY=off 로 꺼져 있음') : '서버 실행 시 동작', status(live && server.webhooks, '동작 중', '대기')],
     ['gift', '기프티콘·상품권 공급사', '계약 상품별 발행·취소 결과를 주문에 반영합니다.', status(server.coupon, '접수 가능', '계약 전')],
-    ['send', '거래 알림톡', '수신 신청한 회원의 쿠폰 발행·PG 입금 완료 알림', status(server.alimtalk, '전달 가능', '계약 전')],
+    ['send', '거래 알림톡', '수신 신청한 회원에게 쿠폰 발행·출금 입금 완료·출금 반려·충전 완료 알림 (회원이 등록한 휴대폰 번호로 발송)', status(server.alimtalk, '전달 가능', '계약 전')],
+    ['card', '카드 충전 PG', server.pg ? `${escape(server.pg.provider)} ${escape(server.pg.modeLabel)} · 결과 주소 /pay/toss/success · /pay/toss/fail · 웹훅 /pay/toss/webhook` : '.env의 PG_PROVIDER=toss, TOSS_CLIENT_KEY / TOSS_SECRET_KEY 입력 시 결제창으로 충전', status(!!server.pg, server.pg?.mode === 'test' ? '테스트 결제' : '연동됨', live ? '계약 전' : '모의 결제')],
     ['bank', '출금 지급대행(펌뱅킹)', pay.live ? `${escape(pay.name)} API 연동 · 결과 통지 주소 /api/payout/webhook${pay.webhook ? '' : ' (PAYOUT_WEBHOOK_SECRET 미설정: 상태 조회로 확인)'}` : `.env의 PAYOUT_API_URL / PAYOUT_API_KEY 입력 시 자동 이체 · 현재 ${pay.api ? '모의 지급대행으로 흐름만 재현' : '관리자가 수동 지급'}`, status(pay.live, '연동됨', pay.api ? '모의' : '수동 지급')],
     ['bank', '계좌 1원 인증', live ? (server.bankVerify ? '.env의 BANK_VERIFY_URL로 1원 송금 요청 → 회원이 입금자명 숫자 입력' : 'BANK_VERIFY_URL 미설정 · 회원 관리에서 관리자가 명의 확인 후 승인') : '데모: 화면에 인증 숫자 표시', status(live && server.bankVerify, '연동됨', live ? '관리자 승인' : '데모')],
     ['shield', '본인 확인', '휴대폰 본인인증(PASS 등)으로 실명·명의 확인 (계약 후 가입 단계에 연결)', status(false, '', '계약 전')],

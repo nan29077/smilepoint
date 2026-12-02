@@ -1054,3 +1054,17 @@ tr.row-on td { background: #f1f8ee; }
   .endpoint-list li > * { min-width: 0; }
   .endpoint-list code { overflow-wrap: anywhere; word-break: break-all; }
 }
+
+/* 확인 창 (되돌릴 수 없는 작업 전) */
+.confirm-box .confirm-title { font-size: 18px; margin: 0 0 8px; }
+.confirm-box p { margin: 0 0 4px; line-height: 1.6; }
+.danger-zone.open { margin-top: 14px; padding: 12px 14px; border: 1px solid #f0d4d4; border-radius: 12px; background: #fffafa; }
+
+/* 모바일 터치 영역: 약관 '보기'·쿠폰 '취소' 등 글자 버튼도 최소 44×44 */
+@media (max-width: 760px) {
+  .term-row .text-btn, .coupon-actions .text-btn { min-width: 44px; min-height: 44px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; }
+}
+/* 작은 글자 최소 12px */
+.chart-col small, .product-image span { font-size: 12px; }
+small { font-size: max(12px, .83em); }
+.pin, .product-image .best { font-size: 12px; }

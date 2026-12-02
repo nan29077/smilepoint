@@ -1,8 +1,8 @@
 import { escape, format, icon } from '../catalog.js';
 import { account, feePercent, kstDay, linkRequests, monthly, series, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=audit-fixes-1201';
-import { statementsPage } from './settle.js?v=audit-fixes-1201';
-import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=audit-fixes-1201';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=fix3-1202';
+import { statementsPage } from './settle.js?v=fix3-1202';
+import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=fix3-1202';
 
 export const partnerMenu = [
   ['업무', [['overview', 'home', '자사 개요'], ['confirms', 'check', '포인트 확정 요청'], ['requests', 'exchange', '회원 연결·교환'], ['activity', 'file', '거래 내역'], ['members', 'users', '회원 현황']]],
@@ -139,6 +139,7 @@ function integration(state, me, partner, ui) {
       <li><b class="get">GET</b><code>/api/v1/settlements?date=YYYY-MM-DD</code><small>일자별 대사 자료</small></li>
       <li><b class="post">POST</b><code>/api/v1/settlements/{YYYY-MM-DD}</code><small>자사 합계 제출 <code>{"count":0,"amount":0}</code> → 일치/불일치</small></li></ul>
       <p class="muted small">웹훅 이벤트: <code>points.confirm_requested</code> <code>points.confirm_approved</code> <code>points.confirm_rejected</code> <code>member.link_requested</code> <code>member.linked</code> <code>member.unlinked</code> <code>exchange.requested</code> <code>exchange.canceled</code> <code>exchange.completed</code> <code>exchange.rejected</code> <code>exchange.reversed</code> <code>ping</code> · 실패 시 30초 간격 최대 3회 재시도</p>
+      <p class="muted small"><b>요청 서명${partner.signedRequests ? ' (필수로 설정됨)' : ' (선택)'}</b>: <code>X-SmilePoint-Timestamp</code>(유닉스 초)와 <code>X-SmilePoint-Signature: sha256=HMAC(서명 키, 타임스탬프.메서드.경로?쿼리.본문)</code>을 함께 보내면 키가 유출돼도 요청을 위조할 수 없습니다. 같은 서명은 한 번만 받습니다. 같은 <code>transferId</code>를 다른 회원·금액으로 다시 보내면 <code>409 transfer_conflict</code>로 거절합니다.</p>
       <pre class="code-sample">curl -H "X-Api-Key: ${ui.reveal ? partner.apiKey : 'sp_live_…'}" \\
   -H "Content-Type: application/json" \\
   -d '{"transferId":"GF-1001","member":"회원아이디","source":10000,"points":5000}' \\

@@ -4,7 +4,7 @@
 // - /api/v1/*   : 웹하드 제휴사 서버용 API (X-Api-Key 인증)
 // - /auth/*     : 카카오·네이버·구글 OAuth (.env에 키가 있을 때만 동작)
 // - /api/payout/webhook : 지급대행사의 이체 결과 통지 (payout.mjs)
-import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, createPrivateKey, randomBytes, scryptSync, sign as cryptoSign, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns';
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -15,8 +15,9 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clean, dispatch, ops } from './actions.js';
 import { testPassword } from './catalog.js';
-import { providerConfig, pendingJobs, finishJob } from './provider-jobs.mjs';
+import { providerConfig, pendingJobs, finishJob, staleVoucherJobs } from './provider-jobs.mjs';
 import { createPayoutProvider } from './payout.mjs';
+import { createPg } from './pg.mjs';
 import * as S from './state.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -40,6 +41,8 @@ const payout = createPayoutProvider(env, { demo }); // 실제 지급대행 | 모
 // 쿠폰 공급사(기프티콘 등) API 연동 여부. 연동 전 운영 모드에서는 쿠폰 구매를 막는다 (자체 생성 번호는 실제 매장에서 쓸 수 없음).
 const connectors = providerConfig(env, demo);
 const couponLive = !!connectors.voucher;
+// 카드 충전 PG (토스페이먼츠). 키 설정이 잘못되면 시작하지 않는다 (잘못된 키로 결제를 받는 사고 방지).
+const pg = createPg(env);
 
 // ───────── 비밀번호: scrypt ─────────
 S.security.hash = text => {
@@ -240,14 +243,15 @@ function failed(key, windowMs = 10 * 60000) {
 setInterval(() => { const now = Date.now(); for (const [key, entry] of attempts) if (now - entry.first > 3600000) attempts.delete(key); }, 600000).unref();
 // 같은 요청이 연달아 들어오면(더블클릭·중복 제출) 한 번만 처리한다.
 const recent = new Map();
-const duplicateGuarded = new Set(['exchange', 'withdraw', 'order', 'gift', 'attend', 'setBank', 'linkPartner', 'openTicket', 'adjust', 'review', 'bulkReview', 'reverseExchange', 'createPartner', 'createProduct', 'createStaff', 'createEvent', 'addAnnouncement', 'replyTicket', 'regenerateKey', 'resetPassword', 'cancelCoupon', 'requestConfirm', 'requestConfirmAll', 'simulateTransfer', 'charge', 'partnerTransfer', 'cancelTransfer', 'approveConfirm', 'rejectConfirm', 'cancelCharge', 'approveConfirms', 'resendConfirm', 'issueStatement', 'markStatementPaid', 'cancelStatement', 'ackStatement', 'disputeStatement', 'addMemo', 'deleteMemo']);
+const duplicateGuarded = new Set(['exchange', 'withdraw', 'order', 'gift', 'attend', 'setBank', 'linkPartner', 'openTicket', 'adjust', 'review', 'bulkReview', 'reverseExchange', 'createPartner', 'createProduct', 'createStaff', 'createEvent', 'addAnnouncement', 'replyTicket', 'regenerateKey', 'resetPassword', 'cancelCoupon', 'requestConfirm', 'requestConfirmAll', 'simulateTransfer', 'charge', 'partnerTransfer', 'cancelTransfer', 'approveConfirm', 'rejectConfirm', 'cancelCharge', 'approveConfirms', 'resendConfirm', 'issueStatement', 'markStatementPaid', 'cancelStatement', 'ackStatement', 'disputeStatement', 'addMemo', 'deleteMemo', 'resolvePayout']);
 setInterval(() => { const now = Date.now(); for (const [key, at] of recent) if (now - at > 10000) recent.delete(key); }, 30000).unref();
 
 // ───────── 응답 도우미 ─────────
 const securityHeaders = {
   'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+  // PG 결제창(토스페이먼츠)을 쓸 때만 결제창 스크립트·화면 주소를 허용한다.
+  'Content-Security-Policy': `default-src 'self'; img-src 'self' data: blob:${pg ? ' ' + pg.csp.img : ''}; style-src 'self' 'unsafe-inline'; script-src 'self'${pg ? ' ' + pg.csp.script : ''}; connect-src 'self'${pg ? ' ' + pg.csp.connect : ''};${pg ? ` frame-src ${pg.csp.frame};` : ''} frame-ancestors 'none'; base-uri 'self'; form-action 'self'${pg ? ' ' + pg.csp.form : ''}; object-src 'none'`,
   ...(secureCookie ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
 };
 function json(response, status, body, headers = {}) {
@@ -294,6 +298,31 @@ const oauth = {
     profile: async token => { const r = await (await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) })).json(); return { id: r.sub, name: r.name, email: r.email, emailVerified: r.email_verified === true }; },
   },
 };
+// Apple 로그인: 결과를 POST(form_post)로 돌려주고, client_secret은 .p8 키로 서명한 JWT(ES256)를 쓴다.
+// .env: APPLE_CLIENT_ID(서비스 ID) · APPLE_TEAM_ID · APPLE_KEY_ID · APPLE_PRIVATE_KEY(.p8 내용, 줄바꿈은 \n)
+const appleKey = (() => {
+  if (!env.APPLE_CLIENT_ID) return null;
+  if (!env.APPLE_TEAM_ID || !env.APPLE_KEY_ID || !env.APPLE_PRIVATE_KEY) throw new Error('APPLE_CLIENT_ID를 쓰려면 APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY가 모두 필요합니다.');
+  return createPrivateKey(String(env.APPLE_PRIVATE_KEY).replace(/\\n/g, '\n'));
+})();
+function appleSecret() {
+  const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${b64({ alg: 'ES256', kid: env.APPLE_KEY_ID })}.${b64({ iss: env.APPLE_TEAM_ID, iat: now, exp: now + 300, aud: 'https://appleid.apple.com', sub: env.APPLE_CLIENT_ID })}`;
+  return `${unsigned}.${cryptoSign('sha256', Buffer.from(unsigned), { key: appleKey, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
+}
+// id_token은 Apple 토큰 주소에서 TLS로 직접 받은 것이라 서명 대신 발급자·대상·만료를 확인한다 (OpenID Connect 3.1.3.7).
+function appleProfile(idToken, userField) {
+  const payload = JSON.parse(Buffer.from(String(idToken ?? '').split('.')[1] ?? '', 'base64url').toString('utf8') || '{}');
+  if (payload.iss !== 'https://appleid.apple.com' || payload.aud !== env.APPLE_CLIENT_ID || !(payload.exp * 1000 > Date.now()) || !payload.sub) throw new Error('Apple id_token 확인 실패');
+  let name = '';
+  try { const n = JSON.parse(userField || '{}').name ?? {}; name = `${n.lastName ?? ''}${n.firstName ?? ''}`.trim(); } catch {}
+  return { id: payload.sub, name, email: payload.email, emailVerified: payload.email_verified === true || payload.email_verified === 'true' };
+}
+oauth.apple = appleKey && {
+  authorize: 'https://appleid.apple.com/auth/authorize', token: 'https://appleid.apple.com/auth/token', id: env.APPLE_CLIENT_ID, scope: 'name email', formPost: true,
+  secretFn: appleSecret, fromToken: (token, body) => appleProfile(token.id_token, body.get('user')),
+};
 // 처음 소셜 로그인한 회원은 약관 동의 화면(#social/토큰)을 거친 뒤 가입한다. 소셜 프로필은 10분 동안만 서버 메모리에 둔다.
 const pendingSocial = new Map();
 const takeSocial = token => {
@@ -309,20 +338,24 @@ async function handleOAuth(request, response, url) {
   const redirect = (location, headers = {}) => { response.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...headers }); response.end(); };
   if (!config) return redirect('/#login/social-unavailable');
   const callback = `${publicUrl}/auth/${provider}/callback`;
+  // Apple은 결과를 다른 사이트에서 POST로 보내므로 SameSite=None 쿠키여야 state 쿠키가 함께 온다 (https 필수).
+  const stateCookie = (value, age) => config.formPost ? cookie('sp_oauth', value, age).replace('SameSite=Lax', 'SameSite=None') + (secureCookie ? '' : '; Secure') : cookie('sp_oauth', value, age);
   if (!step) {
     const stateToken = randomBytes(16).toString('hex');
-    const query = new URLSearchParams({ response_type: 'code', client_id: config.id, redirect_uri: callback, state: stateToken, ...(config.scope ? { scope: config.scope } : {}) });
-    return redirect(`${config.authorize}?${query}`, { 'Set-Cookie': cookie('sp_oauth', stateToken, 600) });
+    const query = new URLSearchParams({ response_type: 'code', client_id: config.id, redirect_uri: callback, state: stateToken, ...(config.scope ? { scope: config.scope } : {}), ...(config.formPost ? { response_mode: 'form_post' } : {}) });
+    return redirect(`${config.authorize}?${query}`, { 'Set-Cookie': stateCookie(stateToken, 600) });
   }
-  const clear = cookie('sp_oauth', '', 0);
+  const clear = stateCookie('', 0);
   try {
-    if (url.searchParams.get('error')) throw Object.assign(new Error('사용자 취소'), { quiet: true, code: 'social-canceled' });
+    // form_post(Apple)는 본문, 나머지는 주소의 값으로 결과를 받는다.
+    const params = config.formPost && request.method === 'POST' ? new URLSearchParams(await readRaw(request, 16 * 1024)) : url.searchParams;
+    if (params.get('error')) throw Object.assign(new Error('사용자 취소'), { quiet: true, code: 'social-canceled' });
     const expected = cookies(request).sp_oauth;
-    if (!url.searchParams.get('state') || !expected || !sameText(url.searchParams.get('state'), expected)) throw new Error('state 불일치');
-    const body = new URLSearchParams({ grant_type: 'authorization_code', client_id: config.id, client_secret: config.secret ?? '', redirect_uri: callback, code: url.searchParams.get('code') ?? '', state: url.searchParams.get('state') });
+    if (!params.get('state') || !expected || !sameText(params.get('state'), expected)) throw new Error('state 불일치');
+    const body = new URLSearchParams({ grant_type: 'authorization_code', client_id: config.id, client_secret: config.secretFn ? config.secretFn() : config.secret ?? '', redirect_uri: callback, code: params.get('code') ?? '', state: params.get('state') });
     const token = await (await fetch(config.token, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(8000) })).json();
-    if (!token.access_token) throw new Error('토큰 발급 실패');
-    const profile = await config.profile(token.access_token);
+    if (!token.access_token && !token.id_token) throw new Error('토큰 발급 실패');
+    const profile = config.fromToken ? config.fromToken(token, params) : await config.profile(token.access_token);
     if (!profile.id) throw new Error('프로필 조회 실패');
     let account;
     try { account = S.socialLogin(db, provider, profile); }
@@ -341,6 +374,8 @@ async function handleOAuth(request, response, url) {
 }
 
 // ───────── 제휴사 서버용 API (/api/v1) ─────────
+const seenSignatures = new Map(); // 재전송 방지: 최근 10분 동안 받은 요청 서명
+setInterval(() => { const cut = Date.now() - 600000; for (const [key, at] of seenSignatures) if (at < cut) seenSignatures.delete(key); }, 60000).unref();
 async function handlePartnerApi(request, response, url) {
   const started = Date.now();
   const key = String(request.headers['x-api-key'] ?? '');
@@ -365,10 +400,23 @@ async function handlePartnerApi(request, response, url) {
     review: row.partnerApproved && row.status === 'pending' ? { status: 'admin_review', reason: row.review } : null, reversed: row.reversed ? { at: row.reversed.at, reason: row.reversed.reason } : null });
   // 본문을 먼저 다 읽은 뒤 백업한다. (본문을 기다리는 동안 다른 요청이 저장한 변경이 오류 복구 때 함께 지워지지 않도록,
   // 백업부터 복구까지는 await 없이 한 번에 처리한다.)
-  let body = {};
+  let body = {}, raw = '';
   if (request.method === 'POST') {
-    try { body = await readBody(request, 16 * 1024); }
-    catch (error) { return finish(error.status ?? 400, { error: error.status === 413 ? 'payload_too_large' : 'invalid_json', message: error.message }); }
+    try {
+      raw = await readRaw(request, 16 * 1024);
+      if (raw) { body = JSON.parse(raw); if (!body || typeof body !== 'object' || Array.isArray(body)) throw new S.AppError('잘못된 요청 형식입니다.', 400); }
+    } catch (error) { return finish(error.status === 413 ? 413 : 400, { error: error.status === 413 ? 'payload_too_large' : 'invalid_json', message: error.status === 413 ? error.message : '잘못된 요청 형식입니다.' }); }
+  }
+  // 요청 서명: 서명 필수로 설정한 제휴사는 X-SmilePoint-Timestamp(유닉스 초)와
+  // X-SmilePoint-Signature: sha256=HMAC(웹훅 서명 키, "timestamp.METHOD.경로?쿼리.본문")을 보내야 한다. 5분 안의 요청만, 같은 서명은 한 번만 받는다.
+  const signature = String(request.headers['x-smilepoint-signature'] ?? '');
+  if (partner.signedRequests || signature) {
+    const timestamp = String(request.headers['x-smilepoint-timestamp'] ?? '');
+    const expected = 'sha256=' + createHmac('sha256', partner.webhookSecret).update(`${timestamp}.${request.method}.${url.pathname}${url.search}.${raw}`).digest('hex');
+    if (!/^\d{9,11}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return finish(401, { error: 'invalid_timestamp', message: 'X-SmilePoint-Timestamp가 없거나 5분 넘게 차이 납니다.' });
+    if (!signature || !sameText(signature, expected)) return finish(401, { error: 'invalid_signature', message: '요청 서명이 올바르지 않습니다.' });
+    if (seenSignatures.has(signature)) return finish(409, { error: 'replayed_request', message: '이미 처리한 요청 서명입니다.' });
+    seenSignatures.set(signature, Date.now());
   }
   const backup = JSON.stringify(db);
   try {
@@ -532,6 +580,12 @@ async function requestBankTransfer(account, request) {
 }
 
 // ───────── 지급대행 이체 ─────────
+// 접수(sent) 뒤 24시간이 지나도 결과가 확정되지 않으면 '확인 중'으로 바꿔 운영팀이 직접 확인하게 한다.
+function staleSent(row, reason = '') {
+  if (row.payout?.status !== 'sent' || Date.now() - Date.parse(row.payout.sentAt) < 24 * 3600000) return false;
+  S.payoutChecking(db, row.id, `접수 후 24시간 동안 결과 미확정${reason ? ' · ' + reason : ''}`);
+  return true;
+}
 // 승인된 출금(이체 요청 대기)을 지급대행사로 보내고 결과를 원장에 반영한다.
 let paying = false;
 async function processPayouts() {
@@ -559,14 +613,14 @@ async function processPayouts() {
         const latest = db.transactions.find(item => item.id === id);
         if (latest?.status !== 'processing' || latest.payout?.status !== 'sending') continue;
         if (!apply(id, result)) {
-          if (result.state === 'unknown') latest.payout.status = 'checking';
+          if (result.state === 'unknown') S.payoutChecking(db, id, result.error || '지급대행사 응답으로 결과를 알 수 없음');
           else S.payoutSent(db, id, { ref: result.ref, provider: payout.name });
         }
       } catch (error) {
         // 응답을 받지 못하면 송금 여부를 알 수 없다. 자동으로 다시 보내지 않고 관리자가 확인하게 한다.
         console.error('[지급대행] 이체 요청 실패:', id, error.message);
         const latest = db.transactions.find(item => item.id === id);
-        if (latest?.status === 'processing' && latest.payout?.status === 'sending') latest.payout.status = 'checking';
+        if (latest?.status === 'processing' && latest.payout?.status === 'sending') S.payoutChecking(db, id, `응답 없음: ${error.message}`);
       }
     }
     // 접수 후 1분이 지나도 결과 통지가 없으면 상태를 조회한다.
@@ -581,15 +635,21 @@ async function processPayouts() {
         const row = db.transactions.find(item => item.id === id);
         if (!['sent', 'checking'].includes(row?.payout?.status) || row.payout.attempts !== attempts) continue;
         row.payout.checkedAt = Date.now();
-        apply(id, result);
+        if (!apply(id, result)) staleSent(row, result.error);
         changed = true;
-      } catch (error) { console.error('[지급대행] 상태 조회 실패:', id, error.message); }
+      } catch (error) {
+        console.error('[지급대행] 상태 조회 실패:', id, error.message);
+        const row = db.transactions.find(item => item.id === id);
+        if (row?.status === 'processing' && row.payout?.status === 'sent' && staleSent(row, error.message)) changed = true;
+      }
     }
     if (changed) persist();
   } catch (error) { console.error('[지급대행]', error); }
   finally { paying = false; }
 }
 setInterval(processPayouts, 10000).unref();
+// 공급사(쿠폰) 작업이 30분 넘게 끝나지 않으면 운영팀에 알린다.
+if (connectors.voucher) setInterval(() => { if (staleVoucherJobs(db)) persist(); }, 5 * 60000).unref();
 const schedulePayouts = () => { if (payout && S.payoutQueue(db).length) setTimeout(processPayouts, payout.mock ? 3000 : 0).unref(); };
 schedulePayouts();
 // 데모: '자동 승인' 웹하드의 포인트 사용 승인을 3초 뒤 흉내 낸다. (운영에서는 웹하드가 승인 API를 호출)
@@ -634,6 +694,155 @@ async function handlePayoutWebhook(request, response) {
   S.payoutResult(db, row.id, { ok: event.state === 'paid', ref: event.ref, provider: payout.name, error: event.error });
   persist();
   return json(response, 200, { ok: true, status: row.status });
+}
+
+// ───────── PG 카드 충전 (토스페이먼츠) ─────────
+// 충전 신청 직후 브라우저에 돌려줄 결제창 정보. orderId = 충전 거래번호 (원장과 1:1).
+function pgCheckout(row) {
+  const owner = S.account(db, row.userId);
+  return { ...row, pgCheckout: { provider: pg.provider, script: pg.script, clientKey: pg.clientKey, method: row.method === 'transfer' ? '계좌이체' : '카드', /* 간편결제는 카드 결제창 안에서 고른다 */ orderId: row.id, amount: row.points,
+    orderName: `스마일 포인트 ${row.points.toLocaleString('ko-KR')} P 충전`, customerName: owner?.name ?? '',
+    successUrl: `${publicUrl}/pay/toss/success`, failUrl: `${publicUrl}/pay/toss/fail` } };
+}
+// 승인·조회 결과를 원장에 반영한다. 반환: 'paid' | 'failed' | 'pending'
+function applyPg(orderId, result) {
+  const row = db.transactions.find(item => item.id === orderId && item.type === 'charge');
+  if (!row) return 'missing';
+  if (row.status !== 'pending') {
+    // 원장은 끝났는데 PG에서 결제가 승인된 경우(예: 시간 초과로 닫은 뒤 늦은 승인) → 운영팀 확인
+    if (result.state === 'paid' && row.status === 'canceled' && !row.pg?.lateNotice) {
+      row.pg = { ...(row.pg ?? {}), lateNotice: true, paymentKey: result.paymentKey || row.pg?.paymentKey };
+      S.notify(db, 'admin', `주의: 닫힌 충전 ${row.id}의 카드 결제가 PG에서 승인 상태입니다. 토스페이먼츠 관리 화면에서 결제 취소 또는 충전 처리를 확인해 주세요.`, 'app/admin/transactions');
+      persist();
+    }
+    return row.status === 'complete' ? 'paid' : 'failed';
+  }
+  if (result.state === 'paid') {
+    if (result.amount && result.amount !== row.points) {
+      // 금액 위변조 방지: 원장 금액과 승인 금액이 다르면 충전하지 않고 운영팀에 알린다.
+      S.failCharge(db, row.id, `승인 금액 불일치 (${result.amount}원)`);
+      S.notify(db, 'admin', `주의: 충전 ${row.id} 승인 금액(${result.amount}원)이 신청 금액(${row.points}원)과 달라 충전하지 않았습니다. PG에서 결제를 취소해 주세요.`, 'app/admin/transactions');
+      persist();
+      return 'failed';
+    }
+    S.completeCharge(db, row.id, { ref: result.paymentKey, provider: pg.name });
+    persist();
+    return 'paid';
+  }
+  if (result.state === 'failed' || result.state === 'canceled') { S.failCharge(db, row.id, result.error || 'PG 결제 실패'); persist(); return 'failed'; }
+  return 'pending';
+}
+async function handlePg(request, response, url) {
+  const redirect = location => { response.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...securityHeaders }); response.end(); };
+  const route = /^\/pay\/toss\/(success|fail|webhook)$/.exec(url.pathname);
+  if (!pg || !route) return json(response, 404, { error: 'not_found' });
+  const step = route[1];
+  if (step === 'fail') {
+    const orderId = String(url.searchParams.get('orderId') ?? '');
+    const row = db.transactions.find(item => item.id === orderId && item.type === 'charge' && item.status === 'pending');
+    const canceled = url.searchParams.get('code') === 'PAY_PROCESS_CANCELED';
+    if (row) { S.failCharge(db, row.id, canceled ? '결제창에서 취소' : String(url.searchParams.get('message') ?? '결제 실패').slice(0, 80)); persist(); }
+    return redirect(`/#app/user/charge/${canceled ? 'pg-canceled' : 'pg-failed'}`);
+  }
+  if (step === 'success') {
+    const paymentKey = String(url.searchParams.get('paymentKey') ?? '');
+    const orderId = String(url.searchParams.get('orderId') ?? '');
+    const amount = Number(url.searchParams.get('amount'));
+    const row = db.transactions.find(item => item.id === orderId && item.type === 'charge');
+    if (!row || !paymentKey || paymentKey.length > 200) return redirect('/#app/user/charge/pg-failed');
+    if (row.status === 'complete') return redirect('/#app/user/charge/pg-ok'); // 새로고침 등으로 다시 들어온 경우
+    if (row.status !== 'pending') return redirect('/#app/user/charge/pg-failed');
+    // 결제창에서 돌아온 금액이 원장과 다르면 승인하지 않는다 (금액 위변조 방지)
+    if (amount !== row.points) { S.failCharge(db, row.id, '결제 금액 불일치'); persist(); return redirect('/#app/user/charge/pg-failed'); }
+    S.chargePaymentKey(db, row.id, paymentKey, pg.name);
+    persist();
+    try {
+      const result = await pg.confirm({ paymentKey, orderId, amount });
+      const state = applyPg(orderId, result);
+      return redirect(`/#app/user/charge/${state === 'paid' ? 'pg-ok' : state === 'pending' ? 'pg-pending' : 'pg-failed'}`);
+    } catch (error) {
+      // 응답을 못 받으면 승인 여부를 알 수 없다 → 대기로 두고 1분마다 결제 조회로 확인한다.
+      console.error('[PG] 승인 응답 없음:', orderId, error.message);
+      return redirect('/#app/user/charge/pg-pending');
+    }
+  }
+  // 결제 상태 변경 웹훅: 본문은 믿지 않고 결제 조회 API로 다시 확인한다.
+  if (request.method !== 'POST') return json(response, 405, { error: 'method_not_allowed' });
+  let data;
+  try { data = JSON.parse(await readRaw(request, 32 * 1024)); } catch { return json(response, 400, { error: 'invalid_json' }); }
+  const paymentKey = String(data?.data?.paymentKey ?? '');
+  const orderId = String(data?.data?.orderId ?? '');
+  const row = db.transactions.find(item => item.id === orderId && item.type === 'charge');
+  if (!row || !paymentKey) return json(response, 200, { ok: true, ignored: true });
+  try {
+    const result = await pg.get(paymentKey);
+    if (result.orderId !== orderId) return json(response, 200, { ok: true, ignored: true });
+    if (result.state === 'canceled' && row.status === 'complete' && !row.pg?.externalCancel) {
+      // PG 관리 화면에서 직접 취소한 결제: 포인트가 남아 있는지 운영팀이 확인해 원장도 취소한다.
+      row.pg = { ...(row.pg ?? {}), externalCancel: true };
+      S.notify(db, 'admin', `충전 ${row.id}의 카드 결제가 PG에서 취소되었습니다. 전체 거래에서 충전 취소로 원장을 맞춰 주세요.`, 'app/admin/transactions');
+      persist();
+    } else if (row.status === 'pending') {
+      if (!row.pg?.paymentKey) { S.chargePaymentKey(db, row.id, paymentKey, pg.name); persist(); }
+      applyPg(orderId, result);
+    }
+    return json(response, 200, { ok: true });
+  } catch (error) {
+    console.error('[PG] 웹훅 확인 조회 실패:', error.message);
+    return json(response, 503, { error: 'retry_later' });
+  }
+}
+// 승인 결과를 모르는 충전(결제 키는 있는데 대기 중)을 1분마다 조회하고, 결제창에서 돌아오지 않은 충전은 1시간 뒤 닫는다.
+let pgChecking = false;
+async function checkPgCharges() {
+  if (!pg || pgChecking) return;
+  pgChecking = true;
+  try {
+    const waiting = db.transactions.filter(row => row.type === 'charge' && row.status === 'pending' && row.pg?.paymentKey && Date.now() - (row.pg.checkedAt ?? 0) > 60000).slice(0, 10);
+    for (const row of waiting) {
+      row.pg.checkedAt = Date.now();
+      try {
+        const result = await pg.get(row.pg.paymentKey);
+        // 결제창에서 돌아온 뒤 승인 요청이 닿지 않은 결제(READY 등)는 다시 승인을 시도한다.
+        if (result.state === 'pending' && ['READY', 'IN_PROGRESS'].includes(result.raw)) applyPg(row.id, await pg.confirm({ paymentKey: row.pg.paymentKey, orderId: row.id, amount: row.points }));
+        else applyPg(row.id, result);
+      } catch (error) { console.error('[PG] 결제 조회 실패:', row.id, error.message); }
+    }
+    if (S.expireCharges(db)) persist();
+    // 결제 키를 받은 지 24시간이 지나도 확정되지 않으면 운영팀에 한 번 알린다.
+    for (const row of db.transactions) if (row.type === 'charge' && row.status === 'pending' && row.pg?.paymentKey && !row.pg.stuckNotice && Date.now() - Date.parse(row.pg.returnedAt ?? row.date) > 24 * 3600000) {
+      row.pg.stuckNotice = true;
+      S.notify(db, 'admin', `충전 ${row.id}의 결제 승인 결과를 24시간 동안 확인하지 못했습니다. 토스페이먼츠 관리 화면에서 확인해 주세요.`, 'app/admin/transactions');
+      persist();
+    }
+  } finally { pgChecking = false; }
+}
+if (pg) setInterval(checkPgCharges, 60000).unref();
+// 관리자 충전 취소: 원장은 이미 취소(포인트 묶임)된 상태에서 PG 취소를 요청한다. 거절되면 원장을 되돌린다.
+async function cancelPgPayment(id, reason) {
+  const row = db.transactions.find(item => item.id === id);
+  row.pg.cancel = { status: 'requesting', at: new Date().toISOString() };
+  persist();
+  try {
+    const result = await pg.cancel(row.pg.paymentKey, reason || '관리자 충전 취소', id);
+    const latest = db.transactions.find(item => item.id === id);
+    if (result.state === 'canceled') {
+      latest.pg.cancel = { status: 'done', at: new Date().toISOString() };
+      S.chargeCancelNotice(db, id);
+      persist();
+      return {};
+    }
+    S.revertChargeCancel(db, id, result.error);
+    persist();
+    return { status: 409, error: `PG에서 결제 취소를 거절해 충전 취소를 되돌렸습니다: ${result.error}` };
+  } catch (error) {
+    // 응답이 없으면 취소 여부를 알 수 없다. 원장은 취소로 두고(포인트 사용 방지) 운영팀이 PG 화면에서 확인한다.
+    const latest = db.transactions.find(item => item.id === id);
+    latest.pg.cancel = { status: 'checking', at: new Date().toISOString(), error: String(error.message).slice(0, 80) };
+    S.notify(db, 'admin', `충전 ${id} 결제 취소 응답을 받지 못했습니다. 토스페이먼츠 관리 화면에서 취소 여부를 확인해 주세요.`, 'app/admin/transactions');
+    persist();
+    return { status: 502, error: 'PG 취소 응답을 받지 못했습니다. 충전은 취소 상태로 두었으니 토스페이먼츠 관리 화면에서 결제 취소 여부를 확인해 주세요.' };
+  }
 }
 
 // ───────── 서비스 API ─────────
@@ -699,7 +908,8 @@ setInterval(deliverMails, 10000).unref();
 const emailVerifyOn = () => demo || !!env.MAIL_WEBHOOK_URL; // 메일을 보낼 수 있을 때만 이메일 인증을 요구한다
 function health() {
   return { ok: true, mode: 'server', demo, version: 2, oauth: Object.fromEntries(Object.keys(oauth).map(key => [key, !!oauth[key]])), webhooks: webhookDelivery, mail: !!env.MAIL_WEBHOOK_URL, emailVerify: emailVerifyOn(), bankVerify: !!env.BANK_VERIFY_URL,
-    payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, coupon: couponLive, couponProducts: Object.keys(connectors.skus), alimtalk: !!connectors.alimtalk, time: new Date().toISOString() };
+    payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, coupon: couponLive, couponProducts: Object.keys(connectors.skus), alimtalk: !!connectors.alimtalk,
+    pg: pg ? { provider: pg.name, mode: pg.mode, modeLabel: pg.modeLabel } : null, time: new Date().toISOString() };
 }
 const sessionOps = { changePassword: 1, resetPassword: 1, setStaffStatus: 1, setMemberStatus: 1, resetWithToken: 1, deleteAccount: 1 };
 async function handleApi(request, response, url) {
@@ -744,6 +954,7 @@ async function handleApi(request, response, url) {
     const loginKeys = [`login:${who}:${email}`, `login-ip:${who}`, `login-email:${email}`];
     if (op === 'login' && (limited(loginKeys[0]) || limited(loginKeys[1], 30) || limited(loginKeys[2], 10, 15 * 60000))) return json(response, 429, { error: '로그인 시도가 너무 많습니다. 10~15분 뒤 다시 시도해 주세요.' });
     if (op === 'signup' && limited('signup:' + who, 3, 3600000)) return json(response, 429, { error: '같은 곳에서 가입이 너무 많습니다. 1시간 뒤 다시 시도해 주세요.' });
+    if (op === 'checkResetToken') { if (limited('resetcheck:' + who, 30)) return json(response, 429, { error: '요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요.' }); failed('resetcheck:' + who); }
     if (op === 'requestReset' && limited('reset:' + who, 5, 3600000)) return json(response, 429, { error: '요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요.' });
     if (op === 'requestEmailVerify' && limited('verify:' + who, 5, 3600000)) return json(response, 429, { error: '인증 메일 요청이 너무 많습니다. 1시간 뒤 다시 시도해 주세요.' });
     if (op === 'verifyEmail' && limited(`code:${who}`, 30)) return json(response, 429, { error: '인증 시도가 너무 많습니다. 10분 뒤 다시 시도해 주세요.' });
@@ -764,7 +975,7 @@ async function handleApi(request, response, url) {
     db.session = null;
     backup = JSON.stringify(db); // 처리 중 오류가 나면 이 시점으로 되돌린다 (백업~저장 사이에 await가 없어 다른 요청과 섞이지 않음)
     let result;
-    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive, couponSkus: connectors.skus, emailVerify: emailVerifyOn() }); }
+    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive, couponSkus: connectors.skus, emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg }); }
     catch (error) {
       if (op === 'login') for (const key of loginKeys) failed(key, key.startsWith('login-email') ? 15 * 60000 : 10 * 60000);
       if (['confirmLink', 'confirmBank', 'socialComplete'].includes(op)) failed(`code:${who}`);
@@ -794,6 +1005,11 @@ async function handleApi(request, response, url) {
     if (op === 'setBank' && viewer) {
       const request = S.account(db, viewer.id)?.bankRequest;
       if (request) requestBankTransfer(viewer, { ...request }).then(persist, () => {});
+    }
+    if (op === 'cancelCharge' && pg && result?.pg?.paymentKey && result.status === 'canceled') {
+      const outcome = await cancelPgPayment(result.id, payload.reason);
+      if (outcome.error) return json(response, outcome.status, { error: outcome.error, state: view(next) }, headers);
+      result = db.transactions.find(item => item.id === result.id);
     }
     if (op === 'requestReset') {
       const link = result ? `${publicUrl}/#reset/${result.token}` : '';
@@ -884,6 +1100,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/api/payout/webhook') return await handlePayoutWebhook(request, response);
     if (url.pathname.startsWith('/api/')) return await handleApi(request, response, url);
     if (url.pathname.startsWith('/auth/')) return await handleOAuth(request, response, url);
+    if (url.pathname.startsWith('/pay/')) return await handlePg(request, response, url);
     serveStatic(request, response, path);
   } catch (error) {
     console.error(error);

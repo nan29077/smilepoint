@@ -1,20 +1,23 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=audit-fixes-1201';
-import { statementDetail } from './views/settle.js?v=audit-fixes-1201';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=audit-fixes-1201';
-import { legalBody } from './views/legal.js?v=audit-fixes-1201';
-import { hero, landing, legalPage, login, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=audit-fixes-1201';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=audit-fixes-1201';
-import { notificationList, shopLocked } from './views/user.js?v=audit-fixes-1201';
+import { memberDetail, partnerForm, productForm } from './views/admin.js?v=fix3-1202';
+import { statementDetail } from './views/settle.js?v=fix3-1202';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=fix3-1202';
+import { legalBody } from './views/legal.js?v=fix3-1202';
+import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=fix3-1202';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=fix3-1202';
+import { notificationList, shopLocked } from './views/user.js?v=fix3-1202';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
 const toast = document.querySelector('#toast');
 toast?.addEventListener('click', () => { toast.hidden = true; }); // 알림 띠는 눌러서 바로 닫을 수 있다
 const landingIds = new Set(['partners', 'withdraw', 'shop', 'guide', 'support']);
-const staticPreview = location.origin === 'https://nan29077.github.io' && location.pathname.startsWith('/smilepoint/');
+// 서버 없이 브라우저만으로 도는 공개 데모를 허용할 주소 (index.html의 meta smilepoint-static-demo, 쉼표로 여러 개).
+// 정적 호스팅 주소를 바꾸면 그 meta 값만 고치면 된다. 그 밖의 주소에서는 서버가 없으면 '서버에 연결할 수 없습니다'를 보여 준다.
+const staticDemoUrls = (document.querySelector('meta[name="smilepoint-static-demo"]')?.content || 'https://nan29077.github.io/smilepoint/').split(',').map(item => item.trim()).filter(Boolean);
+const staticPreview = staticDemoUrls.some(url => { try { const u = new URL(url); return location.origin === u.origin && location.pathname.startsWith(u.pathname); } catch { return false; } });
 let state;
 let server = { mode: 'demo', demo: true, oauth: {} };
 let pollTimer;
@@ -47,6 +50,15 @@ async function runVerify(token) {
   const me = S.current(state);
   location.hash = me ? `app/${me.role}/overview` : 'login';
   notify(message, tone);
+}
+// 사용했거나 만료된 재설정 링크면 입력 폼 대신 다시 요청하라는 안내를 보여 준다.
+async function checkReset(token) {
+  try {
+    const r = await act('checkResetToken', { token });
+    if (r?.valid !== false || route?.view !== 'reset') return;
+    const form = document.querySelector('[data-form=reset]');
+    if (form) form.outerHTML = `<div class="notice-bar warn">${icon('alert', 18)}<span>이미 사용했거나 만료된 링크입니다. 비밀번호 찾기를 다시 진행해 주세요.</span></div><button class="btn primary block" type="button" data-action="find-password">비밀번호 찾기 다시 하기</button>`;
+  } catch {}
 }
 async function act(op, payload = {}) {
   if (live()) {
@@ -128,7 +140,7 @@ async function poll() {
 function getRoute() {
   const [section, role, page] = location.hash.slice(1).split('/');
   if (section === 'app' && ['user', 'partner', 'admin'].includes(role)) {
-    return { view: 'dashboard', role, page: pages(role).some(([id]) => id === page) ? page : 'overview' };
+    return { view: 'dashboard', role, page: pages(role).some(([id]) => id === page) ? page : 'overview', extra: location.hash.slice(1).split('/')[3] ?? '' };
   }
   if (section === 'login') return { view: 'login', notice: role ?? '' };
   if (section === 'social' && /^[\w-]{20,}$/.test(role ?? '')) return { view: 'social', token: role };
@@ -136,7 +148,9 @@ function getRoute() {
   if (section === 'terms' || section === 'privacy') return { view: 'legal', page: section };
   if (section === 'reset' && /^[\w-]{16,}$/.test(role ?? '')) return { view: 'reset', token: role };
   if (section === 'verify' && /^[\w-]{16,}$/.test(role ?? '')) return { view: 'verify', token: role };
-  return { view: 'landing', anchor: landingIds.has(section) ? section : '' };
+  if (section === 'faq') return { view: 'landing', anchor: 'support' }; // 자주 묻는 질문은 고객센터 구역에 있다
+  if (!section || section === 'home' || section === 'main' || landingIds.has(section)) return { view: 'landing', anchor: landingIds.has(section) ? section : '' };
+  return { view: 'notfound' };
 }
 
 function render(keepScroll = false) {
@@ -162,13 +176,18 @@ function render(keepScroll = false) {
   const caret = focusKey ? active.selectionStart : null;
 
   document.title = route.view === 'dashboard' ? `${pageTitle(route.role, route.page)} | ${config.name}`
-    : route.view === 'login' ? `로그인 | ${config.name}` : route.view === 'signup' || route.view === 'social' ? `회원가입 | ${config.name}` : route.view === 'legal' ? `${route.page === 'privacy' ? '개인정보처리방침' : '이용약관'} | ${config.name}` : route.view === 'reset' ? `비밀번호 재설정 | ${config.name}` : `${config.name} - 흩어진 포인트를 한곳에`;
-  if (route.view === 'dashboard') app.innerHTML = dashboard(state, viewer, route.page, ui);
+    : route.view === 'login' ? `로그인 | ${config.name}` : route.view === 'signup' || route.view === 'social' ? `회원가입 | ${config.name}` : route.view === 'legal' ? `${route.page === 'privacy' ? '개인정보처리방침' : '이용약관'} | ${config.name}` : route.view === 'reset' ? `비밀번호 재설정 | ${config.name}` : route.view === 'notfound' ? `페이지를 찾을 수 없어요 | ${config.name}` : `${config.name} - 흩어진 포인트를 한곳에`;
+  if (route.view === 'dashboard') {
+    app.innerHTML = dashboard(state, viewer, route.page, ui);
+    // PG 결제창에서 돌아온 결과 안내 (#app/user/charge/pg-ok 등) — 안내 후 주소에서 결과 표시를 지운다
+    if (route.page === 'charge' && pgMessages[route.extra]) { notify(...pgMessages[route.extra]); history.replaceState(null, '', '#app/user/charge'); }
+  }
   else if (route.view === 'login') app.innerHTML = login(state, route.notice);
   else if (route.view === 'social') app.innerHTML = socialTermsPage(state, route.token);
   else if (route.view === 'signup') app.innerHTML = signup(state);
   else if (route.view === 'legal') app.innerHTML = legalPage(state, route.page);
-  else if (route.view === 'reset') app.innerHTML = resetPage(state, route.token);
+  else if (route.view === 'notfound') app.innerHTML = notFoundPage(state);
+  else if (route.view === 'reset') { app.innerHTML = resetPage(state, route.token); checkReset(route.token); }
   else if (route.view === 'verify') { app.innerHTML = `<main id="main" class="auth-page"><section class="container"><h1 class="sr-only">이메일 인증</h1><p class="muted" style="text-align:center;padding:80px 0">이메일 인증을 확인하고 있어요…</p></section></main>`; runVerify(route.token); }
   else if (!keepScroll || previous?.view !== 'landing') { app.innerHTML = landing(state, slideIndex); startSlides(); }
   else app.innerHTML = landing(state, slideIndex);
@@ -216,6 +235,43 @@ function dialog(title, body, css = '') {
   stackTables(modal);
   if (!modal.open) modal.showModal();
   modal.querySelector('input:not([type=hidden]):not([disabled]), textarea')?.focus();
+}
+
+// PG 결제창 (토스페이먼츠 v1). 결제가 끝나면 PG가 서버의 /pay/toss/success 또는 /fail 로 돌려보낸다.
+const loadScript = src => new Promise((resolve, reject) => {
+  if (document.querySelector(`script[src="${src}"]`)) return resolve();
+  const tag = Object.assign(document.createElement('script'), { src, async: true });
+  tag.onload = resolve; tag.onerror = () => { tag.remove(); reject(new Error('load')); };
+  document.head.append(tag);
+});
+async function openPgCheckout(checkout) {
+  try { await loadScript(checkout.script); }
+  catch { notify('결제창을 불러오지 못했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.', 'error'); render(true); return; }
+  try {
+    const { method, clientKey, script, provider, ...options } = checkout;
+    await window.TossPayments(clientKey).requestPayment(method, options);
+  } catch (error) {
+    // 결제창을 닫으면(USER_CANCEL) 대기 충전은 1시간 뒤 자동으로 닫힌다.
+    notify(error?.code === 'USER_CANCEL' ? '결제를 취소했습니다.' : `결제를 시작하지 못했습니다. ${error?.message ?? ''}`, error?.code === 'USER_CANCEL' ? '' : 'error');
+    render(true);
+  }
+}
+const pgMessages = { 'pg-ok': ['결제가 완료되어 포인트를 충전했어요.', ''], 'pg-pending': ['결제 승인 결과를 확인하고 있어요. 1~2분 안에 충전 내역에 반영됩니다.', ''], 'pg-failed': ['결제가 승인되지 않았습니다. 다시 시도해 주세요.', 'error'], 'pg-canceled': ['결제를 취소했습니다.', ''] };
+
+// 되돌릴 수 없는 작업 전에 묻는 확인 창 (열려 있는 대화상자 위에 겹쳐 뜬다). 확인하면 true.
+function askConfirm(message, ok = '확인', tone = 'primary') {
+  return new Promise(resolve => {
+    const box = document.createElement('dialog');
+    box.className = 'narrow confirm-box';
+    box.setAttribute('aria-labelledby', 'confirm-title');
+    box.innerHTML = `<div class="dialog-inner"><h2 id="confirm-title" class="confirm-title">확인해 주세요</h2><p>${escape(message)}</p><div class="dialog-actions"><button type="button" class="btn outline" value="no">취소</button><button type="button" class="btn ${tone}" value="yes">${escape(ok)}</button></div></div>`;
+    const done = answer => { box.close(); box.remove(); resolve(answer); };
+    box.addEventListener('click', event => { const b = event.target.closest('button[value]'); if (b) done(b.value === 'yes'); });
+    box.addEventListener('cancel', event => { event.preventDefault(); done(false); });
+    document.body.append(box);
+    box.showModal();
+    box.querySelector('button[value=no]').focus();
+  });
 }
 
 function refresh(message, tone) {
@@ -330,7 +386,9 @@ function transactionDialog(id) {
   const api = state.settings.payoutMode === 'api';
   const options = [['complete', row.type === 'withdrawal' ? (api ? '승인 · 이체 요청' : '지급 완료') : '승인'], ['rejected', '반려'], ['canceled', '신청 취소']].filter(([status]) => S.canUpdate(row, viewer, status));
   const failedPayout = viewer.role === 'admin' && row.type === 'withdrawal' && row.status === 'processing' && row.payout?.status === 'failed';
+  const checkingPayout = viewer.role === 'admin' && row.type === 'withdrawal' && row.status === 'processing' && row.payout?.status === 'checking';
   const couponCancel = viewer.role === 'admin' && row.type === 'coupon' && row.status === 'complete' && !row.coupon?.used && !row.fulfillment?.results.cancel;
+  const issueWaiting = viewer.role === 'admin' && row.type === 'coupon' && row.status === 'pending' && row.fulfillment?.operation === 'issue';
   const reversible = row.type === 'exchange' && row.status === 'complete' && !row.reversed && (viewer.role === 'admin' || (viewer.role === 'partner' && Date.now() - new Date(row.updated ?? row.date) <= 30 * 86400000));
   const cancelable = row.type === 'exchange' && row.status === 'held' && row.transferId && (viewer.role === 'admin' || viewer.role === 'partner');
   const chargeCancel = viewer.role === 'admin' && row.type === 'charge' && row.status === 'complete';
@@ -342,9 +400,16 @@ function transactionDialog(id) {
     ${reversible ? `<details class="danger-zone"><summary>교환 회수</summary><p class="muted small">판매 취소·부정 적립 등으로 이 교환의 스마일 포인트 ${format(row.points)} P를 회원에게서 회수합니다. 이미 사용했다면 잔액이 마이너스가 될 수 있습니다.</p><label for="reverse-reason" class="small-label">회수 사유 <small class="muted">(회원에게 안내됩니다)</small></label><input id="reverse-reason" maxlength="100" placeholder="예: 판매 취소로 웹하드 포인트 환원"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="reverse" data-id="${row.id}">회수하기</button></div></details>` : ''}
     ${failedPayout ? `<p class="muted small">지급대행사에서 이 거래번호(<b>${row.id}</b>)의 이체 여부를 먼저 확인하세요. 재시도는 같은 거래번호로 요청합니다.</p><label for="reject-reason" class="small-label">반려 사유 <small class="muted">(반려 시 필수 · 포인트가 복원됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 계좌 정보 오류로 이체 불가">
       <div class="dialog-actions"><button class="btn primary" type="button" data-action="payout-retry" data-id="${row.id}">이체 재시도</button><button class="btn outline" type="button" data-action="payout-manual" data-id="${row.id}">수동 지급 완료</button><button class="btn danger" type="button" data-action="payout-refund" data-id="${row.id}">반려·포인트 복원</button></div>` : ''}
+    ${checkingPayout ? `<div class="danger-zone open"><p class="small"><b>지급대행사 응답이 없어 송금 여부를 알 수 없는 출금입니다.</b>${row.payout.checkReason ? ` <span class="muted">(${escape(row.payout.checkReason)})</span>` : ''} 자동으로 다시 보내지 않았습니다.</p>
+      <p class="muted small">① <b>조회 후 처리</b>: 지급대행사에 이 거래번호(<b>${row.id}</b>)를 조회해 송금됐으면 완료, 처리 중이면 대기, 미송금이면 같은 거래번호로 다시 요청합니다.</p>
+      <div class="dialog-actions"><button class="btn primary" type="button" data-action="payout-retry" data-id="${row.id}">조회 후 처리</button></div>
+      <p class="muted small">② 조회가 계속 안 되면 지급대행사 관리 화면·통장 내역에서 직접 확인한 뒤 결과를 기록하세요. 기록은 감사 기록에 남습니다.</p>
+      <label for="resolve-note" class="small-label">확인 근거 <small class="muted">(필수)</small></label><input id="resolve-note" maxlength="100" placeholder="예: 지급대행사 관리 화면에서 12/2 미송금 확인">
+      <div class="dialog-actions"><button class="btn outline" type="button" data-action="payout-resolve" data-id="${row.id}" data-value="paid">송금 확인됨 → 지급 완료</button><button class="btn danger" type="button" data-action="payout-resolve" data-id="${row.id}" data-value="unpaid">미송금 확인 → 이체 실패로</button></div></div>` : ''}
     ${userConfirm ? `<div class="dialog-actions"><button class="btn primary" type="button" data-action="confirm" data-id="${row.partner}">${icon('check', 16)}포인트 확정하기</button></div>` : ''}
     ${cancelable ? `<details class="danger-zone"><summary>전환 취소</summary><p class="muted small">아직 확정하지 않은 이 전환(웹하드 거래번호 <b>${escape(row.transferId)}</b>)의 미확정 포인트를 취소합니다. 웹하드에서 회원 포인트를 복원해 주세요.</p><label for="cancel-reason" class="small-label">취소 사유</label><input id="cancel-reason" maxlength="100" placeholder="예: 판매 취소"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="transfer-cancel" data-id="${escape(row.transferId)}" data-key="${escape(row.partner)}">전환 취소</button></div></details>` : ''}
-    ${chargeCancel ? `<details class="danger-zone"><summary>충전 취소</summary><p class="muted small">사용하지 않은 충전 포인트만 취소할 수 있습니다. 카드 결제 취소는 PG 관리자 화면에서 함께 진행하세요.</p><label for="charge-reason" class="small-label">취소 사유</label><input id="charge-reason" maxlength="100" placeholder="예: 회원 요청 결제 취소"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="charge-cancel" data-id="${row.id}">충전 취소</button></div></details>` : ''}
+    ${chargeCancel ? `<details class="danger-zone"><summary>충전 취소</summary><p class="muted small">사용하지 않은 충전 포인트만 취소할 수 있습니다. ${row.pg?.paymentKey && state.server?.pg ? `${escape(state.server.pg.provider)} 결제도 함께 자동 취소됩니다. PG가 거절하면 충전 취소도 되돌립니다.` : '카드 결제 취소는 PG 관리자 화면에서 함께 진행하세요.'}</p><label for="charge-reason" class="small-label">취소 사유</label><input id="charge-reason" maxlength="100" placeholder="예: 회원 요청 결제 취소"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="charge-cancel" data-id="${row.id}">충전 취소</button></div></details>` : ''}
+    ${issueWaiting ? `<div class="danger-zone open"><p class="small"><b>공급사 발행 결과를 기다리는 주문입니다.</b> 결과가 오지 않으면 공급사에 취소를 요청하세요. 이미 발행됐다면 공급사가 취소하거나, 취소가 거절되면 발행 번호를 회원에게 전달합니다. 미발행이면 포인트를 환불합니다.</p><label for="reject-reason" class="small-label">취소 사유 <small class="muted">(회원에게 안내됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 공급사 발행 지연"><div class="dialog-actions"><button class="btn danger" type="button" data-action="coupon-cancel-confirm" data-id="${row.id}">공급사에 취소 요청</button></div></div>` : ''}
     ${couponCancel ? `<label for="reject-reason" class="small-label">취소 사유 <small class="muted">(회원에게 안내됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 공급사 품절로 발행 불가"><div class="dialog-actions"><button class="btn danger" type="button" data-action="coupon-cancel-confirm" data-id="${row.id}">주문 취소·환불</button></div>` : ''}
     ${options.some(([s]) => s === 'rejected') ? `<label for="reject-reason" class="small-label">반려 사유 <small class="muted">(반려 시 필수)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 판매 포인트 정산 보류">` : ''}
     <div class="dialog-actions">${options.map(([status, label]) => `<button class="btn ${status === 'complete' ? 'primary' : status === 'rejected' ? 'danger' : 'outline'}" type="button" data-action="status" data-id="${row.id}" data-value="${status}">${label}</button>`).join('')}
@@ -425,7 +490,11 @@ async function onAction(event) {
     case 'confirm-approve-all': { const r = await act('approveConfirms', { ids: (trigger.dataset.ids ?? '').split(',').filter(Boolean) }); refresh(`확정 요청 ${r.done}건을 승인했습니다.${r.review ? ` ${r.review}건은 고액·한도 기준에 걸려 운영팀 2차 승인을 기다립니다.` : ''}`); break; }
     case 'confirm-resend': await act('resendConfirm', { id }); refresh('웹하드로 사용 요청을 다시 보냈습니다.'); if (modal.open && viewer.role === 'admin') { const owner = state.confirmations.find(c => c.id === id)?.userId; if (owner) dialog('회원 상세', memberDetail(state, me(), owner), 'wide'); } break;
     case 'statement': dialog('정산 상세', statementDetail(state, viewer, id), 'wide'); break;
-    case 'statement-issue': { const [partnerId, from] = id.split(':'); const r = await act('issueStatement', { partnerId, from }); refresh(`정산서를 발행했습니다. ${format(r.points)}원 · 입금 기한 ${r.due}`); break; }
+    case 'statement-issue': {
+      const [partnerId, from] = id.split(':');
+      const partnerName = state.partners.find(p => p.id === partnerId)?.name ?? '웹하드';
+      if (!(await askConfirm(`${partnerName}의 ${from}부터 기간 정산서를 발행할까요? 발행하면 웹하드에 통지되고, 취소하려면 별도로 취소 처리해야 합니다.`, '정산서 발행'))) break;
+      const r = await act('issueStatement', { partnerId, from }); refresh(`정산서를 발행했습니다. ${format(r.points)}원 · 입금 기한 ${r.due}`); break; }
     case 'statement-paid': {
       const item = state.statements.find(s => s.id === id);
       dialog('정산 입금 확인', `<form class="stack" data-form="statement-paid" data-id="${escape(id)}"><div class="form-summary"><div><span>정산 기간</span><strong>${item.from} ~ ${item.to}</strong></div><div class="total"><span>정산 금액</span><strong>${format(item.points)}원</strong></div></div>
@@ -478,6 +547,7 @@ async function onAction(event) {
       const setup = await act('setupTotp');
       dialog('2단계 인증 설정', `<p class="muted">휴대폰의 인증 앱(Google Authenticator, Microsoft Authenticator 등)에서 <b>설정 키 입력</b>을 선택하고 아래 키를 등록하세요.</p>
         <div class="code-box wide"><code>${escape(setup.secret.replace(/(.{4})(?=.)/g, '$1 '))}</code><button type="button" class="btn outline sm" data-action="copy" data-value="${escape(setup.secret)}">${icon('copy', 16)}복사</button></div>
+        ${setup.uri ? `<p><a class="btn outline sm" href="${escape(setup.uri)}">${icon('shield', 16)}이 휴대폰의 인증 앱에 바로 추가</a></p><p class="muted small">휴대폰으로 접속했다면 위 버튼을 누르면 인증 앱이 열리고 키가 자동으로 등록됩니다. PC에서는 키를 휴대폰 인증 앱에 직접 입력하세요.</p>` : ''}
         <p class="muted small">계정 이름: SmilePoint · 시간 기준(TOTP) · 6자리. 등록 후 앱에 표시되는 코드를 입력하면 켜집니다.</p>
         <form class="stack" data-form="totp-enable"><label for="totp-on">인증 앱 코드</label><input id="totp-on" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000"><button class="btn primary" type="submit">확인하고 켜기</button></form>`, 'narrow');
       break;
@@ -498,6 +568,14 @@ async function onAction(event) {
       break;
     }
     case 'payout-retry': { const r = await act('retryPayout', { id }); refresh(r?.retryOutcome === 'already_paid' ? '지급대행사 확인 결과 이미 송금된 건이라 다시 보내지 않고 완료 처리했습니다.' : r?.retryOutcome === 'in_progress' ? '지급대행사에서 처리 중인 건이라 다시 보내지 않고 결과를 기다립니다.' : '이체를 다시 요청했습니다.'); followPayouts(); break; }
+    case 'payout-resolve': {
+      const note = document.getElementById('resolve-note')?.value ?? '';
+      if (value === 'paid' && !(await askConfirm('지급대행사에서 실제로 송금된 것을 확인했나요? 지급 완료로 마감하면 되돌릴 수 없습니다.', '지급 완료로 마감'))) break;
+      await act('resolvePayout', { id, outcome: value, note });
+      refresh(value === 'paid' ? '송금 확인으로 지급 완료 처리했습니다. 회원에게 알림을 보냈어요.' : '미송금으로 기록했습니다. 이제 재시도·수동 지급·반려 중에서 처리할 수 있어요.');
+      if (value === 'unpaid') transactionDialog(id);
+      break;
+    }
     case 'payout-manual': await act('completePayout', { id }); refresh('수동 지급 완료로 처리했습니다. 회원에게 알림을 보냈어요.'); break;
     case 'payout-refund': await act('refundPayout', { id, reason: document.getElementById('reject-reason')?.value ?? '' }); refresh('출금을 반려하고 포인트를 복원했습니다.'); break;
     case 'read-all': await act('readAll'); refresh('알림을 모두 읽음으로 표시했습니다.'); break;
@@ -566,7 +644,7 @@ async function onAction(event) {
       downloadCsv(button.closest('[data-csv]') ?? button.closest('.dash-content')?.querySelector('[data-csv]') ?? document.querySelector('[data-csv]'), name ?? '내보내기');
       break;
     }
-    case 'policy': dialog(value === 'privacy' ? '개인정보처리방침' : '이용약관', `<div class="legal-dialog">${legalBody(value)}</div>`, 'wide'); break;
+    case 'policy': dialog(value === 'privacy' ? '개인정보처리방침' : '이용약관', `<div class="legal-dialog">${legalBody(value, state.settings)}</div>`, 'wide'); break;
     case 'coupon-cancel':
       dialog('쿠폰 취소', `<p>쿠폰을 취소하고 사용한 포인트를 돌려받을까요? 취소한 쿠폰은 다시 사용할 수 없습니다.</p><div class="dialog-actions"><button class="btn danger" type="button" data-action="coupon-cancel-confirm" data-id="${id}">취소하고 환불받기</button><button class="btn outline" type="button" data-action="close">닫기</button></div>`, 'narrow');
       break;
@@ -603,13 +681,13 @@ document.addEventListener('click', event => {
   // 처리 중인 버튼은 다시 눌리지 않게 잠근다 (중복 요청 방지).
   const trigger = event.target.closest('[data-action]');
   if (trigger?.dataset.busy) return;
-  const task = onAction(event);
+  // 오류는 한 곳에서 안내로 보여 준다 (finally를 따로 붙이면 같은 오류가 '처리되지 않은 오류'로 한 번 더 남는다).
+  const task = onAction(event).catch(error => notify(error.message, 'error'));
   if (trigger && trigger.isConnected && !['close', 'ui', 'site-menu', 'dash-menu', 'slide', 'prev', 'next', 'category', 'qty', 'fill', 'template', 'toggle-password'].includes(trigger.dataset.action)) {
     trigger.dataset.busy = '1';
     trigger.setAttribute('aria-busy', 'true');
     task.finally(() => { delete trigger.dataset.busy; trigger.removeAttribute('aria-busy'); });
   }
-  task.catch(error => notify(error.message, 'error'));
 });
 
 // ───────── 입력 ─────────
@@ -740,7 +818,11 @@ async function submitForm(form, kind) {
       case 'exchange': await act('exchange', { partnerId: form.dataset.id, amount }); refresh('교환을 신청했습니다. 승인되면 알림으로 알려 드릴게요.'); break;
       case 'confirm': { const done = await act('requestConfirm', { partnerId: form.dataset.id, amount }); refresh(`${format(done.points)} P 확정을 요청했어요. 웹하드가 승인하면 바로 사용할 수 있어요.`); followConfirms(); break; }
       case 'simulate': { const row = await act('simulateTransfer', { partnerId: form.dataset.id, amount }); refresh(`${format(row.points)} P가 미확정 포인트로 넘어왔어요. [포인트 확정]을 눌러 사용하세요.`); break; }
-      case 'charge': { const row = await act('charge', { amount, method: data.method }); form.reset(); refresh(row?.status === 'complete' ? `${format(row.points)} P를 충전했어요. 쿠폰·상품권 구매에 사용할 수 있습니다.` : '결제를 진행해 주세요.'); break; }
+      case 'charge': {
+        const row = await act('charge', { amount, method: data.method });
+        if (row?.pgCheckout) { await openPgCheckout(row.pgCheckout); break; }
+        form.reset(); refresh(row?.status === 'complete' ? `${format(row.points)} P를 충전했어요. 쿠폰·상품권 구매에 사용할 수 있습니다.` : '결제를 진행해 주세요.'); break;
+      }
       case 'statement-paid': await act('markStatementPaid', { id: form.dataset.id, amount: Number(data.amount), memo: data.memo }); refresh('입금 확인으로 처리했습니다. 웹하드에 알렸어요.'); break;
       case 'statement-cancel': await act('cancelStatement', { id: form.dataset.id, reason: data.reason }); refresh('정산서를 취소했습니다.'); break;
       case 'statement-dispute': await act('disputeStatement', { id: form.dataset.id, message: data.message }); refresh('이의를 제기했습니다. 운영팀이 확인 후 연락드립니다.'); break;
@@ -763,9 +845,10 @@ async function submitForm(form, kind) {
       case 'notify': await act('updateProfile', { notify: { email: checked('email'), sms: checked('sms'), alimtalk: checked('alimtalk'), marketing: checked('marketing') } }); notify('알림 설정을 저장했습니다.'); break;
       case 'password': await act('changePassword', { before: data.before, after: data.after }); form.reset(); notify('비밀번호를 변경했습니다.'); break;
       case 'adjust': await act('adjust', { userId: form.dataset.id, amount, reason: data.reason }); refresh('포인트를 조정했습니다.'); break;
-      case 'partner': await act('updatePartner', { partnerId: form.dataset.id, divisor: Number(data.divisor), min: Number(data.min), dailyLimit: Number(data.dailyLimit), reviewOver: Number(data.reviewOver), creditLimit: Number(data.creditLimit ?? 0), ip: data.ip ?? '', active: checked('active'), flow: data.flow, settleCycle: data.settleCycle, settleDue: data.settleDue, ...(form.elements.demoAutoApprove ? { demoAutoApprove: checked('demoAutoApprove') } : {}) }); refresh('제휴사 정책을 저장했습니다.'); break;
+      case 'partner': await act('updatePartner', { partnerId: form.dataset.id, divisor: Number(data.divisor), min: Number(data.min), dailyLimit: Number(data.dailyLimit), reviewOver: Number(data.reviewOver), creditLimit: Number(data.creditLimit ?? 0), ip: data.ip ?? '', active: checked('active'), signedRequests: checked('signedRequests'), flow: data.flow, settleCycle: data.settleCycle, settleDue: data.settleDue, ...(form.elements.demoAutoApprove ? { demoAutoApprove: checked('demoAutoApprove') } : {}) }); refresh('제휴사 정책을 저장했습니다.'); break;
       case 'product-edit': await act('updateProduct', { productId: form.dataset.id, cost: Number(data.cost), stock: Number(data.stock), supplyPrice: data.supplyPrice, active: checked('active') }); refresh('상품을 저장했습니다.'); break;
-      case 'settings': await act('updateSettings', { ...data, maintenance: checked('maintenance'), gradeFeeDiscount: checked('gradeFeeDiscount'), chargeEnabled: checked('chargeEnabled'), ...(form.elements.rewardCashout ? { rewardCashout: checked('rewardCashout') } : {}), ...(form.elements.requireStaffTotp ? { requireStaffTotp: checked('requireStaffTotp') } : {}) }); refresh('운영 설정을 저장했습니다.'); break;
+      case 'settings': await act('updateSettings', { ...Object.fromEntries(Object.entries(data).filter(([key]) => !/^(biz|legal)-/.test(key))),
+        business: Object.fromEntries(Object.keys(S.businessFields).map(key => [key, data['biz-' + key] ?? ''])), legal: { effective: data['legal-effective'] ?? '', final: checked('legal-final') }, maintenance: checked('maintenance'), gradeFeeDiscount: checked('gradeFeeDiscount'), chargeEnabled: checked('chargeEnabled'), ...(form.elements.rewardCashout ? { rewardCashout: checked('rewardCashout') } : {}), ...(form.elements.requireStaffTotp ? { requireStaffTotp: checked('requireStaffTotp') } : {}) }); refresh('운영 설정을 저장했습니다.'); break;
       case 'announce': await act('addAnnouncement', { title: data.title, body: data.body, pinned: checked('pinned') }); refresh('공지를 등록했습니다.'); break;
       case 'webhook': await act('setWebhook', { url: data.url }); refresh('웹훅 주소를 저장했습니다.'); break;
       case 'partner-create': await act('createPartner', data); refresh('제휴사를 등록했습니다. 연동 확인 후 운영을 켜 주세요.'); break;

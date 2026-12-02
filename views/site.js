@@ -1,7 +1,7 @@
 import { bonusWhen, business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
 import { current, publicStats } from '../state.js';
-import { legalBody, legalDocs } from './legal.js?v=audit-fixes-1201';
-import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=audit-fixes-1201';
+import { legalBody, legalDocs } from './legal.js?v=fix3-1202';
+import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=fix3-1202';
 
 export const slides = [
   { image: 'hero-exchange-v2', mobileImage: 'hero-exchange-mobile-v3', label: '포인트 교환', title: ['흩어진 포인트,', '한곳에 모으세요.'], copy: '여러 웹하드에 쌓인 포인트를 스마일 포인트로 모아\n계좌로 출금하거나 모바일 쿠폰으로 바꿔 보세요.', button: '포인트 교환하기', page: 'exchange' },
@@ -48,9 +48,9 @@ export function header(state, { stickyOnMobile = false } = {}) {
   </div></header>`;
 }
 
-function businessInfo() {
-  const b = business;
-  const items = [['상호', b.company], ['대표자', b.ceo], ['사업자등록번호', b.bizNo], ['통신판매업 신고', b.mailOrderNo], ['주소', b.address], ['개인정보 보호책임자', b.privacyOfficer], ['호스팅 제공', b.hosting], ['이메일', b.company ? b.email : '']].filter(([, value]) => value);
+function businessInfo(state) {
+  const b = { ...business, ...(state?.settings?.business ?? {}) };
+  const items = [['상호', b.company], ['대표자', b.ceo], ['사업자등록번호', b.bizNo], ['통신판매업 신고', b.mailOrderNo], ['주소', b.address], ['개인정보 보호책임자', b.privacyOfficer], ['호스팅 제공', b.hosting], ['고객센터', b.phone], ['이메일', b.company ? b.email : '']].filter(([, value]) => value);
   if (!b.company) return '<p>사업자 정보는 정식 오픈 시 게시됩니다.</p>';
   return `<p class="biz-info">${items.map(([label, value]) => `<span>${label} ${escape(value)}</span>`).join(' · ')}${b.bizNo ? ` · <a href="https://www.ftc.go.kr/bizCommPop.do?wrkr_no=${escape(b.bizNo.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">사업자정보 확인</a>` : ''}</p>`;
 }
@@ -59,7 +59,7 @@ export function footer(state) {
   return `<footer class="site-footer"><div class="container footer-top">${brand()}
     <nav aria-label="하단 메뉴"><a href="#partners">웹하드 업체</a><a href="#withdraw">계좌 출금</a><a href="#shop">포인트 쇼핑</a><a href="#guide">이용 안내</a><a href="#support">고객센터</a><a href="#login">로그인</a><a href="#signup">회원가입</a></nav>
     </div><div class="container footer-info"><p>${config.name}(가칭) · 고객센터 ${config.support} (${config.hours}) · 제휴 문의 partner@smilepoint.kr</p>
-    ${businessInfo()}
+    ${businessInfo(state)}
     ${demo ? '<p>개발 중인 데모 서비스입니다. 제휴사·상품·거래 데이터는 샘플이며 실제 포인트 교환과 지급은 일어나지 않습니다.</p>' : ''}</div>
     <div class="container footer-bottom"><span><a href="#terms">이용약관</a> · <a href="#privacy"><b>개인정보처리방침</b></a></span><span>© 2026 ${config.english}</span></div></footer>`;
 }
@@ -266,7 +266,7 @@ export function legalPage(state, kind) {
   const doc = legalDocs[kind];
   return `${header(state)}<main id="main" class="legal-page"><div class="container legal-wrap">
     <nav class="tabs" aria-label="약관 종류"><a class="tab ${kind === 'terms' ? 'active' : ''}" href="#terms">이용약관</a><a class="tab ${kind === 'privacy' ? 'active' : ''}" href="#privacy">개인정보처리방침</a></nav>
-    <article class="panel legal-doc"><h1>${doc.title}</h1>${legalBody(kind)}</article>
+    <article class="panel legal-doc"><h1>${doc.title}</h1>${legalBody(kind, state.settings)}</article>
   </div></main>${footer(state)}`;
 }
 
@@ -286,6 +286,12 @@ export function socialTermsPage(state, token) {
     <p class="auth-switch"><a href="#login">취소하고 돌아가기</a></p></div></main>`;
 }
 
+// 없는 주소로 들어왔을 때
+export function notFoundPage(state) {
+  return `${header(state)}<main id="main" class="auth-page"><div class="auth-card solo"><span class="eyebrow">404</span><h1>페이지를 찾을 수 없어요</h1>
+    <p class="muted">주소가 바뀌었거나 잘못 입력되었을 수 있습니다.</p>
+    <div class="dialog-actions"><a class="btn primary" href="#">메인으로</a><a class="btn outline" href="#support">고객센터</a></div></div></main>${footer(state)}`;
+}
 export function resetPage(state, token) {
   return `${header(state)}<main id="main" class="auth-page"><div class="auth-card solo"><span class="eyebrow">비밀번호 재설정</span><h1>새 비밀번호 만들기</h1>
     <p class="muted">영문과 숫자를 포함해 8자 이상으로 입력해 주세요. 재설정하면 다른 기기의 로그인은 모두 해제됩니다.</p>

@@ -1,7 +1,8 @@
 // 이용약관·개인정보처리방침 초안. 정식 오픈 전 법률 검토 후 확정한다.
 import { config } from '../catalog.js';
 
-const effective = '2026년 12월 1일 (초안)';
+// 시행일·확정 여부·사업자 정보는 최고 관리자 > 운영 설정 > 사업자 정보·약관에서 입력한다.
+const showDay = day => { const [y, m, d] = String(day).split('-').map(Number); return y ? `${y}년 ${m}월 ${d}일` : ''; };
 
 export const legalDocs = {
   terms: {
@@ -27,11 +28,11 @@ export const legalDocs = {
   privacy: {
     title: '개인정보처리방침',
     sections: [
-      ['1. 수집하는 개인정보', '필수: 이름, 이메일, 비밀번호(암호화 저장), 서비스 이용 기록, 접속 IP·기기 정보. 출금 시: 은행명, 계좌번호, 예금주. 선택: 휴대폰 번호, 프로필 사진, 마케팅 수신 동의 여부. 소셜 로그인 시: 해당 서비스가 제공하는 식별자, 이름(닉네임), 이메일.'],
+      ['1. 수집하는 개인정보', '필수: 이름, 이메일, 비밀번호(암호화 저장), 서비스 이용 기록, 접속 IP·기기 정보. 출금 시: 은행명, 계좌번호, 예금주. 선택: 휴대폰 번호(거래 알림톡 수신 시 필수), 프로필 사진, 마케팅 수신 동의 여부. 소셜 로그인 시: 해당 서비스가 제공하는 식별자, 이름(닉네임), 이메일. 포인트 충전 시: 결제 승인 번호 등 결제 기록(카드번호는 결제대행사가 처리하며 회사는 저장하지 않음).'],
       ['2. 이용 목적', '회원 식별과 로그인, 포인트 교환·출금·쿠폰 구매 처리, 부정 이용 방지, 고객 문의 응대, 공지 전달, (동의한 경우) 이벤트·혜택 안내.'],
       ['3. 보유 기간', '회원 탈퇴 시 지체 없이 파기합니다. 다만 관계 법령에 따라 계약·대금 결제 및 재화 공급 기록 5년, 소비자 불만·분쟁 처리 기록 3년, 접속 기록 3개월 동안 보관합니다.'],
       ['4. 제3자 제공', '포인트 교환을 위해 회원이 연결한 제휴사에 웹하드 아이디와 교환 신청 내역을 제공합니다. 그 밖에는 회원 동의 또는 법령에 근거한 경우에만 제공합니다.'],
-      ['5. 처리 위탁', '계좌 지급(은행·지급대행사), 모바일 쿠폰 발행(쿠폰 공급사), 본인 확인(본인인증 기관), 메일 발송(발송 대행사), 서버 운영(클라우드 사업자). 위탁 업체는 정식 계약 후 이 방침에 게시합니다.'],
+      ['5. 처리 위탁', '계좌 지급(은행·지급대행사), 카드 결제(결제대행사 · 토스페이먼츠 등), 모바일 쿠폰 발행(쿠폰 공급사), 거래 알림톡 발송(카카오 알림톡 발송 대행사), 본인 확인(본인인증 기관), 메일 발송(발송 대행사), 서버 운영(클라우드 사업자). 위탁 업체는 정식 계약 후 이 방침에 게시합니다.'],
       ['6. 회원의 권리', '회원은 언제든 개인정보 열람, 정정, 삭제, 처리 정지를 요청할 수 있으며, 내 프로필 화면 또는 고객센터를 통해 처리합니다.'],
       ['7. 안전성 확보 조치', '비밀번호 일방향 암호화(scrypt), 접근 권한 분리(사용자·웹하드 관리자·최고 관리자), 관리자 작업 감사 기록, 로그인 시도 제한, 전송 구간 암호화(HTTPS)를 적용합니다.'],
       ['8. 개인정보 보호책임자', `이메일 privacy@smilepoint.kr · 고객센터 ${config.support} (${config.hours})`],
@@ -39,8 +40,17 @@ export const legalDocs = {
   },
 };
 
-export function legalBody(kind) {
+export function legalBody(kind, settings = {}) {
   const doc = legalDocs[kind] ?? legalDocs.terms;
-  return `<p class="legal-meta">시행일 ${effective} · 정식 오픈 전 법률 검토를 거쳐 확정됩니다.</p>
-    ${doc.sections.map(([title, body]) => `<section class="legal-section"><h3>${title}</h3><p>${body}</p></section>`).join('')}`;
+  const legal = settings?.legal ?? {};
+  const b = settings?.business ?? {};
+  const day = showDay(legal.effective);
+  const meta = legal.final && day ? `시행일 ${day}` : `시행일 ${day || '미정'} (초안) · 정식 오픈 전 법률 검토를 거쳐 확정됩니다.`;
+  const esc = text => String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  // 개인정보 보호책임자는 운영 설정에 입력한 값으로 바꿔 보여 준다.
+  const sections = doc.sections.map(([title, body]) => title.startsWith('8. 개인정보 보호책임자') && b.privacyOfficer
+    ? [title, `${esc(b.privacyOfficer)} · 고객센터 ${esc(b.phone || config.support)} (${config.hours})`] : [title, body]);
+  return `<p class="legal-meta">${meta}</p>
+    ${sections.map(([title, body]) => `<section class="legal-section"><h3>${title}</h3><p>${body}</p></section>`).join('')}
+    ${b.company ? `<p class="legal-meta">${esc(b.company)}${b.ceo ? ' · 대표 ' + esc(b.ceo) : ''}${b.bizNo ? ' · 사업자등록번호 ' + esc(b.bizNo) : ''}</p>` : ''}`;
 }

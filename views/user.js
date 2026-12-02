@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { usableCoupon, activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=audit-fixes-1201';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=fix3-1202';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -226,8 +226,9 @@ function chargePage(state, me) {
   const bal = balances(state, me.id);
   const history = visibleTransactions(state, me).filter(row => row.type === 'charge');
   const left = Math.max(0, s.dailyChargeLimit - chargedToday(state, me.id));
-  const ready = s.chargeEnabled && demoMode(state);
-  const notice = !s.chargeEnabled ? '지금은 포인트 충전을 이용할 수 없습니다.' : !demoMode(state) ? '카드 결제(PG) 연동을 준비 중입니다. 연동이 끝나면 바로 충전할 수 있어요.' : '';
+  const pg = state.server?.pg; // 서버에 PG(토스페이먼츠)가 연결되어 있으면 실제 결제창으로 결제한다
+  const ready = s.chargeEnabled && (demoMode(state) || !!pg);
+  const notice = !s.chargeEnabled ? '지금은 포인트 충전을 이용할 수 없습니다.' : !ready ? '카드 결제(PG) 연동을 준비 중입니다. 연동이 끝나면 바로 충전할 수 있어요.' : pg?.mode === 'test' ? `${escape(pg.provider)} 테스트 결제입니다. 실제로 돈이 빠져나가지 않습니다.` : '';
   return `<div class="summary-strip"><div><span>남은 충전 포인트</span><strong>${format(bal.charged)} P</strong></div><div><span>사용 가능 (전체)</span><strong>${format(bal.available)} P</strong></div><div><span>오늘 남은 충전 한도</span><strong>${format(left)} P</strong></div></div>
     <div class="dash-grid two-one">
     <section class="panel"><div class="panel-head"><h2>포인트 충전</h2>${pill('1 P = 1원', 'complete')}</div>
@@ -238,7 +239,7 @@ function chargePage(state, me) {
         <fieldset class="pay-methods"><legend>결제 수단</legend>${Object.entries(chargeMethods).map(([id, label], i) => `<label class="pay-option"><input type="radio" name="method" value="${id}" ${i === 0 ? 'checked' : ''}><span>${icon(id === 'card' ? 'card' : id === 'easy' ? 'zap' : 'bank', 18)} ${label}</span></label>`).join('')}</fieldset>
         <div class="form-summary"><div class="total"><span>결제 금액</span><strong id="charge-total">0원</strong></div></div>
         <button class="btn primary block" type="submit" ${ready ? '' : 'disabled'}>결제하고 충전하기 ${icon('card', 17)}</button>
-        <p class="muted small">1회 ${format(s.chargeMinimum)} ~ ${format(s.chargeMaximum)} P · 하루 ${format(s.dailyChargeLimit)} P까지${demoMode(state) ? ' · 데모에서는 모의 결제로 바로 충전됩니다' : ''}</p></form></section>
+        <p class="muted small">1회 ${format(s.chargeMinimum)} ~ ${format(s.chargeMaximum)} P · 하루 ${format(s.dailyChargeLimit)} P까지${pg ? ` · ${escape(pg.provider)} 결제창에서 결제합니다` : demoMode(state) ? ' · 데모에서는 모의 결제로 바로 충전됩니다' : ''}</p></form></section>
     <section class="panel"><h2>충전 포인트 안내</h2><ul class="guide-list"><li>충전한 포인트는 <b>쿠폰·상품권 구매</b>에 사용할 수 있습니다.</li><li>충전한 포인트는 <b>현금으로 출금하거나 선물할 수 없습니다.</b></li><li>쿠폰·상품권을 살 때는 <b>충전 포인트가 먼저</b> 사용되고, 부족한 만큼 다른 포인트가 사용됩니다.</li><li>사용하지 않은 충전은 고객센터를 통해 결제를 취소할 수 있습니다.</li></ul>
       ${button('쇼핑하러 가기', '#app/user/shop', 'btn outline sm', 'shop')}</section></div>
     ${panel('충전 내역', table(state, history, me, { empty: '충전 내역이 없습니다.' }))}`;
@@ -449,7 +450,7 @@ function notifyOptions(state) {
   const mail = !!state.server?.mail;
   return [
     ['email', '이메일 알림', server && !mail ? '(메일 발송 연동 준비 중 — 지금은 앱 안 알림만 받아요)' : '출금 완료·확정 승인·쿠폰 등 거래 알림', false],
-    ['alimtalk', '거래 알림톡', '쿠폰 발행·출금 완료 안내', !state.server?.alimtalk],
+    ['alimtalk', '거래 알림톡', '쿠폰 발행·출금 입금·출금 반려·충전 완료 안내 (연락처의 휴대폰 번호로 발송)', !state.server?.alimtalk],
     ['sms', '문자 알림', '(문자 발송 연동 준비 중)', true],
     ['marketing', '이벤트·혜택 수신', '광고성 정보 수신 동의', false],
   ];

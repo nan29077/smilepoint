@@ -240,6 +240,7 @@ test('운영 서버에서 채널 인증을 분리하고 두 간편 로그인 인
   const recipient = S.signup(initial, { name: '검수회원', email: 'connector@example.test', password: 'Testing1234', confirm: 'Testing1234', terms: true, privacy: true, age: true });
   S.adjust(initial, 'a1', recipient.id, 10000, '검수 적립');
   recipient.notify.alimtalk = true;
+  recipient.phone = '010-1234-5678'; // 알림톡은 연락처의 휴대폰 번호로 발송한다
   const proc = await start({ DEMO_MODE: 'off', ADMIN_PASSWORD: 'IntegrationTest2026!',
     VOUCHER_ENABLED: 'on', VOUCHER_CONNECTOR_TOKEN: v, VOUCHER_PRODUCT_MAP: '{"market":"CERT"}',
     ALIMTALK_ENABLED: 'on', ALIMTALK_CONNECTOR_TOKEN: a,
@@ -265,7 +266,8 @@ test('운영 서버에서 채널 인증을 분리하고 두 간편 로그인 인
     assert.equal((await report(v, 'voucher', issued)).status, 200);
     assert.equal((await report(v, 'voucher', issued)).status, 200);
     const alerts = await (await fetch(base + '/api/connectors/alimtalk/jobs', { headers: { Authorization: 'Bearer ' + a } })).json();
-    assert.deepEqual(alerts.jobs, [{ id, operation: 'voucher_issued', recipientId: recipient.id }]);
+    assert.deepEqual(alerts.jobs.map(({ id, operation, recipientId, phone }) => ({ id, operation, recipientId, phone })), [{ id, operation: 'voucher_issued', recipientId: recipient.id, phone: '01012345678' }]);
+    assert.equal(alerts.jobs[0].params.points, 5000);
     assert.equal((await report(a, 'alimtalk', { id, operation: 'voucher_issued', result: 'sent' })).status, 200);
     assert.equal((await call('revealCoupon', { id }, member.cookie)).body.result.code, issued.code);
     for (const [provider, host] of [['kakao', 'kauth.kakao.com'], ['naver', 'nid.naver.com']]) {

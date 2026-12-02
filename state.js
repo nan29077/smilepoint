@@ -182,7 +182,7 @@ export function freshState(now = new Date()) {
   for (const row of state.transactions) if (row.type === 'exchange') row.member = account(state, row.userId)?.links?.[row.partner]?.loginId;
   // 처리 대기였던 샘플 교환은 새 방식(웹하드에서 넘어온 미확정 포인트)으로 둔다.
   for (const row of state.transactions) if (row.type === 'exchange' && row.status === 'pending') Object.assign(row, { status: 'held', flow: 'push', transferId: 'WH-' + row.id.slice(3) });
-  state.events = [{ id: 'e1', partner: 'disk', rate: 5, from: kstDay(now.getTime() - 14 * day), until: '2026-11-30', firstOnly: true, active: true, title: '디스크온 첫 교환 5% 추가 적립' }];
+  state.events = [{ id: 'e1', partner: 'disk', rate: 5, from: kstDay(now.getTime() - 14 * day), until: kstDay(now.getTime() + 30 * day), firstOnly: true, active: true, title: '디스크온 첫 교환 5% 추가 적립' }];
   // 정산서 샘플: 클라우드박스는 주 1회(지난 기간 정산서 발행됨 → 입금 확인 대기), 파일가든은 월 2회(발행 대기), 나머지는 월 1회
   for (const partner of state.partners) Object.assign(partner, { settleCycle: { cloud: 'weekly', file: 'semimonthly' }[partner.id] ?? 'monthly', settleDue: 10 });
   try {
@@ -306,8 +306,18 @@ export function socialLogin(state, provider, profile = null, now = new Date(), c
     terms: true, privacy: true, age: true, marketing: !!consent.marketing,
   }, now);
   created.social = { [provider]: socialId };
+  // 소셜 회원은 로그인 제공자가 신원을 확인했으므로, 아래 두 경우는 이메일 인증을 다시 요구하지 않는다.
+  // ① 제공자가 인증한 이메일로 가입 ② 이메일 제공 없이 임시 주소로 가입 (임시 주소는 메일을 받을 수 없어 인증 자체가 불가능)
+  // 제공자가 인증하지 않은 실제 이메일만 인증 메일로 확인한다.
+  if (isPlaceholderEmail(created.email) || profile?.emailVerified === true || !profile) {
+    created.emailVerified = true;
+    created.emailVerifiedAt = now.toISOString();
+    created.emailVerifiedBy = isPlaceholderEmail(created.email) ? 'social-no-email' : provider;
+  }
   return created;
 }
+// 이메일 제공에 동의하지 않은 소셜 회원에게 붙이는 임시 주소 (메일 수신 불가)
+export const isPlaceholderEmail = email => /@social\.smilepoint\.kr$/i.test(String(email ?? ''));
 
 export function updateProfile(state, id, { name, phone, notify: prefs }) {
   const target = account(state, id);
@@ -326,6 +336,7 @@ export function updateProfile(state, id, { name, phone, notify: prefs }) {
   if (prefs && typeof prefs === 'object') {
     const next = { ...(target.notify ?? {}) };
     for (const key of ['email', 'sms', 'marketing', 'alimtalk']) if (key in prefs) next[key] = !!prefs[key];
+    if (next.alimtalk && !target.notify?.alimtalk && !mobileNumber(target.phone)) fail('알림톡을 받으려면 연락처에 휴대폰 번호(010…)를 먼저 저장해 주세요.');
     target.notify = next;
   }
   return target;
@@ -421,8 +432,13 @@ const user = (state, id) => {
 };
 const partnerOf = (state, id) => state.partners.find(item => item.id === id);
 
+// 휴대폰 번호 정리: 숫자만 남겨 국내 휴대폰 형식(010 등)이면 돌려준다. 알림톡은 이 번호로 보낸다.
+export const mobileNumber = value => { const digits = String(value ?? '').replace(/\D/g, '').replace(/^82(?=1)/, '0'); return /^01[016789]\d{7,8}$/.test(digits) ? digits : ''; };
+// 거래 알림톡 이벤트: voucher_issued(쿠폰 발행) · voucher_refunded(쿠폰 환불) · payout_paid(출금 입금) · withdrawal_rejected(출금 반려) · charge_paid(충전 완료)
+export const alertEvents = { voucher_issued: '쿠폰 발행', voucher_refunded: '쿠폰 환불', payout_paid: '출금 입금 완료', withdrawal_rejected: '출금 반려', charge_paid: '충전 완료' };
 export function queueTransactionAlert(state, row, event) {
-  if (account(state, row.userId)?.notify?.alimtalk === true)
+  const member = account(state, row.userId);
+  if (member?.notify?.alimtalk === true && mobileNumber(member.phone))
     row.alert = { event, status: 'queued', date: new Date().toISOString() };
 }
 export function notify(state, to, text, link = '', date = new Date().toISOString()) {
@@ -433,7 +449,7 @@ export function notify(state, to, text, link = '', date = new Date().toISOString
 // 발송 설정이 없으면 서버가 대기열을 비우고 앱 안 알림만 남는다. 브라우저 데모에서는 쓰지 않는다.
 function queueMail(state, to, text, link, date) {
   const target = (state.accounts ?? []).find(item => item.id === to);
-  if (!target || target.role !== 'user' || target.status !== 'active' || target.notify?.email === false || !target.email || target.email.endsWith('.invalid')) return;
+  if (!target || target.role !== 'user' || target.status !== 'active' || target.notify?.email === false || !target.email || target.email.endsWith('.invalid') || isPlaceholderEmail(target.email)) return;
   state.mailQueue ??= [];
   state.mailQueue.push({ id: 'M-' + Date.parse(date).toString(36) + Math.random().toString(36).slice(2, 6), to: target.email, name: target.name, text, link, date });
   if (state.mailQueue.length > 500) state.mailQueue.splice(0, state.mailQueue.length - 500);
@@ -562,7 +578,14 @@ export function transferIn(state, partnerId, input = {}) {
   const transferId = String(input.transferId ?? '').trim();
   if (!/^[\w.:-]{1,64}$/.test(transferId)) fail('transferId는 영문·숫자·_.:- 1~64자로 보내 주세요.', 400, { code: 'invalid_transfer_id' });
   const existing = state.transactions.filter(row => row.type === 'exchange' && row.partner === partnerId && row.transferId === transferId);
-  if (existing.length) return { duplicate: true, transfer: transferView(state, partnerId, transferId) };
+  if (existing.length) {
+    // 같은 거래번호를 다른 회원·금액으로 다시 보내면 조용히 무시하지 않고 오류로 알린다 (웹하드 장부 불일치 조기 발견).
+    const first = existing[existing.length - 1];
+    const differs = (input.source !== undefined && int(Number(input.source)) !== first.source) || (input.points !== undefined && int(Number(input.points)) !== first.points)
+      || (input.member !== undefined && String(input.member).trim().toLowerCase() !== String(first.member ?? '').toLowerCase());
+    if (differs) fail(`이미 받은 거래번호(${transferId})인데 회원 또는 금액이 처음 요청과 다릅니다. 새 전환이면 새 거래번호로 보내 주세요.`, 409, { code: 'transfer_conflict', transfer: transferView(state, partnerId, transferId) });
+    return { duplicate: true, transfer: transferView(state, partnerId, transferId) };
+  }
   if (!partner.active) fail(`${partner.name} 연동이 일시 중지되어 있습니다.`, 409, { code: 'partner_inactive' });
   const member = String(input.member ?? '').trim();
   const source = int(Number(input.source));
@@ -768,10 +791,12 @@ export function startCharge(state, userId, amount, method = 'card') {
 }
 const pendingCharge = (state, id) => state.transactions.find(row => row.id === id && row.type === 'charge' && row.status === 'pending') ?? fail('결제 대기 중인 충전을 찾을 수 없습니다.', 404);
 // PG 결제 승인 결과가 확인되면 호출한다 (데모는 모의 PG가 바로 승인).
-export function completeCharge(state, id, { ref = '', provider = '' } = {}) {
+export function completeCharge(state, id, { ref = '', provider = '', amount } = {}) {
   const row = pendingCharge(state, id);
+  if (amount !== undefined && Number(amount) !== row.points) fail('결제 금액이 충전 신청 금액과 다릅니다.', 409);
   const now = new Date().toISOString();
-  Object.assign(row, { status: 'complete', updated: now, pg: { provider: String(provider).slice(0, 30), ref: String(ref).slice(0, 80), paidAt: now } });
+  Object.assign(row, { status: 'complete', updated: now, pg: { ...(row.pg ?? {}), provider: String(provider).slice(0, 30), ref: String(ref).slice(0, 80), paidAt: now } });
+  queueTransactionAlert(state, row, 'charge_paid');
   notify(state, row.userId, `${row.points.toLocaleString('ko-KR')} P를 충전했어요. 쿠폰·상품권 구매에 사용할 수 있습니다.`, 'app/user/charge');
   return row;
 }
@@ -780,8 +805,36 @@ export function failCharge(state, id, error = '') {
   Object.assign(row, { status: 'canceled', updated: new Date().toISOString(), reason: clip(error, 100) || '결제 실패' });
   return row;
 }
-// 관리자 충전 취소: 아직 쓰지 않은 충전 포인트만 취소한다 (카드 결제 취소는 PG 관리자 화면에서 함께 진행).
-export function cancelCharge(state, adminId, id, reason) {
+// 결제창에서 돌아온 결제 키를 대기 중인 충전에 기록한다 (승인 결과를 모를 때 이 키로 다시 조회).
+export function chargePaymentKey(state, id, paymentKey, provider = '') {
+  const row = pendingCharge(state, id);
+  row.pg = { ...(row.pg ?? {}), paymentKey: String(paymentKey).slice(0, 200), provider: String(provider).slice(0, 30), returnedAt: new Date().toISOString() };
+  return row;
+}
+// 결제창을 띄우고 돌아오지 않은(결제 키 없는) 충전은 maxAge가 지나면 자동으로 닫는다.
+export function expireCharges(state, maxAge = 3600000, now = Date.now()) {
+  const stale = state.transactions.filter(row => row.type === 'charge' && row.status === 'pending' && !row.pg?.paymentKey && now - Date.parse(row.date) > maxAge);
+  for (const row of stale) failCharge(state, row.id, '결제 미완료 (시간 초과)');
+  return stale.length;
+}
+// 관리자 충전 취소: 아직 쓰지 않은 충전 포인트만 취소한다.
+// PG 연동 시에는 서버가 원장을 먼저 취소(포인트 묶기)한 뒤 PG 취소를 요청하고, 거절되면 revertChargeCancel로 되돌린다.
+export function revertChargeCancel(state, id, error = '') {
+  const row = state.transactions.find(item => item.id === id && item.type === 'charge' && item.status === 'canceled') ?? fail('취소된 충전을 찾을 수 없습니다.', 404);
+  const reason = row.reason;
+  Object.assign(row, { status: 'complete', updated: new Date().toISOString() });
+  delete row.reason;
+  delete row.handler;
+  if (row.pg) delete row.pg.cancel;
+  log(state, 'system', '충전 취소 되돌림', row.id, `PG 취소 실패로 원장 복구 · ${clip(error, 60)} · (요청 사유: ${reason ?? ''})`);
+  return row;
+}
+export function chargeCancelNotice(state, id) {
+  const row = state.transactions.find(item => item.id === id && item.type === 'charge');
+  if (row) notify(state, row.userId, `충전 ${row.points.toLocaleString('ko-KR')} P가 취소되었습니다. 결제 취소는 카드사 사정에 따라 3~7영업일이 걸릴 수 있습니다. 사유: ${row.reason ?? ''}`, 'app/user/charge');
+  return row;
+}
+export function cancelCharge(state, adminId, id, reason, { quiet = false } = {}) {
   admin(state, adminId);
   const row = state.transactions.find(item => item.id === id && item.type === 'charge') ?? fail('충전 건을 찾을 수 없습니다.', 404);
   if (row.status !== 'complete') fail('완료된 충전만 취소할 수 있습니다.');
@@ -789,7 +842,7 @@ export function cancelCharge(state, adminId, id, reason) {
   if (!reason) fail('취소 사유를 입력해 주세요.');
   if (balances(state, row.userId).charged < row.points) fail('이미 사용한 충전 포인트가 있어 전액 취소할 수 없습니다.');
   Object.assign(row, { status: 'canceled', updated: new Date().toISOString(), handler: adminId, reason });
-  notify(state, row.userId, `충전 ${row.points.toLocaleString('ko-KR')} P가 취소되었습니다. 결제 취소는 카드사 사정에 따라 3~7영업일이 걸릴 수 있습니다. 사유: ${reason}`, 'app/user/charge');
+  if (!quiet) chargeCancelNotice(state, row.id);
   log(state, adminId, '충전 취소', row.id, `${account(state, row.userId)?.name ?? ''} · ${row.points.toLocaleString('ko-KR')} P · ${reason}`);
   return row;
 }
@@ -1163,6 +1216,36 @@ export function payoutResult(state, id, { ok, ref, provider, error } = {}) {
   }
   return row;
 }
+// 지급 결과를 알 수 없게 된 출금(응답 없음·시간 초과·조회 불가)을 '확인 중'으로 두고 운영팀에 한 번 알린다.
+export function payoutChecking(state, id, reason = '') {
+  const row = payoutRow(state, id);
+  row.payout.status = 'checking';
+  if (reason) row.payout.checkReason = String(reason).slice(0, 100);
+  if (!row.payout.checkNotified) {
+    row.payout.checkNotified = true;
+    notify(state, 'admin', `지급 결과 확인 필요: ${account(state, row.userId)?.name ?? ''} · ${row.points.toLocaleString('ko-KR')} P · ${row.id}${reason ? ` (${String(reason).slice(0, 40)})` : ''} — 자동으로 다시 보내지 않았습니다.`, 'app/admin/payouts');
+  }
+  return row;
+}
+// 지급대행사 조회가 계속 안 될 때, 관리자가 지급대행사 관리 화면·통장 내역으로 직접 확인한 결과를 기록한다.
+// outcome: paid(송금 확인 → 지급 완료) | unpaid(미송금 확인 → 이체 실패로 바꿔 재시도·수동 지급·반려 중 선택)
+export function resolvePayout(state, adminId, id, outcome, note) {
+  admin(state, adminId);
+  const row = payoutRow(state, id);
+  if (row.payout.status !== 'checking') fail('지급 결과 확인 중인 출금만 직접 확인 결과를 기록할 수 있습니다.');
+  const memo = String(note ?? '').trim().slice(0, 100);
+  if (memo.length < 2) fail('확인 근거를 입력해 주세요. (예: 지급대행사 관리 화면에서 미송금 확인)');
+  if (outcome === 'paid') {
+    Object.assign(row.payout, { status: 'sent', method: 'confirmed' });
+    payoutResult(state, id, { ok: true, provider: row.payout.provider });
+    log(state, adminId, '지급 결과 직접 확인', row.id, `송금 확인 → 지급 완료 · ${memo}`);
+  } else if (outcome === 'unpaid') {
+    const now = new Date().toISOString();
+    Object.assign(row.payout, { status: 'failed', confirmedUnpaid: true, failedAt: now, error: `관리자 확인: 미송금 · ${memo}`.slice(0, 100) });
+    log(state, adminId, '지급 결과 직접 확인', row.id, `미송금 확인 → 이체 실패로 전환 · ${memo}`);
+  } else fail('확인 결과를 선택해 주세요.');
+  return row;
+}
 const failedPayout = (state, id) => {
   const row = payoutRow(state, id);
   if (row.payout.status !== 'failed') fail('이체 실패 상태인 출금만 처리할 수 있습니다.');
@@ -1200,6 +1283,7 @@ export function refundPayout(state, adminId, id, reason) {
   const row = failedPayout(state, id);
   if (!String(reason ?? '').trim()) fail('반려 사유를 입력해 주세요.');
   Object.assign(row, { status: 'rejected', updated: new Date().toISOString(), handler: adminId, reason: String(reason).trim().slice(0, 100) });
+  queueTransactionAlert(state, row, 'withdrawal_rejected');
   notify(state, row.userId, `출금 ${row.points.toLocaleString('ko-KR')} P 신청이 반려되어 포인트가 복원되었습니다. 사유: ${row.reason}`, 'app/user/withdrawal');
   log(state, adminId, '반려', row.id, `${account(state, row.userId)?.name} · ${row.points.toLocaleString('ko-KR')} P · 이체 실패 후 반려 · ${row.reason}`);
   return row;
@@ -1380,6 +1464,7 @@ export function update(state, actorId, id, status, reason = '') {
   // 최고 관리자가 교환을 처리하면 제휴사가 장부를 맞출 수 있도록 알린다.
   if (viewer.role === 'admin' && row.type === 'exchange') queueWebhook(state, row.partner, status === 'complete' ? 'exchange.completed' : 'exchange.rejected', { exchangeId: row.id, member: row.member ?? null, amount: row.source, points: row.points, by: 'admin', ...(row.reason ? { reason: row.reason } : {}) });
   if (status === 'complete' && row.type === 'exchange') afterExchange(state, row, owner);
+  if (status === 'rejected' && row.type === 'withdrawal') queueTransactionAlert(state, row, 'withdrawal_rejected');
   if (status !== 'canceled') {
     const label = row.type === 'exchange' ? `${partnerOf(state, row.partner)?.name} 교환 ${amount} P` : `출금 ${amount} P`;
     notify(state, row.userId, status === 'complete' ? `${label}${row.type === 'exchange' ? '가 적립되었습니다.' : '가 지급되었습니다.'}` : `${label} 신청이 반려되었습니다. 사유: ${row.reason}`, 'app/user/activity');
@@ -1437,7 +1522,7 @@ export function setMemberStatus(state, adminId, userId, status) {
   target.status = status;
   log(state, adminId, status === 'active' ? '이용 정지 해제' : '이용 정지', userId, target.name);
 }
-export function updatePartner(state, adminId, partnerId, { divisor, min, active, dailyLimit, reviewOver, creditLimit, ip, flow, demoAutoApprove, settleCycle, settleDue }) {
+export function updatePartner(state, adminId, partnerId, { divisor, min, active, dailyLimit, reviewOver, creditLimit, ip, flow, demoAutoApprove, settleCycle, settleDue, signedRequests }) {
   admin(state, adminId);
   const partner = partnerOf(state, partnerId) ?? fail('제휴사를 찾을 수 없습니다.');
   divisor = int(Number(divisor)); min = int(Number(min));
@@ -1452,6 +1537,7 @@ export function updatePartner(state, adminId, partnerId, { divisor, min, active,
   if (ip !== undefined) partner.ip = parseIpList(ip);
   if (['push', 'pull'].includes(flow)) partner.flow = flow;
   if (demoAutoApprove !== undefined) partner.demoAutoApprove = !!demoAutoApprove;
+  if (signedRequests !== undefined) partner.signedRequests = !!signedRequests; // API 요청 서명 필수 (서명 키 = 웹훅 서명 키)
   if (settleCycle !== undefined) {
     if (!settleCycles[settleCycle]) fail('정산 주기를 선택해 주세요.');
     if (settleCycle !== (partner.settleCycle ?? 'monthly') && (state.statements ?? []).some(item => item.partner === partnerId && item.status === 'issued')) fail('입금 전 정산서가 있으면 정산 주기를 바꿀 수 없습니다. 입금 확인 또는 취소 후 바꿔 주세요.');
@@ -1462,7 +1548,7 @@ export function updatePartner(state, adminId, partnerId, { divisor, min, active,
     if (!(due >= 0 && due <= 60)) fail('입금 기한은 기간 종료 후 0~60일 사이로 입력해 주세요.');
     partner.settleDue = due;
   }
-  log(state, adminId, '제휴사 정책 변경', partner.name, `${before} → ${divisor}:1 · 최소 ${min} · 일일 한도 ${dailyLimit || '없음'} · 2차 승인 ${reviewOver ? reviewOver + ' P 초과' : '없음'} · 신용 한도 ${creditLimit ? creditLimit + '원' : '없음'} · ${partner.flow === 'pull' ? '스마일 신청 방식' : '웹하드 전환 방식'} · ${active ? '운영' : '중지'}`);
+  log(state, adminId, '제휴사 정책 변경', partner.name, `${before} → ${divisor}:1 · 최소 ${min} · 일일 한도 ${dailyLimit || '없음'} · 2차 승인 ${reviewOver ? reviewOver + ' P 초과' : '없음'} · 신용 한도 ${creditLimit ? creditLimit + '원' : '없음'} · ${partner.flow === 'pull' ? '스마일 신청 방식' : '웹하드 전환 방식'} · 요청 서명 ${partner.signedRequests ? '필수' : '선택'} · 허용 IP ${partner.ip ? partner.ip.split(',').length + '개' : '없음'} · ${active ? '운영' : '중지'}`);
 }
 // 제휴사 API 허용 IP: 쉼표·공백으로 여러 개 (최대 10개). 저장은 쉼표로 이어 붙인 문자열.
 export function parseIpList(text) {
@@ -1520,9 +1606,26 @@ export function updateSettings(state, adminId, input) {
   if (input.gradeFeeDiscount !== undefined) next.gradeFeeDiscount = !!input.gradeFeeDiscount;
   if (input.chargeEnabled !== undefined) next.chargeEnabled = !!input.chargeEnabled;
   if (['manual', 'api'].includes(input.payoutMode)) next.payoutMode = input.payoutMode;
+  // 사업자 정보(화면 하단·약관에 게시)와 약관 시행일
+  if (input.business && typeof input.business === 'object') {
+    const b = {};
+    for (const [key, max] of Object.entries(businessFields)) b[key] = clip(input.business[key], max);
+    if (b.bizNo && !/^\d{3}-?\d{2}-?\d{5}$/.test(b.bizNo)) fail('사업자등록번호는 000-00-00000 형식으로 입력해 주세요.');
+    if (b.email && !emailPattern.test(b.email)) fail('고객 문의 이메일 형식을 확인해 주세요.');
+    next.business = b;
+  }
+  if (input.legal && typeof input.legal === 'object') {
+    const effective = String(input.legal.effective ?? '').trim();
+    if (effective && !/^\d{4}-\d{2}-\d{2}$/.test(effective)) fail('약관 시행일을 선택해 주세요.');
+    const final = !!input.legal.final;
+    if (final && (!effective || !next.business?.company || !next.business?.bizNo || !next.business?.privacyOfficer)) fail('약관을 확정하려면 시행일, 상호, 사업자등록번호, 개인정보 보호책임자를 먼저 입력해 주세요.');
+    next.legal = { effective, final };
+  }
   state.settings = next;
   log(state, adminId, '설정 변경', '운영 설정', `출금 수수료 ${percent(next.withdrawFeeRate)}(부가세 포함)${next.gradeFeeDiscount ? ' · 등급 할인' : ''} · 최소 출금 ${next.withdrawalMinimum.toLocaleString('ko-KR')} P · 충전 ${next.chargeEnabled ? `${next.chargeMinimum.toLocaleString('ko-KR')}~${next.chargeMaximum.toLocaleString('ko-KR')} P` : '중지'} · 출석 ${next.attendancePoints} P · 선물 한도 ${next.dailyGiftLimit} P · 지급 ${next.payoutMode === 'api' ? '지급대행 API' + (next.payoutAutoLimit ? ` (자동 승인 ${next.payoutAutoLimit.toLocaleString('ko-KR')} P 이하)` : '') : '수동'}${next.maintenance ? ' · 점검 모드' : ''}`);
 }
+// 사업자 정보 항목과 최대 길이
+export const businessFields = { company: 40, ceo: 20, bizNo: 12, mailOrderNo: 40, address: 100, email: 60, phone: 20, privacyOfficer: 60, hosting: 40 };
 export function addAnnouncement(state, adminId, { title, body, pinned }) {
   admin(state, adminId);
   title = String(title ?? '').trim(); body = String(body ?? '').trim();
@@ -1725,7 +1828,7 @@ const hideCode = row => row.type === 'coupon' && row.coupon && !row.coupon.revea
 const hideHookCode = hook => hook.data?.code ? { ...hook, data: { ...hook.data, code: '••••••' } } : hook;
 
 // 로그인하지 않은 방문자에게 보내는 운영 설정 (메인·이용 안내·FAQ에 쓰는 값만)
-const publicSettingKeys = ['withdrawFeeRate', 'withdrawalMinimum', 'gradeFeeDiscount', 'dailyWithdrawLimit', 'attendancePoints', 'attendanceBonus', 'signupBonus', 'referralBonus', 'bonusMinExchange', 'referralMonthlyCap', 'giftMinimum', 'dailyGiftLimit', 'maintenance', 'chargeEnabled', 'chargeMinimum', 'chargeMaximum', 'dailyChargeLimit', 'rewardCashout'];
+const publicSettingKeys = ['business', 'legal', 'withdrawFeeRate', 'withdrawalMinimum', 'gradeFeeDiscount', 'dailyWithdrawLimit', 'attendancePoints', 'attendanceBonus', 'signupBonus', 'referralBonus', 'bonusMinExchange', 'referralMonthlyCap', 'giftMinimum', 'dailyGiftLimit', 'maintenance', 'chargeEnabled', 'chargeMinimum', 'chargeMaximum', 'dailyChargeLimit', 'rewardCashout'];
 // 운영진만 쓰는 설정 (지급 자동 승인 한도 등)
 const staffSettingKeys = new Set(['payoutAutoLimit', 'mockWebhardBalance', 'requireStaffTotp']);
 function settingsFor(state, viewer) {
@@ -1906,6 +2009,11 @@ export function requestReset(state, email, now = Date.now()) {
   state.resets.push({ hash: security.tokenHash(token), accountId: target.id, expires: now + 30 * 60000 });
   return { token, account: target };
 }
+// 재설정 화면을 열 때 링크가 아직 쓸 수 있는지 미리 확인한다 (사용·만료된 링크면 입력 폼 대신 안내).
+export function resetTokenValid(state, token, now = Date.now()) {
+  const hash = security.tokenHash(String(token ?? ''));
+  return { valid: (state.resets ?? []).some(item => item.hash === hash && item.expires > now) };
+}
 export function resetWithToken(state, token, password, now = Date.now()) {
   const hash = security.tokenHash(String(token ?? ''));
   const entry = (state.resets ?? []).find(item => item.hash === hash && item.expires > now);
@@ -1920,7 +2028,7 @@ export function resetWithToken(state, token, password, now = Date.now()) {
 }
 
 // ───────── 이메일 인증 ─────────
-// 이메일로 가입한 회원은 인증 메일의 링크를 눌러야 출금·선물을 할 수 있다 (서버에 메일 발송이 설정된 경우). 소셜·기존 회원은 인증된 것으로 본다.
+// 이메일로 가입한 회원은 인증 메일의 링크를 눌러야 출금·선물을 할 수 있다 (서버에 메일 발송이 설정된 경우). 기존 회원은 인증된 것으로 보고, 소셜 회원은 socialLogin에서 정한다(제공자 인증 이메일·임시 주소 → 인증됨).
 export const emailVerified = item => item?.emailVerified !== false;
 export function requestEmailVerify(state, userId, now = Date.now()) {
   const target = user(state, userId);
@@ -1951,12 +2059,27 @@ export function cancelCoupon(state, actorId, id, reason = '') {
   if (!row || !actor) fail('쿠폰을 찾을 수 없습니다.');
   const isAdmin = actor.role === 'admin';
   if (!isAdmin && row.userId !== actorId) fail('쿠폰을 찾을 수 없습니다.');
+  // 공급사 발행 대기 중인 주문: 회원은 결과를 기다리고, 관리자는 공급사에 취소를 요청할 수 있다 (발행됐으면 취소, 미발행이면 환불).
+  if (row.status === 'pending' && row.fulfillment) {
+    if (row.fulfillment.operation === 'cancel') fail('이미 공급사에 취소를 요청한 쿠폰입니다. 결과가 나오면 알려 드릴게요.');
+    if (!isAdmin) fail('공급사에서 발행 중인 쿠폰입니다. 발행이 끝난 뒤 쿠폰함에서 취소할 수 있어요.');
+    if (!String(reason).trim()) fail('취소 사유를 입력해 주세요.');
+    Object.assign(row.fulfillment, { operation: 'cancel', abandonedIssue: true, requestedAt: new Date().toISOString() });
+    delete row.fulfillment.staleNotice;
+    delete row.fulfillment.review;
+    row.handler = actorId;
+    row.reason = String(reason).trim().slice(0, 100);
+    log(state, actorId, '쿠폰 발행 대기 취소 요청', row.id, `${row.points} P · ${row.reason}`);
+    return { id: row.id, points: row.points, status: row.status };
+  }
   if (row.status !== 'complete') fail('이미 취소된 쿠폰입니다.');
   if (row.coupon?.used) fail('사용한 쿠폰은 취소할 수 없습니다.');
   if (!isAdmin && row.coupon?.revealed) fail('쿠폰 번호를 확인한 쿠폰은 직접 취소할 수 없습니다. 사용하지 않았다면 고객센터로 문의해 주세요.');
   if (!isAdmin && Date.now() - new Date(row.date) > 7 * 86400000) fail('구매 후 7일이 지나 취소할 수 없습니다. 고객센터로 문의해 주세요.');
   if (isAdmin && !String(reason).trim()) fail('취소 사유를 입력해 주세요.');
   if (row.fulfillment) {
+    row.fulfillment.requestedAt = new Date().toISOString();
+    delete row.fulfillment.staleNotice;
     if (row.fulfillment.results.cancel) fail('공급사가 취소를 거절한 주문입니다. 고객센터로 문의해 주세요.');
     row.fulfillment.operation = 'cancel';
     row.status = 'pending';
@@ -2103,6 +2226,8 @@ export function normalize(state, demo = true) {
   state.webhooks ??= [];
   for (const partner of state.partners ?? []) { partner.dailyLimit ??= 1000000; partner.reviewOver ??= 100000; partner.creditLimit ??= 0; partner.webhookSecret ??= newWebhookSecret(); partner.flow ??= 'push'; partner.demoAutoApprove ??= !!demo && partner.id !== 'green'; partner.settleCycle ??= 'monthly'; partner.settleDue ??= 10; }
   for (const item of state.accounts ?? []) for (const link of Object.values(item.links ?? {})) link.verified ??= !!demo;
+  // 이전 버전에서 임시 주소로 가입한 소셜 회원은 인증 메일을 받을 수 없어 출금이 막혀 있었다 → 인증된 것으로 보정
+  for (const item of state.accounts ?? []) if (item.emailVerified === false && item.provider !== 'email' && isPlaceholderEmail(item.email)) Object.assign(item, { emailVerified: true, emailVerifiedBy: 'social-no-email' });
   for (const row of state.transactions ?? []) if (row.type === 'coupon' && row.coupon) row.coupon.revealed ??= true;
   return state;
 }
