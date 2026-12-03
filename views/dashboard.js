@@ -1,9 +1,9 @@
 import { escape, icon, roles } from '../catalog.js';
 import { usableCoupon, linkRequests, notificationsFor } from '../state.js';
-import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=fix3-1202';
-import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=fix3-1202';
-import { avatar, brand, setPaging } from './ui.js?v=fix3-1202';
-import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=fix3-1202';
+import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=stats-1203';
+import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=stats-1203';
+import { avatar, brand, setPaging } from './ui.js?v=stats-1203';
+import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=stats-1203';
 
 export const menus = { user: userMenu, partner: partnerMenu, admin: adminMenu };
 const descriptions = { user: userDescriptions, partner: partnerDescriptions, admin: adminDescriptions };

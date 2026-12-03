@@ -428,7 +428,7 @@ dialog::backdrop { background: #102b20a8; }
 .header-user .avatar { width: 34px; height: 34px; }
 
 /* 메인 추가 섹션 */
-.stats-band { background: var(--green); color: #fff; }
+.stats-band { background: #2b6a50; color: #fff; }
 .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); padding: 26px 0; gap: 12px; }
 .stats-grid > div { display: grid; justify-items: center; gap: 4px; text-align: center; }
 .stats-grid svg { color: var(--lime); }

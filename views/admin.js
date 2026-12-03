@@ -1,10 +1,10 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=fix3-1202';
-import { pendingQueue, settlementTable } from './partner.js?v=fix3-1202';
-import { slides } from './site.js?v=fix3-1202';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=fix3-1202';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=fix3-1202';
+import { statementsPage } from './settle.js?v=stats-1203';
+import { pendingQueue, settlementTable } from './partner.js?v=stats-1203';
+import { slides } from './site.js?v=stats-1203';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=stats-1203';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=stats-1203';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
