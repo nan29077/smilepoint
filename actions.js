@@ -49,6 +49,8 @@ export const ops = {
     if (o.pg) return o.pg(row);
     return S.completeCharge(s, row.id, { provider: '모의 PG', ref: 'MOCK-PG-' + row.id });
   }),
+  // 결제창을 닫고 남은 결제 대기 충전을 회원이 직접 닫는다 (결제 키가 있는 승인 확인 중 건은 제외)
+  closeCharge: user((s, a, p) => S.closeCharge(s, a.id, String(p.id ?? ''))),
   // 인증번호는 데모에서만 화면에 돌려준다 (운영에서는 제휴사·은행을 통해서만 전달).
   linkPartner: user((s, a, p, o) => demoOnly(S.linkPartner(s, a.id, p.partnerId, p.loginId), o)),
   confirmLink: user((s, a, p) => S.confirmLink(s, a.id, p.partnerId, p.code)),

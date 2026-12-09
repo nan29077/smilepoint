@@ -88,7 +88,18 @@ test('출금: 수수료율(부가세 포함)·최소 금액, 충전 포인트 �
   assert.equal(S.withdraw(state, 'u1', 10000).fee, 440, '등급 할인을 켜면 실버 0.8배 (4.4%)');
   const signup = S.signup(state, { name: '새회원', email: 'n@test.com', password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true });
   assert.throws(() => S.withdraw(state, signup.id, 10000), /계좌/);
-  assert.throws(() => S.setBank(state, signup.id, { bank: '신한은행', number: '1101234567', holder: '다른이름' }), /예금주/);
+  // 처음 등록할 때는 예금주 실명을 직접 입력한다 (소셜 닉네임 회원 대비). 인증이 끝나면 이름이 예금주로 확정된다.
+  assert.throws(() => S.setBank(state, signup.id, { bank: '신한은행', number: '1101234567', holder: '1' }), /실명/);
+  assert.throws(() => S.setBank(state, signup.id, { bank: '신한은행', number: '1101234567', holder: '<b>x</b>' }), /실명/);
+  const req = S.setBank(state, signup.id, { bank: '신한은행', number: '1101234567', holder: '홍 길동' });
+  assert.equal(req.holder, '홍 길동');
+  assert.equal(req.rename, true);
+  assert.throws(() => S.updateProfile(state, signup.id, { name: '딴이름' }), /이름을 바꿀 수 없/, '인증 중에는 이름 변경 불가');
+  S.confirmBank(state, signup.id, S.account(state, signup.id).bankRequest.code);
+  assert.equal(S.account(state, signup.id).name, '홍 길동', '예금주 실명으로 이름 확정');
+  assert.equal(S.account(state, signup.id).bank.holder, '홍 길동');
+  assert.ok(state.audit.some(item => item.action === '회원 이름 확정'));
+  assert.throws(() => S.setBank(state, signup.id, { bank: '국민은행', number: '9876543210', holder: '다른이름' }), /예금주/, '계좌 변경은 확정된 이름과 같아야 한다');
 });
 
 test('쿠폰 구매·출석·선물·관리자 조정', () => {

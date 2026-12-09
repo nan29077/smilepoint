@@ -228,7 +228,8 @@ function mockToss() {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, seen, payments, url: `http://127.0.0.1:${server.address().port}` })));
 }
 const pgEnv = url => ({ PG_PROVIDER: 'toss', TOSS_CLIENT_KEY: 'test_ck_demo', TOSS_SECRET_KEY: 'test_sk_demo', TOSS_API_URL: url });
-const back = async path => { const r = await fetch(base + path, { redirect: 'manual' }); return r.headers.get('location'); };
+const back = async (path, cookie = '') => { const r = await fetch(base + path, { redirect: 'manual', headers: cookie ? { cookie } : {} }); return r.headers.get('location'); };
+const byOrder = (state, orderId) => state.transactions.find(item => item.type === 'charge' && item.pg?.orderId === orderId);
 
 test('PG 설정이 잘못되면 서버가 시작하지 않는다', async () => {
   await assert.rejects(start({ PG_PROVIDER: 'toss', TOSS_CLIENT_KEY: 'test_ck_x' }), /exited/);
@@ -252,13 +253,15 @@ test('서버 PG 충전: 결제창 정보 → 승인 → 충전, 금액 위변조
     assert.equal(checkout.clientKey, 'test_ck_demo');
     assert.match(checkout.successUrl, /\/pay\/toss\/success$/);
     assert.equal(started.body.result.status, 'pending', '결제 전에는 충전되지 않는다');
+    assert.notEqual(checkout.orderId, started.body.result.id, '결제 주문번호는 거래번호(순번)가 아니다');
+    assert.match(checkout.orderId, /^[A-Za-z0-9_-]{6,64}$/, '토스 주문번호 규격');
     assert.equal(await back(`/pay/toss/success?paymentKey=pk-ok&orderId=${checkout.orderId}&amount=10000`), '/#app/user/charge/pg-ok');
     const confirm = toss.seen.find(item => item.url === '/v1/payments/confirm');
     assert.equal(confirm.auth, 'Basic ' + Buffer.from('test_sk_demo:').toString('base64'));
     assert.deepEqual(confirm.body, { paymentKey: 'pk-ok', orderId: checkout.orderId, amount: 10000 });
     assert.ok(confirm.idem);
     let state = (await call('loginAs', { id: 'a1' })).body.state;
-    let row = state.transactions.find(item => item.id === checkout.orderId);
+    let row = byOrder(state, checkout.orderId);
     assert.equal(row.status, 'complete');
     assert.equal(row.pg.paymentKey, 'pk-ok');
     assert.equal(await back(`/pay/toss/success?paymentKey=pk-ok&orderId=${checkout.orderId}&amount=10000`), '/#app/user/charge/pg-ok', '새로고침해도 다시 승인하지 않는다');
@@ -274,21 +277,69 @@ test('서버 PG 충전: 결제창 정보 → 승인 → 충전, 금액 위변조
     const unknown = (await call('charge', { amount: 40000, method: 'card', n: 3 }, user.cookie)).body.result.pgCheckout;
     assert.equal(await back(`/pay/toss/success?paymentKey=pk-timeout&orderId=${unknown.orderId}&amount=40000`), '/#app/user/charge/pg-pending');
     const admin = await call('loginAs', { id: 'a1' });
-    assert.equal(admin.body.state.transactions.find(item => item.id === unknown.orderId).status, 'pending');
+    assert.equal(byOrder(admin.body.state, unknown.orderId).status, 'pending');
     const hook = await fetch(base + '/pay/toss/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventType: 'PAYMENT_STATUS_CHANGED', data: { paymentKey: 'pk-timeout', orderId: unknown.orderId, status: 'DONE' } }) });
     assert.equal(hook.status, 200);
     // 5) 결제창 취소
     const quit = (await call('charge', { amount: 50000, method: 'card', n: 4 }, user.cookie)).body.result.pgCheckout;
-    assert.equal(await back(`/pay/toss/fail?code=PAY_PROCESS_CANCELED&message=x&orderId=${quit.orderId}`), '/#app/user/charge/pg-canceled');
+    assert.equal(await back(`/pay/toss/fail?code=PAY_PROCESS_CANCELED&message=x&orderId=${quit.orderId}`, user.cookie), '/#app/user/charge/pg-canceled');
     state = (await call('loginAs', { id: 'a1' })).body.state;
-    const status = id => state.transactions.find(item => item.id === id).status;
+    const status = id => byOrder(state, id).status;
     assert.deepEqual([status(tampered.orderId), status(refused.orderId), status(unknown.orderId), status(quit.orderId)], ['canceled', 'canceled', 'complete', 'canceled']);
     // 6) 관리자 충전 취소 → PG 결제 취소까지
-    const canceled = await call('cancelCharge', { id: checkout.orderId, reason: '회원 요청' }, admin.cookie);
+    const canceled = await call('cancelCharge', { id: byOrder(state, checkout.orderId).id, reason: '회원 요청' }, admin.cookie);
     assert.equal(canceled.status, 200);
     assert.equal(canceled.body.result.status, 'canceled');
     assert.equal(canceled.body.result.pg.cancel.status, 'done');
     assert.ok(toss.seen.some(item => item.url === '/v1/payments/pk-ok/cancel' && item.body.cancelReason === '회원 요청'));
+  } finally { await stop(proc); toss.server.close(); }
+});
+
+test('서버 PG 결제 실패 주소: 본인만 대기 충전을 닫고, 승인 확인 중인 충전은 닫지 않는다', async () => {
+  const toss = await mockToss();
+  const proc = await start(pgEnv(toss.url));
+  try {
+    const owner = await call('loginAs', { id: 'u1' });
+    const stranger = await call('signup', { name: '다른회원', email: 'stranger@test.kr', password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true });
+    assert.equal(stranger.status, 200);
+    const admin = await call('loginAs', { id: 'a1' });
+    const rowOf = async orderId => byOrder((await call('readAll', {}, admin.cookie)).body.state, orderId);
+    // 1) 로그인하지 않은 사람·다른 회원은 주문번호를 알아도 닫을 수 없다
+    const a = (await call('charge', { amount: 11000, method: 'card' }, owner.cookie)).body.result;
+    assert.equal(await back(`/pay/toss/fail?code=X&message=hack&orderId=${a.pgCheckout.orderId}`), '/#app/user/charge/pg-failed');
+    assert.equal(await back(`/pay/toss/fail?code=X&message=hack&orderId=${a.pgCheckout.orderId}`, stranger.cookie), '/#app/user/charge/pg-failed');
+    assert.equal(await back(`/pay/toss/fail?code=X&orderId=${a.id}`, owner.cookie), '/#app/user/charge/pg-failed', '거래번호로는 찾지 않는다');
+    assert.equal((await rowOf(a.pgCheckout.orderId)).status, 'pending');
+    // 다른 회원의 브라우저로 성공 주소를 열어도 승인하지 않는다
+    const confirms = () => toss.seen.filter(item => item.url === '/v1/payments/confirm').length;
+    const before = confirms();
+    assert.equal(await back(`/pay/toss/success?paymentKey=pk-x2&orderId=${a.pgCheckout.orderId}&amount=11000`, stranger.cookie), '/#app/user/charge/pg-failed');
+    assert.equal(confirms(), before);
+    assert.equal((await rowOf(a.pgCheckout.orderId)).status, 'pending');
+    // 본인은 닫을 수 있다
+    assert.equal(await back(`/pay/toss/fail?code=PAY_PROCESS_CANCELED&orderId=${a.pgCheckout.orderId}`, owner.cookie), '/#app/user/charge/pg-canceled');
+    assert.equal((await rowOf(a.pgCheckout.orderId)).status, 'canceled');
+    // 2) 승인 응답이 없어 확인 중인 충전(결제 키 있음)은 본인이라도 실패 주소로 닫히지 않는다
+    const b = (await call('charge', { amount: 12000, method: 'card' }, owner.cookie)).body.result;
+    assert.equal(await back(`/pay/toss/success?paymentKey=pk-timeout&orderId=${b.pgCheckout.orderId}&amount=12000`, owner.cookie), '/#app/user/charge/pg-pending');
+    await back(`/pay/toss/fail?code=X&orderId=${b.pgCheckout.orderId}`, owner.cookie);
+    let row = await rowOf(b.pgCheckout.orderId);
+    assert.equal(row.status, 'pending');
+    assert.equal(row.pg.paymentKey, 'pk-timeout');
+    assert.equal((await call('closeCharge', { id: row.id }, owner.cookie)).status, 409, '회원도 승인 확인 중인 건은 닫지 못한다');
+    // 다른 결제 키로 덮어쓰지 않는다
+    assert.equal(await back(`/pay/toss/success?paymentKey=pk-other&orderId=${b.pgCheckout.orderId}&amount=12000`, owner.cookie), '/#app/user/charge/pg-pending');
+    assert.equal((await rowOf(b.pgCheckout.orderId)).pg.paymentKey, 'pk-timeout');
+    // 웹훅이 오면 조회로 확정된다
+    const hook = await fetch(base + '/pay/toss/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventType: 'PAYMENT_STATUS_CHANGED', data: { paymentKey: 'pk-timeout', orderId: b.pgCheckout.orderId, status: 'DONE' } }) });
+    assert.equal(hook.status, 200);
+    assert.equal((await rowOf(b.pgCheckout.orderId)).status, 'complete');
+    // 3) 결제창을 닫고 남은 대기는 회원이 직접 닫을 수 있다 (다른 회원은 불가)
+    const c = (await call('charge', { amount: 13000, method: 'card' }, owner.cookie)).body.result;
+    assert.equal((await call('closeCharge', { id: c.id }, stranger.cookie)).status, 404);
+    const closed = await call('closeCharge', { id: c.id }, owner.cookie);
+    assert.equal(closed.status, 200);
+    assert.equal(closed.body.result.status, 'canceled');
   } finally { await stop(proc); toss.server.close(); }
 });
 
@@ -357,4 +408,54 @@ test('서버: 요청 서명을 필수로 켠 웹하드는 서명 없는 요청·
     assert.equal(conflict.status, 409);
     assert.equal((await conflict.json()).error, 'transfer_conflict');
   } finally { await stop(proc); }
+});
+
+test('1원 인증: 업체가 거절하면 바로 안내하고 요청을 닫는다, 지연되면 운영팀이 확인한다', async () => {
+  const seen = [];
+  let reply = 200;
+  const bank = createServer((request, response) => {
+    let raw = '';
+    request.on('data', chunk => { raw += chunk; });
+    request.on('end', () => {
+      seen.push({ auth: request.headers.authorization, body: JSON.parse(raw) });
+      response.writeHead(reply, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify(reply === 200 ? { ok: true } : { message: reply === 400 ? '계좌를 찾을 수 없습니다' : 'internal' }));
+    });
+  });
+  await new Promise(resolve => bank.listen(0, '127.0.0.1', resolve));
+  const proc = await start({ BANK_VERIFY_URL: `http://127.0.0.1:${bank.address().port}/verify`, BANK_VERIFY_TOKEN: 'bank-token' });
+  try {
+    const user = await call('signup', { name: '행복한하루', email: 'happy@test.kr', password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true });
+    assert.equal(user.status, 200);
+    // 거절(400): 회원에게 바로 오류, 인증 요청은 남지 않는다
+    reply = 400;
+    const refused = await call('setBank', { bank: '부산은행', number: '1012345678', holder: '홍길동' }, user.cookie);
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /계좌를 찾을 수 없습니다/);
+    assert.equal(seen[0].auth, 'Bearer bank-token');
+    assert.deepEqual([seen[0].body.bank, seen[0].body.bankCode, seen[0].body.holder, seen[0].body.amount], ['부산은행', '032', '홍길동', 1], '은행 코드와 예금주 실명을 함께 보낸다');
+    let me = refused.body.state.accounts.find(item => item.id === user.body.state.session.accountId);
+    assert.equal(me.bankRequest, undefined);
+    // 같은 정보로 바로 다시 시도할 수 있다 (중복 제출 방지에 걸리지 않음)
+    reply = 200;
+    const ok = await call('setBank', { bank: '부산은행', number: '1012345678', holder: '홍길동' }, user.cookie);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body.error));
+    assert.equal(ok.body.result.rename, true);
+    const confirmed = await call('confirmBank', { code: ok.body.result.code }, user.cookie);
+    assert.equal(confirmed.status, 200);
+    me = confirmed.body.state.accounts.find(item => item.id === user.body.state.session.accountId);
+    assert.equal(me.name, '홍길동', '닉네임 회원도 예금주 실명으로 이름이 확정된다');
+    // 업체 장애(500): 요청은 유지하고 회원에게 지연 안내, 운영팀 알림
+    const other = await call('signup', { name: '둘째회원', email: 'second@test.kr', password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true });
+    reply = 500;
+    const delayed = await call('setBank', { bank: '신협', number: '1312345678', holder: '둘째회원' }, other.cookie);
+    assert.equal(delayed.status, 200);
+    assert.equal(delayed.body.result.delayed, true);
+    const admin = await call('loginAs', { id: 'a1' });
+    const pending = admin.body.state.accounts.find(item => item.email === 'second@test.kr').bankRequest;
+    assert.equal(pending.delayed, true);
+    assert.equal(pending.holder, '둘째회원');
+    assert.ok(admin.body.state.notifications.some(item => /1원 송금 요청 실패/.test(item.text)));
+    assert.equal((await call('approveBank', { userId: admin.body.state.accounts.find(item => item.email === 'second@test.kr').id }, admin.cookie)).status, 200, '운영팀 승인으로 마무리');
+  } finally { await stop(proc); bank.close(); }
 });

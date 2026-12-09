@@ -74,6 +74,8 @@ export function freshState(now = new Date()) {
   const at = (daysAgo, hour = 11) => {
     const date = new Date(now.getTime() - daysAgo * day);
     date.setUTCHours(hour - 9, Math.floor(random() * 60), 0, 0);
+    // 이른 시간에 데모를 만들면 '오늘 ○시' 샘플이 미래 시각이 된다 → 하루 전 같은 시각으로 옮긴다
+    if (date > now) date.setTime(date.getTime() - day);
     return date.toISOString();
   };
   const pw = security.hash(testPassword);
@@ -805,6 +807,17 @@ export function failCharge(state, id, error = '') {
   Object.assign(row, { status: 'canceled', updated: new Date().toISOString(), reason: clip(error, 100) || '결제 실패' });
   return row;
 }
+// PG 결제 주문번호로 충전을 찾는다. 주문번호는 추측할 수 없는 무작위 값(pg.orderId)이며, 이전 버전의 충전은 거래번호를 그대로 썼다.
+export const chargeOrderId = row => row.pg?.orderId ?? row.id;
+export const chargeByOrder = (state, orderId) => state.transactions.find(row => row.type === 'charge' && chargeOrderId(row) === String(orderId ?? ''));
+// 회원이 결제창을 닫고 남은 '결제 대기' 충전을 직접 닫는다. 결제창에서 돌아와 승인 확인 중인 건(결제 키 있음)은 닫을 수 없다.
+export function closeCharge(state, userId, id) {
+  user(state, userId);
+  const row = state.transactions.find(item => item.id === id && item.type === 'charge' && item.userId === userId);
+  if (!row || row.status !== 'pending') fail('결제 대기 중인 충전을 찾을 수 없습니다.', 404);
+  if (row.pg?.paymentKey) fail('결제 승인 결과를 확인하고 있는 충전이라 닫을 수 없습니다. 1~2분 뒤 충전 내역을 확인해 주세요.', 409);
+  return failCharge(state, row.id, '회원이 결제 대기를 닫음');
+}
 // 결제창에서 돌아온 결제 키를 대기 중인 충전에 기록한다 (승인 결과를 모를 때 이 키로 다시 조회).
 export function chargePaymentKey(state, id, paymentKey, provider = '') {
   const row = pendingCharge(state, id);
@@ -1090,7 +1103,12 @@ export function setBank(state, userId, { bank, number, holder }) {
   const digits = String(number ?? '').replace(/\D/g, '');
   if (!banks.includes(bank)) fail('은행을 목록에서 선택해 주세요.');
   if (digits.length < 10 || digits.length > 16) fail('계좌번호는 숫자 10~16자리로 입력해 주세요.');
-  if (String(holder ?? '').trim() !== target.name) fail(`예금주가 회원 이름(${target.name})과 일치해야 합니다.`);
+  // 처음 등록할 때는 예금주(실명)를 직접 입력받는다. 1원 인증이 끝나면 회원 이름이 예금주 이름으로 확정된다
+  // (카카오 등 소셜 가입 회원은 닉네임으로 가입되기 때문). 이미 인증된 계좌가 있으면 확정된 이름과 같아야 한다.
+  const owner = String(holder ?? '').trim().replace(/\s+/g, ' ');
+  if (target.bank?.verified) {
+    if (owner !== target.name) fail(`예금주가 회원 이름(${target.name})과 일치해야 합니다. 이름이 바뀌었다면 고객센터로 문의해 주세요.`);
+  } else if (!/^[가-힣A-Za-z][가-힣A-Za-z .]{0,18}[가-힣A-Za-z.]$/.test(owner)) fail('예금주는 통장에 적힌 실명(한글·영문 2~20자)으로 입력해 주세요.');
   if (state.transactions.some(row => row.userId === userId && row.type === 'withdrawal' && ['pending', 'processing'].includes(row.status))) fail('처리 중인 출금이 있어 계좌를 바꿀 수 없습니다.');
   if (state.accounts.some(item => item.id !== userId && item.bank?.bank === bank && item.bank?.number === digits)) fail('다른 계정에 등록된 계좌입니다. 고객센터로 문의해 주세요.');
   const today = kstDay();
@@ -1098,13 +1116,18 @@ export function setBank(state, userId, { bank, number, holder }) {
   if (tries.length >= 5) fail('오늘 계좌 인증 요청 횟수를 넘었습니다. 내일 다시 시도해 주세요.', 429);
   target.bankTries = [...tries, today];
   const code = randomDigits(4);
-  target.bankRequest = { bank, number: digits, holder: target.name, code, expires: Date.now() + BANK_TTL, attempts: 0, requestedAt: new Date().toISOString() };
-  return { requested: true, bank, masked: '••••' + digits.slice(-4), code, expiresAt: new Date(target.bankRequest.expires).toISOString() };
+  target.bankRequest = { bank, number: digits, holder: owner, code, expires: Date.now() + BANK_TTL, attempts: 0, requestedAt: new Date().toISOString() };
+  return { requested: true, bank, masked: '••••' + digits.slice(-4), holder: owner, rename: owner !== target.name, code, expiresAt: new Date(target.bankRequest.expires).toISOString() };
 }
 function finishBank(state, target) {
   const request = target.bankRequest;
   if (state.accounts.some(item => item.id !== target.id && item.bank?.bank === request.bank && item.bank?.number === request.number)) fail('다른 계정에 등록된 계좌입니다. 고객센터로 문의해 주세요.');
-  target.bank = { bank: request.bank, number: request.number, holder: request.holder, verified: true, verifiedAt: new Date().toISOString() };
+  // 예금주 실명으로 회원 이름을 확정한다 (소셜 닉네임 → 실명). 이후에는 계좌가 있어 이름을 바꿀 수 없다.
+  if (request.holder && request.holder !== target.name) {
+    log(state, target.id, '회원 이름 확정', target.id, `${target.name} → ${request.holder} (출금 계좌 예금주)`);
+    target.name = request.holder;
+  }
+  target.bank = { bank: request.bank, number: request.number, holder: request.holder || target.name, verified: true, verifiedAt: new Date().toISOString() };
   delete target.bankRequest;
   return target.bank;
 }
@@ -1816,7 +1839,7 @@ const brief = a => ({ id: a.id, role: a.role, name: a.name, avatar: a.avatar, ph
 export function privateAccount(a, { maskBank = false } = {}) {
   const { password, totp, bankRequest, linkTries, bankTries, ...rest } = a;
   const out = { ...rest, password: password ? 'set' : '', totp: !!totp?.enabled };
-  if (bankRequest) out.bankRequest = { bank: bankRequest.bank, masked: '••••' + bankRequest.number.slice(-4), expires: bankRequest.expires, attempts: bankRequest.attempts, requestedAt: bankRequest.requestedAt };
+  if (bankRequest) out.bankRequest = { bank: bankRequest.bank, masked: '••••' + bankRequest.number.slice(-4), holder: bankRequest.holder, expires: bankRequest.expires, attempts: bankRequest.attempts, requestedAt: bankRequest.requestedAt, ...(bankRequest.delayed ? { delayed: true } : {}) };
   if (rest.links) out.links = Object.fromEntries(Object.entries(rest.links).map(([id, link]) => {
     const { pending, ...linkRest } = link;
     return [id, pending ? { ...linkRest, pending: { expires: pending.expires, attempts: pending.attempts } } : linkRest];

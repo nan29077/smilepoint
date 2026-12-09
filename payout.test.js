@@ -57,9 +57,12 @@ after(async () => {
 
 test('지급대행: 승인 → 이체 요청 → 결과 통지로 입금 완료', async () => {
   const health = await (await fetch(base + '/api/health')).json();
-  assert.deepEqual(health.payout, { provider: '테스트페이', live: true, mock: false, webhook: true });
+  assert.equal(health.payout, undefined, '지급대행사 정보는 공개 상태 조회에 넣지 않는다');
+  assert.equal(health.webhooks, undefined);
   const user = await call('loginAs', { id: 'u1' });
+  assert.equal(user.body.state.serverInfo, undefined, '회원 화면 데이터에도 넣지 않는다');
   const admin = await call('loginAs', { id: 'a1' });
+  assert.deepEqual(admin.body.state.serverInfo.payout, { provider: '테스트페이', live: true, mock: false, webhook: true }, '최고 관리자에게만 운영 정보');
   const requested = await call('withdraw', { amount: 12000 }, user.cookie);
   assert.equal(requested.body.result.status, 'pending');
   const id = requested.body.result.id;

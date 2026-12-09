@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { usableCoupon, activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=stats-1203';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612090927';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -202,10 +202,10 @@ function withdrawalPage(state, me) {
 
 export function bankForm(me, editing) {
   return `<section class="panel max-form"><div class="panel-head"><h2>${editing ? '출금 계좌 변경' : '출금 계좌 등록'}</h2>${pill('본인 명의만 가능', 'pending')}</div>
-    <p class="muted">예금주가 회원 이름(<b>${escape(me.name)}</b>)과 같아야 합니다. 입력한 계좌로 <b>1원</b>을 보내 드리며, 입금자명에 적힌 숫자 4자리를 입력하면 인증이 끝납니다. 계좌를 등록하면 이름은 바꿀 수 없습니다.</p>
+    <p class="muted">${me.bank?.verified ? `예금주가 회원 이름(<b>${escape(me.name)}</b>)과 같아야 합니다.` : '예금주에는 <b>통장에 적힌 본인 실명</b>을 입력하세요. 인증이 끝나면 회원 이름이 예금주 이름으로 확정되고, 이후에는 바꿀 수 없습니다.'} 입력한 계좌로 <b>1원</b>을 보내 드리며, 입금자명에 적힌 숫자 4자리를 입력하면 인증이 끝납니다.</p>
     <form class="stack" data-form="bank"><label for="bank-name">은행</label><select id="bank-name" name="bank" required><option value="">은행 선택</option>${banks.map(item => `<option ${me.bank?.bank === item ? 'selected' : ''}>${item}</option>`).join('')}</select>
       <label for="bank-number">계좌번호</label><input id="bank-number" name="number" inputmode="numeric" required maxlength="20" placeholder="'-' 없이 숫자만">
-      <label for="bank-holder">예금주</label><input id="bank-holder" name="holder" required maxlength="24" value="${escape(me.name)}">
+      <label for="bank-holder">예금주 (실명)</label><input id="bank-holder" name="holder" required maxlength="20" autocomplete="name" placeholder="통장에 적힌 이름" value="${me.bank?.verified || me.provider === 'email' ? escape(me.name) : ''}" ${me.bank?.verified ? 'readonly' : ''}>
       <button class="btn primary" type="submit">1원 보내고 인증하기 ${icon('send', 17)}</button>
       ${editing ? action('취소', 'ui', 'data-key="bankEdit" data-value=""', 'btn outline') : ''}</form></section>`;
 }
@@ -214,7 +214,7 @@ export function bankConfirm(state, me) {
   const expired = request.expires < Date.now();
   const manual = state.server?.mode === 'server' && state.server?.demo === false && !state.server?.bankVerify;
   return `<section class="panel max-form"><div class="panel-head"><h2>출금 계좌 인증</h2>${pill(expired ? '시간 만료' : '인증 대기', expired ? 'rejected' : 'pending')}</div>
-    <p><b>${escape(request.bank)}</b> ${escape(request.masked ?? '••••' + String(request.number ?? '').slice(-4))} 계좌로 1원을 보냈습니다.</p>
+    <p><b>${escape(request.bank)}</b> ${escape(request.masked ?? '••••' + String(request.number ?? '').slice(-4))}${request.holder ? ` (예금주 ${escape(request.holder)})` : ''} 계좌로 ${request.delayed ? '1원 송금을 요청했습니다. 송금이 지연되어 운영팀이 명의를 확인한 뒤 승인할 수 있어요.' : '1원을 보냈습니다.'}</p>
     <p class="muted small">${manual ? '자동 1원 송금이 연결되지 않아 운영팀이 명의를 확인한 뒤 승인합니다. 승인되면 알림으로 알려 드려요. 운영팀 안내를 받은 경우 아래에 숫자를 입력할 수도 있습니다.' : '은행 앱의 입금 내역에서 입금자명 <b>스마일○○○○</b>의 숫자 4자리를 입력하세요. 30분 안에 입력해야 합니다.'}</p>
     ${expired ? '' : `<form class="stack" data-form="bank-confirm"><label for="bank-code">입금자명 숫자 4자리</label><input id="bank-code" name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{4}" maxlength="4" placeholder="0000">
       <button class="btn primary" type="submit">인증 완료 ${icon('check', 17)}</button></form>`}

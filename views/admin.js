@@ -1,10 +1,10 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=stats-1203';
-import { pendingQueue, settlementTable } from './partner.js?v=stats-1203';
-import { slides } from './site.js?v=stats-1203';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=stats-1203';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=stats-1203';
+import { statementsPage } from './settle.js?v=r2612090927';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612090927';
+import { slides } from './site.js?v=r2612090927';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612090927';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612090927';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -151,7 +151,7 @@ export function memberDetail(state, me, id) {
   return `<div class="member-head">${avatar(u, 'profile-avatar')}<div><h3>${escape(u.name)} ${memberStatus(u)}</h3><p class="muted small">${escape(u.email)} · ${escape(u.phone || '연락처 없음')} · ${providerName(u.provider)} 가입 · ${g.name}</p></div></div>
     <div class="summary-strip compact"><div><span>사용 가능</span><strong>${format(b.available)} P</strong></div><div><span>출금 가능</span><strong>${format(b.withdrawable)} P</strong>${b.bonus || b.locked ? `<small>혜택 ${format(b.bonus)} · 출금 대기 ${format(b.locked)}</small>` : ''}</div><div><span>충전 잔액</span><strong>${format(b.charged)} P</strong></div><div><span>미확정 · 승인 대기</span><strong>${format(b.unconfirmed)} · ${format(b.confirming)} P</strong></div><div><span>적립 예정</span><strong>${format(b.pending)} P</strong></div><div><span>출금 처리 중</span><strong>${format(b.withdrawalReserved)} P</strong></div><div><span>쿠폰 주문 처리 중</span><strong>${format(b.couponReserved)} P</strong></div></div>
     <div class="form-summary"><div><span>출금 계좌</span><strong>${u.bank ? `${escape(u.bank.bank)} ${maskAccount(u.bank.number)}` : '미등록'}</strong></div><div><span>연결 웹하드</span><strong>${Object.entries(u.links ?? {}).map(([k, link]) => escape(state.partners.find(p => p.id === k)?.name ?? k) + (link.verified ? '' : ' (인증 대기)')).join(', ') || '없음'}</strong></div><div><span>추천 코드</span><strong>${escape(u.referral ?? '—')}</strong></div><div><span>가입일</span><strong>${showDate(u.createdAt)}</strong></div>${deleted ? `<div><span>탈퇴일</span><strong>${showDate(u.deletedAt)}</strong></div>` : ''}</div>
-    ${u.bankRequest ? `<div class="notice-bar warn">${icon('bank', 18)}<span><b>계좌 인증 대기</b> ${escape(u.bankRequest.bank)} ${escape(u.bankRequest.masked ?? '••••' + String(u.bankRequest.number ?? '').slice(-4))} · ${showTime(u.bankRequest.requestedAt)} 요청 · 예금주 명의를 확인한 뒤 승인하세요.</span>${action('명의 확인 후 승인', 'bank-approve', `data-id="${u.id}"`, 'btn primary sm', 'check')}</div>` : ''}
+    ${u.bankRequest ? `<div class="notice-bar warn">${icon('bank', 18)}<span><b>계좌 인증 대기</b> ${escape(u.bankRequest.bank)} ${escape(u.bankRequest.masked ?? '••••' + String(u.bankRequest.number ?? '').slice(-4))} · 예금주 <b>${escape(u.bankRequest.holder ?? u.name)}</b>${u.bankRequest.holder && u.bankRequest.holder !== u.name ? ` <small>(승인하면 회원 이름이 이 이름으로 확정됩니다)</small>` : ''} · ${showTime(u.bankRequest.requestedAt)} 요청${u.bankRequest.delayed ? ' · 1원 송금 지연' : ''} · 예금주 명의를 확인한 뒤 승인하세요.</span>${action('명의 확인 후 승인', 'bank-approve', `data-id="${u.id}"`, 'btn primary sm', 'check')}</div>` : ''}
     <div class="panel-head"><h4>최근 거래</h4>${action('전체 거래 보기', 'member-tx', `data-id="${u.id}"`, 'text-btn', 'chevron')}</div>${rows.length ? `<ul class="mini-tx">${rows.slice(0, 6).map(r => `<li><span>${transactionLabel(state, r)} · ${statusPill(r)}</span><small>${showDate(r.date)}</small><b>${direction(r) === 'in' ? '+' : '−'}${format(Math.abs(r.points))} P</b></li>`).join('')}</ul>` : blank('거래가 없습니다.')}
     ${(state.confirmations ?? []).some(c => c.userId === id) ? `<h4>포인트 확정 요청</h4>${confirmationTable(state, (state.confirmations ?? []).filter(c => c.userId === id).slice(0, 5), { actions: true, resend: true })}` : ''}
     <h4>관리 메모 <small class="muted">(운영진만 볼 수 있어요)</small></h4>
@@ -387,10 +387,11 @@ function integrations(state) {
   const pay = payoutInfo(state);
   const rows = [
     ['server', '서비스 서버', live ? '서버 API · 파일 DB(data/db.json) · HttpOnly 세션 쿠키 · scrypt 비밀번호' : '브라우저 저장소로 동작 중 (GitHub Pages 등 정적 호스팅)', status(live, '서버 연결', '브라우저 데모')],
-    ['users', '카카오 로그인', '.env의 KAKAO_CLIENT_ID / KAKAO_CLIENT_SECRET · Redirect URI: /auth/kakao/callback', status(server.oauth?.kakao)],
+    ['users', '카카오 로그인', `.env의 KAKAO_CLIENT_ID / KAKAO_CLIENT_SECRET · Redirect URI: /auth/kakao/callback${live ? ` · 탈퇴 시 연결 끊기 ${server.kakaoUnlink ? '사용(KAKAO_ADMIN_KEY)' : '미설정(KAKAO_ADMIN_KEY)'}` : ''}`, status(server.oauth?.kakao)],
     ['users', '네이버 로그인', '.env의 NAVER_CLIENT_ID / NAVER_CLIENT_SECRET · Redirect URI: /auth/naver/callback', status(server.oauth?.naver)],
     ['users', 'Google 로그인', '.env의 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET · Redirect URI: /auth/google/callback', status(server.oauth?.google)],
     ['users', 'Apple 로그인', '.env의 APPLE_CLIENT_ID(서비스 ID) / APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(.p8) · Return URL: /auth/apple/callback', status(server.oauth?.apple)],
+    ['send', '메일 발송', live ? (server.mail ? '.env의 MAIL_WEBHOOK_URL로 이메일 인증·비밀번호 재설정·알림 메일 발송 ({to, subject, text, kind} POST)' : 'MAIL_WEBHOOK_URL 미설정 · 이메일 인증을 요구하지 않고, 비밀번호 재설정 링크는 서버 로그와 관리자 알림으로 남김') : '서버 실행 시 동작', status(live && server.mail, '연동됨', live ? '미설정' : '데모')],
     ['send', '웹하드 웹훅 발송', live ? (server.webhooks ? 'HMAC 서명 · 실패 시 최대 3회 재시도' : 'WEBHOOK_DELIVERY=off 로 꺼져 있음') : '서버 실행 시 동작', status(live && server.webhooks, '동작 중', '대기')],
     ['gift', '기프티콘·상품권 공급사', '계약 상품별 발행·취소 결과를 주문에 반영합니다.', status(server.coupon, '접수 가능', '계약 전')],
     ['send', '거래 알림톡', '수신 신청한 회원에게 쿠폰 발행·출금 입금 완료·출금 반려·충전 완료 알림 (회원이 등록한 휴대폰 번호로 발송)', status(server.alimtalk, '전달 가능', '계약 전')],

@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=stats-1203';
-import { statementDetail } from './views/settle.js?v=stats-1203';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=stats-1203';
-import { legalBody } from './views/legal.js?v=stats-1203';
-import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=stats-1203';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=stats-1203';
-import { notificationList, shopLocked } from './views/user.js?v=stats-1203';
+import { memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612090927';
+import { statementDetail } from './views/settle.js?v=r2612090927';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612090927';
+import { legalBody } from './views/legal.js?v=r2612090927';
+import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612090927';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612090927';
+import { notificationList, shopLocked } from './views/user.js?v=r2612090927';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -97,7 +97,11 @@ function scheduleMockPayouts() {
     if (!busy()) render(true);
   }, 3000);
 }
-const withServer = value => Object.assign(value, { server });
+// 최고 관리자 화면 데이터에는 운영 정보(지급대행사·웹훅 발송 등)가 serverInfo로 함께 온다.
+const withServer = value => {
+  if (value?.serverInfo) { server = { ...server, ...value.serverInfo }; delete value.serverInfo; }
+  return Object.assign(value, { server });
+};
 async function boot() {
   if (staticPreview) {
     state = withServer(S.load());
@@ -392,6 +396,8 @@ function transactionDialog(id) {
   const reversible = row.type === 'exchange' && row.status === 'complete' && !row.reversed && (viewer.role === 'admin' || (viewer.role === 'partner' && Date.now() - new Date(row.updated ?? row.date) <= 30 * 86400000));
   const cancelable = row.type === 'exchange' && row.status === 'held' && row.transferId && (viewer.role === 'admin' || viewer.role === 'partner');
   const chargeCancel = viewer.role === 'admin' && row.type === 'charge' && row.status === 'complete';
+  // 회원: 결제창을 닫고 남은 결제 대기 충전 닫기 (승인 확인 중인 건 제외)
+  const chargeClose = viewer.role === 'user' && row.type === 'charge' && row.status === 'pending' && row.userId === viewer.id && !row.pg?.paymentKey;
   const userConfirm = viewer.role === 'user' && row.type === 'exchange' && row.status === 'held';
   const printable = ['complete', 'processing'].includes(row.status) && ['withdrawal', 'charge', 'coupon', 'exchange'].includes(row.type);
   dialog('거래 상세', `${details(state, row, viewer)}
@@ -408,6 +414,7 @@ function transactionDialog(id) {
       <div class="dialog-actions"><button class="btn outline" type="button" data-action="payout-resolve" data-id="${row.id}" data-value="paid">송금 확인됨 → 지급 완료</button><button class="btn danger" type="button" data-action="payout-resolve" data-id="${row.id}" data-value="unpaid">미송금 확인 → 이체 실패로</button></div></div>` : ''}
     ${userConfirm ? `<div class="dialog-actions"><button class="btn primary" type="button" data-action="confirm" data-id="${row.partner}">${icon('check', 16)}포인트 확정하기</button></div>` : ''}
     ${cancelable ? `<details class="danger-zone"><summary>전환 취소</summary><p class="muted small">아직 확정하지 않은 이 전환(웹하드 거래번호 <b>${escape(row.transferId)}</b>)의 미확정 포인트를 취소합니다. 웹하드에서 회원 포인트를 복원해 주세요.</p><label for="cancel-reason" class="small-label">취소 사유</label><input id="cancel-reason" maxlength="100" placeholder="예: 판매 취소"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="transfer-cancel" data-id="${escape(row.transferId)}" data-key="${escape(row.partner)}">전환 취소</button></div></details>` : ''}
+    ${chargeClose ? `<div class="danger-zone open"><p class="small">결제를 마치지 않은 충전입니다. 결제창을 닫았다면 이 대기 건을 닫아 오늘 충전 한도를 되돌릴 수 있어요. (그대로 두면 1시간 뒤 자동으로 닫힙니다)</p><div class="dialog-actions"><button class="btn outline sm" type="button" data-action="charge-close" data-id="${row.id}">결제 대기 닫기</button></div></div>` : ''}
     ${chargeCancel ? `<details class="danger-zone"><summary>충전 취소</summary><p class="muted small">사용하지 않은 충전 포인트만 취소할 수 있습니다. ${row.pg?.paymentKey && state.server?.pg ? `${escape(state.server.pg.provider)} 결제도 함께 자동 취소됩니다. PG가 거절하면 충전 취소도 되돌립니다.` : '카드 결제 취소는 PG 관리자 화면에서 함께 진행하세요.'}</p><label for="charge-reason" class="small-label">취소 사유</label><input id="charge-reason" maxlength="100" placeholder="예: 회원 요청 결제 취소"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="charge-cancel" data-id="${row.id}">충전 취소</button></div></details>` : ''}
     ${issueWaiting ? `<div class="danger-zone open"><p class="small"><b>공급사 발행 결과를 기다리는 주문입니다.</b> 결과가 오지 않으면 공급사에 취소를 요청하세요. 이미 발행됐다면 공급사가 취소하거나, 취소가 거절되면 발행 번호를 회원에게 전달합니다. 미발행이면 포인트를 환불합니다.</p><label for="reject-reason" class="small-label">취소 사유 <small class="muted">(회원에게 안내됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 공급사 발행 지연"><div class="dialog-actions"><button class="btn danger" type="button" data-action="coupon-cancel-confirm" data-id="${row.id}">공급사에 취소 요청</button></div></div>` : ''}
     ${couponCancel ? `<label for="reject-reason" class="small-label">취소 사유 <small class="muted">(회원에게 안내됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 공급사 품절로 발행 불가"><div class="dialog-actions"><button class="btn danger" type="button" data-action="coupon-cancel-confirm" data-id="${row.id}">주문 취소·환불</button></div>` : ''}
@@ -512,6 +519,7 @@ async function onAction(event) {
       dialog('확정 요청 거절', `<form class="stack" data-form="confirm-reject" data-id="${escape(id)}"><p class="muted">거절하면 포인트가 회원의 미확정 포인트로 돌아갑니다.</p><label for="cr-reason">거절 사유</label><input id="cr-reason" name="reason" required maxlength="100" placeholder="회원에게 안내되는 사유입니다"><button class="btn danger" type="submit">거절하기</button></form>`, 'narrow');
       break;
     case 'transfer-cancel': await act('cancelTransfer', { transferId: id, partnerId: key, reason: document.getElementById('cancel-reason')?.value ?? '' }); refresh('미확정 포인트 전환을 취소했습니다. 회원에게 알림을 보냈어요.'); break;
+    case 'charge-close': await act('closeCharge', { id }); refresh('결제 대기를 닫았습니다.'); break;
     case 'charge-cancel': await act('cancelCharge', { id, reason: document.getElementById('charge-reason')?.value ?? '' }); refresh('충전을 취소했습니다. PG 결제 취소도 진행해 주세요.'); break;
     case 'link': linkDialog(id); break;
     case 'unlink':
@@ -832,7 +840,7 @@ async function submitForm(form, kind) {
       case 'link': { const sent = await act('linkPartner', { partnerId: form.dataset.id, loginId: data.loginId }); refresh(); linkVerifyDialog(form.dataset.id, sent?.code ?? ''); notify('인증번호를 보냈습니다. 웹하드에서 확인해 주세요.'); break; }
       case 'link-confirm': { const link = await act('confirmLink', { partnerId: form.dataset.id, code: data.code }); const partner = state.partners.find(p => p.id === form.dataset.id); refresh(partner?.flow !== 'pull' ? `연결 완료! 이제 ${partner?.name ?? '웹하드'}에서 스마일 포인트로 전환을 신청하면 미확정 포인트로 들어와요.` : link.balance === null ? '연결 완료! 교환 가능 포인트는 제휴사 승인 시 확인합니다.' : `연결 완료! 교환 가능 ${format(link.balance)} P를 불러왔어요.`); break; }
       case 'withdrawal': { const row = await act('withdraw', { amount }); refresh(row?.status === 'processing' ? '출금을 신청했습니다. 바로 계좌 이체를 요청했어요.' : state.settings.payoutMode === 'api' ? '출금을 신청했습니다. 승인되면 등록 계좌로 자동 이체됩니다.' : '출금을 신청했습니다. 승인 후 다음 영업일에 입금됩니다.'); if (row?.status === 'processing') followPayouts(); break; }
-      case 'bank': { const sent = await act('setBank', data); delete ui.bankEdit; refresh(sent?.code ? `데모: 1원 입금자명은 '스마일${sent.code}'입니다. 숫자 4자리를 입력하세요.` : '1원을 보냈습니다. 입금자명의 숫자 4자리를 입력해 주세요.'); break; }
+      case 'bank': { const sent = await act('setBank', data); delete ui.bankEdit; refresh(sent?.code ? `데모: 1원 입금자명은 '스마일${sent.code}'입니다. 숫자 4자리를 입력하세요.` : sent?.delayed ? '1원 송금이 지연되고 있어요. 운영팀이 명의를 확인한 뒤 승인하면 알려 드릴게요.' : '1원을 보냈습니다. 입금자명의 숫자 4자리를 입력해 주세요.'); break; }
       case 'bank-confirm': await act('confirmBank', { code: data.code }); refresh('계좌 인증이 완료되었습니다.'); break;
       case 'totp-enable': await act('enableTotp', { code: data.code }); refresh('2단계 인증을 켰습니다. 다음 로그인부터 코드를 입력합니다.'); break;
       case 'totp-disable': await act('disableTotp', { code: data.code }); refresh('2단계 인증을 껐습니다.'); break;
