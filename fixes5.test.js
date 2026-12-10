@@ -153,6 +153,23 @@ test('알림: 받는 사람별로 최근 200건만 보관하고 다른 사람의
   assert.equal(new Set(state.notifications.map(item => item.id)).size, state.notifications.length, '알림 번호가 겹치지 않는다');
 });
 
+// ───────── 정산서 입금 기한 ─────────
+test('정산서: 입금 기한은 발행일부터 센다 (늦게 발행해도 발행 즉시 기한이 지나 있지 않다)', () => {
+  const state = fresh();
+  const partner = state.partners.find(item => item.id === 'green');
+  Object.assign(partner, { settleCycle: 'monthly', settleDue: 10 });
+  // 두 달 전에 승인된 교환 1건: 정산 기간은 이미 끝났고, 기간 종료일 + 10일도 지났다
+  const old = new Date(Date.now() - 62 * 86400000).toISOString();
+  state.transactions.push({ id: 'SP-OLD-1', userId: 'u1', type: 'exchange', partner: 'green', source: 20000, points: 10000, rate: 2, status: 'complete', date: old, updated: old });
+  const period = S.periodOf('monthly', S.kstDay(old));
+  assert.ok(S.dayAdd(period.to, 10) < S.kstDay(), '예전 기준(기간 종료 후 10일)으로는 이미 지난 날짜다');
+  const statement = S.issueStatement(state, 'a1', 'green', period.from);
+  assert.equal(statement.due, S.dayAdd(S.kstDay(), 10), '발행일로부터 10일');
+  assert.ok(statement.due >= S.kstDay());
+  const hook = state.webhooks.find(item => item.event === 'settlement.issued' && item.data.statementId === statement.id);
+  assert.equal(hook.data.due, statement.due, '웹하드에 보내는 통지에도 같은 기한이 들어간다');
+});
+
 // ───────── 6. 서버: 요청 크기·재확인 시도 제한 ─────────
 const dir = mkdtempSync(joinPath(tmpdir(), 'smilepoint-fix5-'));
 let child, base;

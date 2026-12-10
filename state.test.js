@@ -529,7 +529,7 @@ test('웹하드 정산서: 기간 계산, 발행·입금 확인·취소, 웹하�
   assert.throws(() => S.issueStatement(state, 'a1', 'green', S.dayAdd(period.from, 1)), /주기와 맞지/);
   assert.throws(() => S.issueStatement(state, 'p1', 'green', period.from), /권한/);
   const st = S.issueStatement(state, 'a1', 'green', period.from);
-  assert.deepEqual([st.points, st.count, st.status, st.due], [before.points, before.count, 'issued', S.dayAdd(period.to, 7)]);
+  assert.deepEqual([st.points, st.count, st.status, st.due], [before.points, before.count, 'issued', S.dayAdd(S.kstDay(), 7)]);
   assert.ok(state.webhooks.some(h => h.event === 'settlement.issued' && h.data.statementId === st.id));
   assert.throws(() => S.issueStatement(state, 'a1', 'green', period.from), /이미 발행/);
   assert.equal(S.receivables(state, 'green').issued, before.points);

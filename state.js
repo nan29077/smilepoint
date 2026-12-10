@@ -974,7 +974,8 @@ export function issueStatement(state, adminId, partnerId, from) {
   const base = `ST-${partnerId}-${period.from.replaceAll('-', '')}`;
   const id = state.statements.some(s => s.id === base) ? `${base}-${state.statements.filter(s => s.id.startsWith(base)).length + 1}` : base;
   const now = new Date().toISOString();
-  const due = dayAdd(period.to, partner.settleDue ?? 10);
+  // 입금 기한은 정산서를 발행한 날부터 센다. (기간 종료일부터 세면 늦게 발행한 정산서가 발행하자마자 '입금 기한 지남'이 된다)
+  const due = dayAdd(kstDay(), partner.settleDue ?? 10);
   // 이전에 입금 끝난 정산서에서 회수된 교환이 있으면 이번 정산 금액에서 차감한다 (정산 금액보다 크면 남은 금액은 다음으로 넘김).
   const deductions = applyAdjust(state, partnerId, id, totals.points);
   const deduct = deductions.reduce((sum, item) => sum + item.points, 0);
@@ -1614,7 +1615,7 @@ export function updatePartner(state, adminId, partnerId, { divisor, min, active,
   }
   if (settleDue !== undefined && settleDue !== '') {
     const due = int(Number(settleDue));
-    if (!(due >= 0 && due <= 60)) fail('입금 기한은 기간 종료 후 0~60일 사이로 입력해 주세요.');
+    if (!(due >= 0 && due <= 60)) fail('입금 기한은 정산서 발행일로부터 0~60일 사이로 입력해 주세요.');
     partner.settleDue = due;
   }
   log(state, adminId, '제휴사 정책 변경', partner.name, `${before} → ${divisor}:1 · 최소 ${min} · 일일 한도 ${dailyLimit || '없음'} · 2차 승인 ${reviewOver ? reviewOver + ' P 초과' : '없음'} · 신용 한도 ${creditLimit ? creditLimit + '원' : '없음'} · ${partner.flow === 'pull' ? '스마일 신청 방식' : '웹하드 전환 방식'} · 요청 서명 ${partner.signedRequests ? '필수' : '선택'} · 허용 IP ${partner.ip ? partner.ip.split(',').length + '개' : '없음'} · ${active ? '운영' : '중지'}`);

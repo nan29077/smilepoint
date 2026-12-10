@@ -1,7 +1,7 @@
 // 웹하드 정산서 화면 — 최고 관리자와 웹하드 관리자가 함께 사용한다.
 import { escape, format, icon } from '../catalog.js';
 import { account, kstDay, pendingAdjust, receivables, settleCycles, statementPeriods, statementRows } from '../state.js';
-import { action, blank, panel, pill, showDate, showTime } from './ui.js?v=r2612110103';
+import { action, blank, panel, pill, showDate, showTime } from './ui.js?v=r2612110120';
 
 const won = value => format(value) + '원';
 
@@ -55,7 +55,7 @@ export function statementsPage(state, viewer, ui = {}) {
     ${pendingAdjust(state, partner.id) ? `<div class="notice-bar">${icon('alert', 18)}<span>입금 완료된 정산서에 포함된 교환이 회수되어 <b>${won(pendingAdjust(state, partner.id))}</b>을 다음 정산서에서 차감합니다.</span></div>` : ''}
     ${unissued.length && isAdmin ? `<div class="notice-bar warn">${icon('alert', 18)}<span><b>${escape(partner.name)}</b> 기간이 끝났지만 발행하지 않은 정산이 ${unissued.length}건 (${won(unissued.reduce((s, p) => s + p.live.points, 0))}) 있습니다.</span></div>` : ''}
     <section class="panel" data-csv><div class="panel-head"><h2>${escape(partner.name)} 정산서</h2><span class="row-actions">${pill(settleCycles[partner.settleCycle ?? 'monthly'] ?? '월 1회')}${action('CSV', 'csv', `data-name="정산서_${escape(partner.name)}"`, 'btn outline sm', 'download')}</span></div>
-      <p class="muted small">정산 금액 = 기간 안에 ${escape(partner.name)}이(가) 사용 승인한 스마일 포인트 합계 (1 P = 1원, 회수된 건 제외) · 입금 기한: 기간 종료 후 ${partner.settleDue ?? 10}일${isAdmin ? ' · 정산 주기와 기한은 제휴사 관리 > 정책 수정에서 바꿉니다.' : ''}</p>
+      <p class="muted small">정산 금액 = 기간 안에 ${escape(partner.name)}이(가) 사용 승인한 스마일 포인트 합계 (1 P = 1원, 회수된 건 제외) · 입금 기한: 정산서 발행일로부터 ${partner.settleDue ?? 10}일${isAdmin ? ' · 정산 주기와 기한은 제휴사 관리 > 정책 수정에서 바꿉니다.' : ''}</p>
       ${periods.length ? `<div class="table-scroll"><table><thead><tr><th>정산 기간</th><th class="numeric">건수</th><th class="numeric">정산 금액</th><th class="numeric">웹하드 차감</th><th>상태</th><th>입금 기한</th><th>웹하드 확인</th><th><span class="sr-only">처리</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : blank('아직 정산할 거래가 없습니다.', 'chart')}
     </section>
     <p class="muted small">기간 중 집계는 실시간으로 바뀝니다. 발행한 정산서에 포함된 교환이 회수되면, 입금 전이면 정산 금액을 자동으로 다시 계산하고(웹하드 재확인 필요), 입금 후면 다음 정산서에서 차감합니다.</p>

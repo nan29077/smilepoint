@@ -1,10 +1,10 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612110103';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612110103';
-import { slides } from './site.js?v=r2612110103';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612110103';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612110103';
+import { statementsPage } from './settle.js?v=r2612110120';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612110120';
+import { slides } from './site.js?v=r2612110120';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612110120';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612110120';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -188,7 +188,7 @@ export function partnerForm(p, demo = false) {
     <label class="switch"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}><i></i>교환 서비스 운영</label>
     <label class="switch"><input type="checkbox" name="signedRequests" ${p.signedRequests ? 'checked' : ''}><i></i>API 요청 서명 필수 (X-SmilePoint-Signature · 서명 키는 웹훅 서명 키와 같음)</label>
     ${p.ip ? '' : '<p class="notice-bar warn small">API 허용 IP가 없습니다. 운영 전 웹하드 서버 IP를 등록하거나 요청 서명을 필수로 켜 두세요.</p>'}
-    <div class="field-grid"><div><label for="pe-cycle">정산 주기</label><select id="pe-cycle" name="settleCycle">${Object.entries(settleCycles).map(([id, label]) => `<option value="${id}" ${(p.settleCycle ?? 'monthly') === id ? 'selected' : ''}>${label}</option>`).join('')}</select></div><div><label for="pe-due">입금 기한 (기간 종료 후 일)</label><input id="pe-due" name="settleDue" type="number" min="0" max="60" value="${p.settleDue ?? 10}" required></div></div>
+    <div class="field-grid"><div><label for="pe-cycle">정산 주기</label><select id="pe-cycle" name="settleCycle">${Object.entries(settleCycles).map(([id, label]) => `<option value="${id}" ${(p.settleCycle ?? 'monthly') === id ? 'selected' : ''}>${label}</option>`).join('')}</select></div><div><label for="pe-due">입금 기한 (정산서 발행 후 일)</label><input id="pe-due" name="settleDue" type="number" min="0" max="60" value="${p.settleDue ?? 10}" required></div></div>
     ${demo ? `<label class="switch"><input type="checkbox" name="demoAutoApprove" ${p.demoAutoApprove ? 'checked' : ''}><i></i>데모: 포인트 확정을 3초 뒤 자동 승인 (웹하드 서버 흉내)</label>` : ''}
     <p class="muted small">변경 내용은 즉시 사용자 화면에 반영되고 감사 기록에 남습니다. 이미 접수된 신청은 신청 당시 비율로 처리됩니다. 한도를 넘거나 기준보다 큰 교환·포인트 확정, 미입금 정산금이 신용 한도를 넘는 승인은 제휴사가 승인해도 최고 관리자 2차 승인 후 적립됩니다.</p>
     <button class="btn primary" type="submit">저장</button></form>`;

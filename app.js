@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612110103';
-import { statementDetail } from './views/settle.js?v=r2612110103';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612110103';
-import { legalBody } from './views/legal.js?v=r2612110103';
-import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612110103';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612110103';
-import { notificationList, shopLocked } from './views/user.js?v=r2612110103';
+import { memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612110120';
+import { statementDetail } from './views/settle.js?v=r2612110120';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612110120';
+import { legalBody } from './views/legal.js?v=r2612110120';
+import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612110120';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612110120';
+import { notificationList, shopLocked } from './views/user.js?v=r2612110120';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
