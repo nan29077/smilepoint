@@ -181,13 +181,14 @@ export function dispatch(state, actorId, op, payload = {}, options = {}) {
 }
 
 // 응답에 비밀번호 해시 등이 섞이지 않도록 정리한다.
-export function clean(result) {
-  if (Array.isArray(result)) return result.map(clean);
+// role이 'user'면 거래 원장에서 운영 내부 정보(쿠폰 공급가·처리 운영진·지급대행 거래번호 등)도 뺀다 (화면 데이터와 같은 기준).
+export function clean(result, role) {
+  if (Array.isArray(result)) return result.map(item => clean(item, role));
   if (result && typeof result === 'object' && 'role' in result && 'email' in result) return S.privateAccount(result);
   if (result && typeof result === 'object') {
     const { password, apiKey, webhookSecret, totp, bankRequest, ...rest } = result;
-    if (rest.row && typeof rest.row === 'object') rest.row = clean(rest.row);
-    return rest;
+    if (rest.row && typeof rest.row === 'object') rest.row = clean(rest.row, role);
+    return role === 'user' ? S.memberRow(rest) : rest;
   }
   return result ?? null;
 }

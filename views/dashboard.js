@@ -1,9 +1,9 @@
 import { escape, icon, roles } from '../catalog.js';
 import { usableCoupon, linkRequests, notificationsFor } from '../state.js';
-import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=r2612101901';
-import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=r2612101901';
-import { avatar, brand, setPaging } from './ui.js?v=r2612101901';
-import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=r2612101901';
+import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=r2612110103';
+import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=r2612110103';
+import { avatar, brand, setPaging, shownEmail } from './ui.js?v=r2612110103';
+import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=r2612110103';
 
 export const menus = { user: userMenu, partner: partnerMenu, admin: adminMenu };
 const descriptions = { user: userDescriptions, partner: partnerDescriptions, admin: adminDescriptions };
@@ -33,7 +33,7 @@ export function dashboard(state, me, page, ui) {
     <aside class="sidebar" id="dash-menu"><div class="sidebar-top">${brand()}<span class="role-label">${icon(roles[role].icon, 15)} ${roles[role].name}${partner ? ' · ' + escape(partner.name) : ''}</span></div>
       <nav aria-label="대시보드 메뉴">${menus[role].map(([group, items]) => `<p class="nav-group">${group}</p>${items.map(([id, glyph, label]) => `<a href="#app/${role}/${id}" ${id === page ? 'aria-current="page"' : ''}>${icon(glyph, 19)}<span>${label}</span>${count[id] ? `<b class="badge">${count[id]}</b>` : ''}</a>`).join('')}`).join('')}</nav>
       <div class="side-foot"><a href="#home" class="home-link">${icon('external', 19)} 메인으로</a>
-        <a class="side-profile" href="#app/${role}/profile" ${page === 'profile' ? 'aria-current="page"' : ''}>${avatar(me, 'sm')}<span><strong>${escape(me.name)}</strong><small>${escape(me.email)}</small></span>${icon('chevron', 15)}</a></div>
+        <a class="side-profile" href="#app/${role}/profile" ${page === 'profile' ? 'aria-current="page"' : ''}>${avatar(me, 'sm')}<span><strong>${escape(me.name)}</strong><small>${escape(shownEmail(me))}</small></span>${icon('chevron', 15)}</a></div>
     </aside>
     <div class="dash-main"><header class="dash-header">
       <div><button type="button" class="icon-btn dash-toggle" data-action="dash-menu" aria-label="대시보드 메뉴" aria-controls="dash-menu" aria-expanded="false">${icon('menu')}</button>

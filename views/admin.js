@@ -1,10 +1,10 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612101901';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612101901';
-import { slides } from './site.js?v=r2612101901';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612101901';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612101901';
+import { statementsPage } from './settle.js?v=r2612110103';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612110103';
+import { slides } from './site.js?v=r2612110103';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612110103';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612110103';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -68,7 +68,7 @@ function overview(state, me) {
   const chart = exSeries.map((d, i) => ({ ...d, extra: outSeries[i].value }));
   const weekNow = exSeries.slice(7).reduce((s, d) => s + d.value, 0), weekBefore = exSeries.slice(0, 7).reduce((s, d) => s + d.value, 0);
   const colors = { green: '#18563e', blue: '#4f6fbf', peach: '#e08a4c', violet: '#8b62c9' };
-  const byPartner = state.partners.map(p => ({ label: p.name, color: colors[p.color], value: rows.filter(r => r.partner === p.id && r.status === 'complete').reduce((s, r) => s + r.points, 0) }));
+  const byPartner = state.partners.map(p => ({ label: p.name, color: colors[p.color], value: rows.filter(r => r.type === 'exchange' && r.partner === p.id && r.status === 'complete' && !r.reversed).reduce((s, r) => s + r.points, 0) })); // 회수된 교환·회수 기록은 뺀다
   const liability = users.filter(u => u.status !== 'deleted').reduce((s, u) => { const b = balances(state, u.id); return s + b.available + b.reserved; }, 0);
   const openTickets = state.tickets.filter(t => t.status === 'open').length;
   const lowStock = state.products.filter(p => p.active && p.stock < 30);
@@ -137,7 +137,7 @@ function members(state, me, ui) {
       <select data-ui="provider" aria-label="가입 경로"><option value="">전체 가입 경로</option>${['email', 'kakao', 'naver', 'google', 'apple'].map(p => `<option value="${p}" ${ui.provider === p ? 'selected' : ''}>${providerName(p)}</option>`).join('')}</select>
       ${action('CSV', 'csv', 'data-name="회원목록"', 'btn outline sm', 'download')}</div>
     <section class="panel" data-csv>${list.length ? `<div class="table-scroll"><table><thead><tr><th>회원</th><th>가입 경로</th><th>등급</th><th class="numeric">사용 가능</th><th class="numeric">미확정</th><th>계좌</th><th>상태</th><th>가입일</th><th><span class="sr-only">관리</span></th></tr></thead>
-      <tbody>${list.slice(0, limit).map(u => { const b = balances(state, u.id); return `<tr><td><div class="cell-user">${avatar(u, 'sm')}<span><strong>${escape(u.name)}</strong><small>${escape(u.email)}</small></span></div></td><td>${pill(providerName(u.provider), 'p-' + u.provider)}</td><td>${grade(state, u.id).name}</td><td class="numeric">${format(b.available)}</td><td class="numeric">${format(b.unconfirmed + b.confirming)}</td><td>${u.bankRequest ? pill('인증 대기', 'pending') : u.bank?.verified ? pill('인증', 'complete') : pill('미등록')}</td><td>${memberStatus(u)}</td><td>${showDate(u.createdAt)}</td><td>${action('관리', 'member', `data-id="${u.id}"`, 'text-btn')}</td></tr>`; }).join('')}</tbody></table></div>${moreButton(list.length, Math.min(limit, list.length))}` : blank('조건에 맞는 회원이 없습니다.', 'users')}</section>`;
+      <tbody>${list.slice(0, limit).map(u => { const b = balances(state, u.id); return `<tr><td><div class="cell-user">${avatar(u, 'sm')}<span><strong>${escape(u.name)}</strong><small>${escape(shownEmail(u))}</small></span></div></td><td>${pill(providerName(u.provider), 'p-' + u.provider)}</td><td>${grade(state, u.id).name}</td><td class="numeric">${format(b.available)}</td><td class="numeric">${format(b.unconfirmed + b.confirming)}</td><td>${u.bankRequest ? pill('인증 대기', 'pending') : u.bank?.verified ? pill('인증', 'complete') : pill('미등록')}</td><td>${memberStatus(u)}</td><td>${showDate(u.createdAt)}</td><td>${action('관리', 'member', `data-id="${u.id}"`, 'text-btn')}</td></tr>`; }).join('')}</tbody></table></div>${moreButton(list.length, Math.min(limit, list.length))}` : blank('조건에 맞는 회원이 없습니다.', 'users')}</section>`;
 }
 
 export function memberDetail(state, me, id) {
@@ -148,7 +148,7 @@ export function memberDetail(state, me, id) {
   const memos = (state.memos ?? []).filter(m => m.userId === id);
   if (!u) return blank('회원을 찾을 수 없습니다.');
   const deleted = u.status === 'deleted';
-  return `<div class="member-head">${avatar(u, 'profile-avatar')}<div><h3>${escape(u.name)} ${memberStatus(u)}</h3><p class="muted small">${escape(u.email)} · ${escape(u.phone || '연락처 없음')} · ${providerName(u.provider)} 가입 · ${g.name}</p></div></div>
+  return `<div class="member-head">${avatar(u, 'profile-avatar')}<div><h3>${escape(u.name)} ${memberStatus(u)}</h3><p class="muted small">${escape(shownEmail(u))} · ${escape(u.phone || '연락처 없음')} · ${providerName(u.provider)} 가입 · ${g.name}</p></div></div>
     <div class="summary-strip compact"><div><span>사용 가능</span><strong>${format(b.available)} P</strong></div><div><span>출금 가능</span><strong>${format(b.withdrawable)} P</strong>${b.bonus || b.locked ? `<small>혜택 ${format(b.bonus)} · 출금 대기 ${format(b.locked)}</small>` : ''}</div><div><span>충전 잔액</span><strong>${format(b.charged)} P</strong></div><div><span>미확정 · 승인 대기</span><strong>${format(b.unconfirmed)} · ${format(b.confirming)} P</strong></div><div><span>적립 예정</span><strong>${format(b.pending)} P</strong></div><div><span>출금 처리 중</span><strong>${format(b.withdrawalReserved)} P</strong></div><div><span>쿠폰 주문 처리 중</span><strong>${format(b.couponReserved)} P</strong></div></div>
     <div class="form-summary"><div><span>출금 계좌</span><strong>${u.bank ? `${escape(u.bank.bank)} ${maskAccount(u.bank.number)}` : '미등록'}</strong></div><div><span>연결 웹하드</span><strong>${Object.entries(u.links ?? {}).map(([k, link]) => escape(state.partners.find(p => p.id === k)?.name ?? k) + (link.verified ? '' : ' (인증 대기)')).join(', ') || '없음'}</strong></div><div><span>추천 코드</span><strong>${escape(u.referral ?? '—')}</strong></div><div><span>가입일</span><strong>${showDate(u.createdAt)}</strong></div>${deleted ? `<div><span>탈퇴일</span><strong>${showDate(u.deletedAt)}</strong></div>` : ''}</div>
     ${u.bankRequest ? `<div class="notice-bar warn">${icon('bank', 18)}<span><b>계좌 인증 대기</b> ${escape(u.bankRequest.bank)} ${escape(u.bankRequest.masked ?? '••••' + String(u.bankRequest.number ?? '').slice(-4))} · 예금주 <b>${escape(u.bankRequest.holder ?? u.name)}</b>${u.bankRequest.holder && u.bankRequest.holder !== u.name ? ` <small>(승인하면 회원 이름이 이 이름으로 확정됩니다)</small>` : ''} · ${showTime(u.bankRequest.requestedAt)} 요청${u.bankRequest.delayed ? ' · 1원 송금 지연' : ''} · 예금주 명의를 확인한 뒤 승인하세요.</span>${action('명의 확인 후 승인', 'bank-approve', `data-id="${u.id}"`, 'btn primary sm', 'check')}</div>` : ''}
@@ -167,10 +167,10 @@ function partners(state) {
     <div><label for="pc-div">교환 비율 (제휴 P : 1)</label><input id="pc-div" name="divisor" type="number" min="1" max="20" value="2" required></div><div><label for="pc-min">최소 신청 금액</label><input id="pc-min" name="min" type="number" min="1" value="2000" required></div></div>
     <p class="muted small">등록하면 API 키가 발급되고 <b>일시 중지</b> 상태로 시작합니다. 연동 테스트를 마친 뒤 정책 수정에서 운영을 켜세요.</p><button class="btn primary sm" type="submit">등록</button></form></details>
     <div class="card-grid partner-grid two">${state.partners.map(p => {
-    const rows = state.transactions.filter(r => r.partner === p.id);
+    const rows = state.transactions.filter(r => r.type === 'exchange' && r.partner === p.id); // 교환만 (회수 기록은 따로 남으므로 제외)
     const done = rows.filter(r => r.status === 'complete');
     const manager = state.accounts.find(a => a.role === 'partner' && a.partnerId === p.id && a.status === 'active');
-    return `<article class="partner-card admin"><div class="partner-top"><span class="partner-logo ${p.color}">${p.initials}</span>${pill(p.active ? '운영 중' : '일시 중지', p.active ? 'complete' : 'rejected')}</div>
+    return `<article class="partner-card admin"><div class="partner-top"><span class="partner-logo ${p.color}">${escape(p.initials)}</span>${pill(p.active ? '운영 중' : '일시 중지', p.active ? 'complete' : 'rejected')}</div>
       <h3>${escape(p.name)}</h3><p class="muted small">${escape(p.type)} · 담당 ${manager ? escape(manager.name) : '미지정'}</p>${manager ? '' : `<p class="small warn-text">${icon('alert', 14)} 활성 담당자 계정이 없으면 웹하드 서버의 승인·취소 API가 거부됩니다. 운영진 계정에서 담당자를 만들어 주세요.</p>`}
       <dl class="mini-dl"><div><dt>연동 방식</dt><dd>${p.flow === 'pull' ? '교환 신청' : '웹하드 전환'}</dd></div><div><dt>전환 수수료</dt><dd>${feePercent(p)}%</dd></div><div><dt>확정 대기</dt><dd>${(state.confirmations ?? []).filter(c => c.partner === p.id && c.status === 'pending').length}건</dd></div><div><dt>정산 주기</dt><dd>${escape((settleCycles[p.settleCycle ?? 'monthly'] ?? '').split(' (')[0])}</dd></div><div><dt>받을 정산금</dt><dd>${(() => { const r = receivables(state, p.id); return format(r.issued + r.unissued) + '원'; })()}</dd></div><div><dt>신용 한도</dt><dd>${p.creditLimit ? `${format(unsettledFor(state, p.id))} / ${format(p.creditLimit)}원` : '제한 없음'}</dd></div><div><dt>교환 비율</dt><dd>${p.divisor}:1</dd></div><div><dt>최소</dt><dd>${format(p.min)} P</dd></div><div><dt>대기</dt><dd>${rows.filter(r => r.status === 'pending').length}건</dd></div><div><dt>누적 적립</dt><dd>${format(done.filter(r => !r.reversed).reduce((s, r) => s + r.points, 0))} P</dd></div><div><dt>연결 회원</dt><dd>${state.accounts.filter(a => a.links?.[p.id]?.verified).length}명</dd></div><div><dt>승인 시간</dt><dd>${escape(p.approval)}</dd></div><div><dt>일일 한도</dt><dd>${p.dailyLimit ? format(p.dailyLimit) + ' P' : '없음'}</dd></div><div><dt>2차 승인</dt><dd>${p.reviewOver ? format(p.reviewOver) + ' P 초과' : '없음'}</dd></div></dl>
       <div class="partner-actions">${action('정책 수정', 'partner-edit', `data-id="${p.id}"`, 'btn outline sm', 'edit')}</div></article>`;
@@ -200,7 +200,7 @@ function products(state) {
     <div><label for="pr-cost">판매 포인트</label><input id="pr-cost" name="cost" type="number" min="100" required></div><div><label for="pr-supply">공급가(원)</label><input id="pr-supply" name="supplyPrice" type="number" min="0" placeholder="비우면 판매가의 92%"></div><div><label for="pr-stock">재고</label><input id="pr-stock" name="stock" type="number" min="0" value="100" required></div></div>
     <p class="muted small">판매 포인트 − 공급가 = 쿠폰 마진(수익)입니다. 쿠폰 공급사 API를 연동하면 공급 단가를 자동으로 받아오도록 확장합니다.</p><button class="btn primary sm" type="submit">등록</button></form></details>
     <section class="panel" data-csv><div class="panel-head"><h2>상품 ${state.products.length}종</h2>${action('CSV', 'csv', 'data-name="쿠폰상품"', 'btn outline sm', 'download')}</div><div class="table-scroll"><table><thead><tr><th>상품</th><th>분류</th><th class="numeric">판매 포인트</th><th class="numeric">공급가</th><th class="numeric">마진</th><th class="numeric">재고</th><th class="numeric">판매 수</th><th>상태</th><th><span class="sr-only">관리</span></th></tr></thead>
-    <tbody>${state.products.map(p => `<tr><td><div class="cell-user"><span class="thumb">${productVisual(p)}</span><span><strong>${escape(p.name)}</strong><small>${escape(p.brand)}</small></span></div></td><td>${escape(p.category)}</td><td class="numeric">${format(p.cost)}</td><td class="numeric">${format(p.supplyPrice ?? 0)}</td><td class="numeric">${format(p.cost - (p.supplyPrice ?? 0))} (${p.cost ? Math.round((p.cost - (p.supplyPrice ?? 0)) / p.cost * 1000) / 10 : 0}%)</td><td class="numeric ${p.stock < 30 ? 'minus' : ''}">${format(p.stock)}</td><td class="numeric">${state.transactions.filter(r => r.product === p.id).length}</td><td>${pill(p.active ? '판매 중' : '판매 중지', p.active ? 'complete' : 'canceled')}</td><td>${action('수정', 'product-edit', `data-id="${p.id}"`, 'text-btn')}</td></tr>`).join('')}</tbody></table></div></section>`;
+    <tbody>${state.products.map(p => `<tr><td><div class="cell-user"><span class="thumb">${productVisual(p)}</span><span><strong>${escape(p.name)}</strong><small>${escape(p.brand)}</small></span></div></td><td>${escape(p.category)}</td><td class="numeric">${format(p.cost)}</td><td class="numeric">${format(p.supplyPrice ?? 0)}</td><td class="numeric">${format(p.cost - (p.supplyPrice ?? 0))} (${p.cost ? Math.round((p.cost - (p.supplyPrice ?? 0)) / p.cost * 1000) / 10 : 0}%)</td><td class="numeric ${p.stock < 30 ? 'minus' : ''}">${format(p.stock)}</td><td class="numeric">${state.transactions.filter(r => r.type === 'coupon' && r.product === p.id && r.status !== 'canceled').length}</td><td>${pill(p.active ? '판매 중' : '판매 중지', p.active ? 'complete' : 'canceled')}</td><td>${action('수정', 'product-edit', `data-id="${p.id}"`, 'text-btn')}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
 export function productForm(p) {
   return `<form class="stack" data-form="product-edit" data-id="${p.id}"><div class="field-grid"><div><label for="pp-cost">판매 포인트</label><input id="pp-cost" name="cost" type="number" min="100" value="${p.cost}" required></div><div><label for="pp-supply">공급가(원)</label><input id="pp-supply" name="supplyPrice" type="number" min="0" value="${p.supplyPrice ?? ''}"></div><div><label for="pp-stock">재고</label><input id="pp-stock" name="stock" type="number" min="0" value="${p.stock}" required></div></div>
@@ -315,13 +315,14 @@ function payouts(state, me, ui) {
 const marginOf = (state, row) => row.points - (row.supply ?? state.products.find(p => p.id === row.product)?.supplyPrice ?? row.points);
 function report(state) {
   const rows = state.transactions.filter(r => r.status === 'complete');
-  const users = state.accounts.filter(a => a.role === 'user');
+  const everyone = state.accounts.filter(a => a.role === 'user');
+  const users = everyone.filter(a => a.status !== 'deleted'); // 탈퇴 회원의 남은 포인트는 소멸했으므로 보유 포인트·분포에서 뺀다 (운영 개요와 같은 기준)
   const of = type => rows.filter(r => r.type === type);
   const net = r => r.points - (r.fee ?? 0);
   const total = (list, pick = r => r.points) => list.reduce((s, r) => s + pick(r), 0);
   const months = 6;
   const cols = {
-    signup: monthly(users.map(u => ({ date: u.createdAt })), months, () => 1),
+    signup: monthly(everyone.map(u => ({ date: u.createdAt })), months, () => 1),
     exchange: monthly(of('exchange'), months, r => r.points),
     payout: monthly(of('withdrawal'), months, net),
     coupon: monthly(of('coupon'), months, r => r.points),
@@ -427,7 +428,7 @@ export function adminPage(state, me, page, ui, { profilePage, supportPage }) {
     }
     case 'payouts': return payouts(state, me, ui);
     case 'report': return report(state);
-    case 'transactions': return `${activityFilters(ui, ['exchange', 'withdrawal', 'charge', 'coupon', 'attendance', 'reward', 'adjust', 'gift_out', 'gift_in', 'reversal'])}<section class="panel" data-csv>${table(state, applyFilters(state, rows, ui), me, { showUser: true, showUpdate: true })}</section>`;
+    case 'transactions': return `${activityFilters(ui, ['exchange', 'withdrawal', 'charge', 'coupon', 'attendance', 'reward', 'adjust', 'gift_out', 'gift_in', 'reversal'], '거래번호, 회원 이름·이메일, 웹하드 아이디')}<section class="panel" data-csv>${table(state, applyFilters(state, rows, ui), me, { showUser: true, showUpdate: true })}</section>`;
     case 'products': return products(state);
     case 'orders': return orders(state, me);
     case 'statements': return statementsPage(state, me, ui);

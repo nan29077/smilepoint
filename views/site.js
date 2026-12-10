@@ -1,7 +1,7 @@
 import { bonusWhen, business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
 import { current, publicStats } from '../state.js';
-import { legalBody, legalDocs } from './legal.js?v=r2612101901';
-import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=r2612101901';
+import { legalBody, legalDocs } from './legal.js?v=r2612110103';
+import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=r2612110103';
 
 export const slides = [
   { image: 'hero-exchange-v2', mobileImage: 'hero-exchange-mobile-v3', label: '포인트 교환', title: ['흩어진 포인트,', '한곳에 모으세요.'], copy: '여러 웹하드에 쌓인 포인트를 스마일 포인트로 모아\n계좌로 출금하거나 모바일 쿠폰으로 바꿔 보세요.', button: '포인트 교환하기', page: 'exchange' },
@@ -208,6 +208,7 @@ const loginNotices = {
   'social-canceled': '소셜 로그인을 취소했습니다.',
   'social-failed': '소셜 로그인에 실패했습니다. 잠시 뒤 다시 시도하거나 이메일로 로그인해 주세요.',
   'social-blocked': '이용이 제한된 계정입니다. 고객센터로 문의해 주세요.',
+  'social-email-exists': '이 이메일로 가입한 계정이 있습니다. 이메일과 비밀번호로 로그인해 주세요. 비밀번호가 기억나지 않으면 비밀번호 찾기를 이용해 주세요.',
   'social-unavailable': '아직 연결되지 않은 로그인 방식입니다. 다른 방법으로 로그인해 주세요.',
 };
 

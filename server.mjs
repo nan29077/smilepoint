@@ -256,13 +256,22 @@ const securityHeaders = {
 };
 function json(response, status, body, headers = {}) {
   const text = JSON.stringify(body);
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders, ...headers });
+  // 본문이 너무 커서 읽기를 멈춘 요청은 답을 보낸 뒤 연결을 끊는다 (남은 본문을 계속 받지 않는다).
+  const cut = !!response.req?.overflow;
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders, ...(cut ? { Connection: 'close' } : {}), ...headers });
   response.end(text);
+}
+// 본문 크기 제한을 넘으면 더 읽지 않는다. 연결을 바로 끊으면 보낸 쪽이 413 응답을 받지 못하므로, 읽기만 멈추고 응답 뒤에 끊는다.
+function overflow(request, reject) {
+  request.overflow = true;
+  request.removeAllListeners('data');
+  request.pause();
+  reject(new S.AppError('요청이 너무 큽니다.', 413));
 }
 function readBody(request, limit = 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
-    request.on('data', chunk => { size += chunk.length; if (size > limit) { reject(new S.AppError('요청이 너무 큽니다.', 413)); request.destroy(); } else chunks.push(chunk); });
+    request.on('data', chunk => { size += chunk.length; if (size > limit) overflow(request, reject); else chunks.push(chunk); });
     request.on('end', () => {
       if (!chunks.length) return resolve({});
       try {
@@ -338,7 +347,7 @@ setInterval(() => { const now = Date.now(); for (const [key, entry] of pendingSo
 async function handleOAuth(request, response, url) {
   const [, , provider, step] = url.pathname.split('/');
   const config = Object.hasOwn(oauth, provider) && oauth[provider];
-  const redirect = (location, headers = {}) => { response.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...headers }); response.end(); };
+  const redirect = (location, headers = {}) => { response.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...securityHeaders, ...headers }); response.end(); };
   if (!config) return redirect('/#login/social-unavailable');
   const callback = `${publicUrl}/auth/${provider}/callback`;
   // Apple은 결과를 다른 사이트에서 POST로 보내므로 SameSite=None 쿠키여야 state 쿠키가 함께 온다 (https 필수).
@@ -368,11 +377,15 @@ async function handleOAuth(request, response, url) {
       pendingSocial.set(key, { provider, profile, expires: Date.now() + 10 * 60000 });
       return redirect(`/#social/${key}`, { 'Set-Cookie': clear });
     }
+    // 이메일 소유가 확인되지 않았던 계정을 소셜 로그인으로 넘겨받은 경우: 그 계정에 남아 있던 로그인을 모두 끊는다.
+    if (db.session?.revokeOthers) revokeSessions(account.id);
     persist();
     redirect(`/#app/${account.role}/overview`, { 'Set-Cookie': [startSession(account.id), clear] });
   } catch (error) {
     if (!error.quiet) console.error(`[oauth:${provider}]`, error.message);
-    redirect(`/#login/${error.code ?? (error instanceof S.AppError ? 'social-blocked' : 'social-failed')}`, { 'Set-Cookie': clear });
+    // 안내 문구가 있는 코드만 쓴다 (통신 오류의 ECONNRESET 같은 코드가 그대로 주소에 붙으면 로그인 화면에 아무 안내도 나오지 않는다).
+    const notice = ['social-canceled', 'social-email-exists'].includes(error.code) ? error.code : error instanceof S.AppError ? 'social-blocked' : 'social-failed';
+    redirect(`/#login/${notice}`, { 'Set-Cookie': clear });
   }
 }
 
@@ -683,7 +696,7 @@ scheduleMockConfirms();
 function readRaw(request, limit = 64 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
-    request.on('data', chunk => { size += chunk.length; if (size > limit) { reject(new S.AppError('요청이 너무 큽니다.', 413)); request.destroy(); } else chunks.push(chunk); });
+    request.on('data', chunk => { size += chunk.length; if (size > limit) overflow(request, reject); else chunks.push(chunk); });
     request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     request.on('error', reject);
   });
@@ -796,11 +809,12 @@ async function handlePg(request, response, url) {
   try { data = JSON.parse(await readRaw(request, 32 * 1024)); } catch { return json(response, 400, { error: 'invalid_json' }); }
   const paymentKey = String(data?.data?.paymentKey ?? '');
   const orderId = String(data?.data?.orderId ?? '');
-  const row = S.chargeByOrder(db, orderId);
-  if (!row || !paymentKey) return json(response, 200, { ok: true, ignored: true });
+  if (!S.chargeByOrder(db, orderId) || !paymentKey) return json(response, 200, { ok: true, ignored: true });
   try {
     const result = await pg.get(paymentKey);
     if (result.orderId !== orderId) return json(response, 200, { ok: true, ignored: true });
+    const row = S.chargeByOrder(db, orderId); // 조회를 기다린 뒤 원장을 다시 찾는다
+    if (!row) return json(response, 200, { ok: true, ignored: true });
     if (result.state === 'canceled' && row.status === 'complete' && !row.pg?.externalCancel) {
       // PG 관리 화면에서 직접 취소한 결제: 포인트가 남아 있는지 운영팀이 확인해 원장도 취소한다.
       row.pg = { ...(row.pg ?? {}), externalCancel: true };
@@ -884,6 +898,8 @@ function unlinkKakao(kakaoId) {
 // ───────── 서비스 API ─────────
 // 스냅샷의 프로필 사진은 주소로 바꿔 보낸다 (관리자 화면이 모든 회원 사진을 매번 받지 않도록).
 function view(viewer) {
+  // 외부 응답을 기다린 뒤에 부를 수 있으므로, 계정은 항상 지금 데이터에서 다시 찾는다 (정지·탈퇴한 계정에는 공개 데이터만 보낸다).
+  if (viewer) { viewer = S.account(db, viewer.id); if (viewer?.status !== 'active') viewer = null; }
   const snap = S.snapshot(db, viewer, { demo });
   if (viewer?.role === 'admin') snap.serverInfo = health(true);
   snap.accounts = snap.accounts.map(account => account.photo ? { ...account, photo: '', photoUrl: `./api/photo/${account.id}?v=${createHash('sha1').update(account.photo).digest('hex').slice(0, 10)}` } : account);
@@ -952,6 +968,9 @@ function health(full = false) {
   return { ...base, webhooks: webhookDelivery, payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, kakaoUnlink: !!env.KAKAO_ADMIN_KEY, time: new Date().toISOString() };
 }
 const sessionOps = { changePassword: 1, resetPassword: 1, setStaffStatus: 1, setMemberStatus: 1, resetWithToken: 1, deleteAccount: 1 };
+// 로그인한 상태에서 비밀번호·인증 코드를 다시 확인하는 기능: 계정별로 10분에 10번까지만 틀릴 수 있다 (훔친 세션으로 비밀번호·OTP를 맞혀 보는 시도 차단).
+const secretOps = { changePassword: 1, deleteAccount: 1, enableTotp: 1, disableTotp: 1 };
+const codeOps = ['confirmLink', 'confirmBank', 'socialComplete', 'verifyEmail', 'resetWithToken'];
 async function handleApi(request, response, url) {
   const route = /^\/api\/connectors\/(voucher|alimtalk)\/(jobs|result)$/.exec(url.pathname);
   if (route) {
@@ -977,7 +996,7 @@ async function handleApi(request, response, url) {
     }
   }
   if (url.pathname === '/api/health') return json(response, 200, health());
-  const viewer = viewerOf(request);
+  let viewer = viewerOf(request);
   if (url.pathname === '/api/state' && request.method === 'GET') return json(response, 200, { state: view(viewer), server: health(viewer?.role === 'admin') });
   if (url.pathname.startsWith('/api/photo/') && request.method === 'GET') return servePhoto(response, viewer, url.pathname.slice(11));
   if (url.pathname !== '/api/action' || request.method !== 'POST') return json(response, 404, { error: '찾을 수 없는 API입니다.' });
@@ -986,6 +1005,8 @@ async function handleApi(request, response, url) {
   let dupKey = '';
   try {
     const { op, payload: raw = {} } = await readBody(request);
+    // 본문을 기다리는 동안 다른 요청이 계정을 바꿨을 수 있으므로(정지·탈퇴·오류 복구) 요청한 사람을 다시 확인한다.
+    viewer = viewerOf(request);
     const payload = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     const spec = typeof op === 'string' && Object.hasOwn(ops, op) ? ops[op] : null;
     const who = ip(request);
@@ -997,8 +1018,8 @@ async function handleApi(request, response, url) {
     if (op === 'checkResetToken') { if (limited('resetcheck:' + who, 30)) return json(response, 429, { error: '요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요.' }); failed('resetcheck:' + who); }
     if (op === 'requestReset' && limited('reset:' + who, 5, 3600000)) return json(response, 429, { error: '요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요.' });
     if (op === 'requestEmailVerify' && limited('verify:' + who, 5, 3600000)) return json(response, 429, { error: '인증 메일 요청이 너무 많습니다. 1시간 뒤 다시 시도해 주세요.' });
-    if (op === 'verifyEmail' && limited(`code:${who}`, 30)) return json(response, 429, { error: '인증 시도가 너무 많습니다. 10분 뒤 다시 시도해 주세요.' });
-    if (['confirmLink', 'confirmBank', 'socialComplete'].includes(op) && limited(`code:${who}`, 30)) return json(response, 429, { error: '인증 시도가 너무 많습니다. 10분 뒤 다시 시도해 주세요.' });
+    if (codeOps.includes(op) && limited(`code:${who}`, 30)) return json(response, 429, { error: '인증 시도가 너무 많습니다. 10분 뒤 다시 시도해 주세요.' });
+    if (viewer && secretOps[op] && limited(`secret:${viewer.id}`, 10)) return json(response, 429, { error: '확인에 여러 번 실패했습니다. 10분 뒤 다시 시도해 주세요.' });
     if (viewer && duplicateGuarded.has(op)) {
       const key = `${viewer.id}:${op}:${createHash('sha1').update(JSON.stringify(payload)).digest('hex')}`;
       if (Date.now() - (recent.get(key) ?? 0) < 3000) return json(response, 409, { error: '같은 요청이 방금 처리되었습니다. 결과를 확인해 주세요.' });
@@ -1019,12 +1040,18 @@ async function handleApi(request, response, url) {
     try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive, couponSkus: connectors.skus, emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg }); }
     catch (error) {
       if (op === 'login') for (const key of loginKeys) failed(key, key.startsWith('login-email') ? 15 * 60000 : 10 * 60000);
-      if (['confirmLink', 'confirmBank', 'socialComplete'].includes(op)) failed(`code:${who}`);
+      if (codeOps.includes(op)) failed(`code:${who}`);
+      if (viewer && secretOps[op]) failed(`secret:${viewer.id}`);
       throw error;
     }
+    if (viewer && secretOps[op]) attempts.delete(`secret:${viewer.id}`);
     const headers = {};
     let next = viewer;
+    // 화면에 돌려줄 계정은 처리 후의 최신 데이터에서 다시 찾는다.
+    if (viewer) next = S.account(db, viewer.id) ?? null;
     if (spec?.auth && db.session?.accountId) {
+      // 이메일 소유가 확인되지 않았던 계정을 소셜 로그인으로 넘겨받은 경우: 그 계정에 남아 있던 로그인을 모두 끊는다.
+      if (db.session.revokeOthers) revokeSessions(db.session.accountId);
       headers['Set-Cookie'] = startSession(db.session.accountId, payload.remember !== false);
       next = S.account(db, db.session.accountId);
       attempts.delete(loginKeys[0]);
@@ -1068,7 +1095,8 @@ async function handleApi(request, response, url) {
     }
     if (op === 'requestReset') {
       const link = result ? `${publicUrl}/#reset/${result.token}` : '';
-      if (result) await deliverResetMail(result.account, link);
+      // 메일 발송은 기다리지 않는다: 가입된 이메일일 때만 응답이 늦어지면 응답 시간으로 가입 여부를 알 수 있다.
+      if (result) deliverResetMail(result.account, link).catch(error => console.error('[mail] 재설정 메일 처리 오류:', error.message));
       result = { sent: true, ...(demo && link ? { link } : {}) };
     }
     if (op === 'requestEmailVerify' && viewer) {
@@ -1084,7 +1112,7 @@ async function handleApi(request, response, url) {
     if (db.mailQueue?.length) setImmediate(deliverMails);
     schedulePayouts();
     scheduleMockConfirms();
-    const plain = typeof result === 'string' && ['resetPassword', 'regenerateKey'].includes(op) ? result : ['requestReset', 'requestEmailVerify'].includes(op) ? result : clean(result);
+    const plain = typeof result === 'string' && ['resetPassword', 'regenerateKey'].includes(op) ? result : ['requestReset', 'requestEmailVerify'].includes(op) ? result : clean(result, (next ?? viewer)?.role);
     return json(response, 200, { result: plain, state: view(next) }, headers);
   } catch (error) {
     if (dupKey) recent.delete(dupKey);
@@ -1148,6 +1176,8 @@ function compressed(file, info, encoding) {
 }
 
 const server = createServer(async (request, response) => {
+  // 본문이 너무 커서 읽기를 멈춘 요청은 응답을 보낸 뒤 연결을 끊는다.
+  response.on('finish', () => { if (request.overflow) request.destroy(); });
   let url, path;
   try { url = new URL(request.url, 'http://localhost'); path = decodeURIComponent(url.pathname); } catch { response.writeHead(400).end(); return; }
   try {

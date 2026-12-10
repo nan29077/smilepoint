@@ -228,9 +228,13 @@ function startSession(state, target, method) {
   return target;
 }
 
+let decoy = null;
+const decoyHash = () => { if (!decoy || decoy.by !== security.hash) decoy = { by: security.hash, value: security.hash('decoy:' + security.token()) }; return decoy.value; };
 export function login(state, email, password, otp = '') {
   const target = byEmail(state, email);
-  if (!target || !security.verify(String(password ?? ''), target.password)) fail('이메일 또는 비밀번호가 일치하지 않습니다.', 401);
+  // 없는 이메일(또는 비밀번호가 없는 소셜 계정)이어도 같은 계산을 한 번 한다 — 응답 시간 차이로 가입 여부를 알아낼 수 없게 한다.
+  if (!target?.password) { security.verify(String(password ?? ''), decoyHash()); fail('이메일 또는 비밀번호가 일치하지 않습니다.', 401); }
+  if (!security.verify(String(password ?? ''), target.password)) fail('이메일 또는 비밀번호가 일치하지 않습니다.', 401);
   // 2단계 인증(OTP)을 켠 계정은 인증 앱의 6자리 코드까지 확인한다.
   if (target.totp?.enabled) {
     if (!String(otp ?? '').trim()) fail('인증 앱의 6자리 코드를 입력해 주세요.', 401, { need: 'otp' });
@@ -298,6 +302,31 @@ export function socialLogin(state, provider, profile = null, now = new Date(), c
   const sameEmail = email ? byEmail(state, email) : null;
   // 인증된 이메일일 때만 기존 계정에 연결한다. (미인증 이메일로 남의 계정에 들어가는 것을 막음)
   if (sameEmail && profile?.emailVerified && sameEmail.role === 'user') {
+    // 기존 계정이 이메일 소유를 확인하지 않은 계정이면, 누군가 이 이메일로 먼저 가입해 비밀번호를 걸어 둔 것일 수 있다.
+    // (그대로 연결하면 그 사람이 알고 있는 비밀번호로 계속 로그인할 수 있다 — 계정 선점 공격)
+    if (!emailVerified(sameEmail)) {
+      // 거래·계좌·웹하드 연결이 있는 계정은 넘겨주지 않고, 이메일 로그인(비밀번호 찾기)으로 본인 확인을 거치게 한다.
+      const used = !!sameEmail.bank || !!sameEmail.bankRequest || Object.keys(sameEmail.links ?? {}).length > 0
+        || state.transactions.some(row => row.userId === sameEmail.id && !row.hold);
+      if (used || sameEmail.status !== 'active') fail('이 이메일로 가입한 계정이 있습니다. 이메일과 비밀번호로 로그인해 주세요. 비밀번호가 기억나지 않으면 비밀번호 찾기를 이용해 주세요.', 409, { code: 'social-email-exists' });
+      // 아직 쓰지 않은 계정은 소셜 로그인 제공자가 확인한 이메일 주인에게 넘긴다: 기존 비밀번호를 없애고 다른 기기의 로그인을 끊는다.
+      sameEmail.password = '';
+      Object.assign(sameEmail, { emailVerified: true, emailVerifiedAt: now.toISOString(), emailVerifiedBy: provider });
+      // 먼저 가입한 사람이 넣어 둔 이름·연락처·추천인도 지운다 (추천인 보너스를 노린 선점 방지).
+      const realName = String(profile.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 20);
+      Object.assign(sameEmail, { name: realName.length >= 2 ? realName : names[provider], phone: '', notify: { email: true, sms: false, marketing: false } });
+      if (sameEmail.referredBy) {
+        delete sameEmail.referredBy; delete sameEmail.referralPaid;
+        for (const row of state.transactions) if (row.userId === sameEmail.id && row.hold && row.status === 'pending' && row.memo === '추천인 코드 입력 보너스') row.status = 'canceled';
+      }
+      state.verifies = (state.verifies ?? []).filter(item => item.accountId !== sameEmail.id);
+      state.resets = (state.resets ?? []).filter(item => item.accountId !== sameEmail.id);
+      sameEmail.social = { ...(sameEmail.social ?? {}), [provider]: socialId };
+      log(state, sameEmail.id, '소셜 계정 연결', sameEmail.id, `${provider} 인증 이메일로 미인증 이메일 가입 계정을 넘겨받음 · 기존 비밀번호 폐기`);
+      const taken = startSession(state, sameEmail, provider);
+      state.session.revokeOthers = true; // 서버가 이 계정의 기존 로그인을 모두 끊는다
+      return taken;
+    }
     sameEmail.social = { ...(sameEmail.social ?? {}), [provider]: socialId };
     return startSession(state, sameEmail, provider);
   }
@@ -444,8 +473,16 @@ export function queueTransactionAlert(state, row, event) {
   if (member?.notify?.alimtalk === true && mobileNumber(member.phone))
     row.alert = { event, status: 'queued', date: new Date().toISOString() };
 }
+export const NOTIFY_KEEP = 200;
 export function notify(state, to, text, link = '', date = new Date().toISOString()) {
-  state.notifications.unshift({ id: 'N-' + (state.notifications.length + 1) + '-' + Date.parse(date).toString(36), to, text, link, date, read: false });
+  state.notifications.unshift({ id: 'N-' + (state.notifSeq = (state.notifSeq ?? state.notifications.length) + 1) + '-' + Date.parse(date).toString(36), to, text, link, date, read: false });
+  // 받는 사람(회원·제휴사·운영팀)별로 최근 NOTIFY_KEEP건만 보관한다. 오래된 알림부터 지운다.
+  let kept = 0;
+  for (const item of state.notifications) if (item.to === to) kept++;
+  if (kept > NOTIFY_KEEP) {
+    let seen = 0;
+    state.notifications = state.notifications.filter(item => item.to !== to || ++seen <= NOTIFY_KEEP);
+  }
   queueMail(state, to, text, link, date);
 }
 // 이메일 알림 대기열: 회원이 이메일 알림을 켜 두었으면 서버(server.mjs)가 메일 발송 서비스(MAIL_WEBHOOK_URL)로 보낸다.
@@ -857,7 +894,9 @@ export function cancelCharge(state, adminId, id, reason, { quiet = false } = {})
   if (row.status !== 'complete') fail('완료된 충전만 취소할 수 있습니다.');
   reason = clip(reason, 100);
   if (!reason) fail('취소 사유를 입력해 주세요.');
-  if (balances(state, row.userId).charged < row.points) fail('이미 사용한 충전 포인트가 있어 전액 취소할 수 없습니다.');
+  const chargeBal = balances(state, row.userId);
+  if (chargeBal.charged < row.points) fail('이미 사용한 충전 포인트가 있어 전액 취소할 수 없습니다.');
+  if (chargeBal.available < row.points) fail(`회원의 사용 가능 포인트(${chargeBal.available.toLocaleString('ko-KR')} P)가 충전 금액보다 적어 취소하면 잔액이 마이너스가 됩니다. 잔액을 확인한 뒤 처리해 주세요.`);
   Object.assign(row, { status: 'canceled', updated: new Date().toISOString(), handler: adminId, reason });
   if (!quiet) chargeCancelNotice(state, row.id);
   log(state, adminId, '충전 취소', row.id, `${account(state, row.userId)?.name ?? ''} · ${row.points.toLocaleString('ko-KR')} P · ${reason}`);
@@ -1412,13 +1451,15 @@ export function gift(state, userId, email, amount, message = '') {
   const sender = user(state, userId);
   const receiver = byEmail(state, email);
   amount = int(amount);
-  // 받는 분이 없거나 받을 수 없는 계정이면 같은 문구로 안내한다 (가입 여부 노출 방지).
-  if (!receiver || receiver.role !== 'user' || receiver.status !== 'active' || receiver.id === userId) fail('선물할 수 없는 이메일입니다. 받는 분의 가입 이메일을 확인해 주세요.');
+  // 보내는 쪽 조건(교환 이력·금액·한도)을 먼저 확인하고, 받는 분 확인은 맨 마지막에 한다.
+  // (받는 분부터 확인하면 금액 오류 문구가 달라져, 포인트를 쓰지 않고도 이메일 가입 여부를 알아낼 수 있다)
   if (!state.transactions.some(row => row.userId === userId && row.type === 'exchange' && row.status === 'complete')) fail('포인트 교환을 1회 이상 완료(확정)한 뒤 선물할 수 있습니다.');
-  if (!(amount >= state.settings.giftMinimum) || amount > balances(state, userId).available) fail(`선물은 ${state.settings.giftMinimum.toLocaleString('ko-KR')} P 이상, 사용 가능 포인트 이내로 보낼 수 있습니다.`);
   const giftBal = balances(state, userId);
+  if (!(amount >= state.settings.giftMinimum) || amount > giftBal.available) fail(`선물은 ${state.settings.giftMinimum.toLocaleString('ko-KR')} P 이상, 사용 가능 포인트 이내로 보낼 수 있습니다.`);
   if (amount > giftBal.withdrawable) fail(cashoutBlockReason(giftBal, '선물'));
   if (giftedToday(state, userId) + amount > (state.settings.dailyGiftLimit ?? 100000)) fail('오늘 선물 한도를 넘었습니다.');
+  // 받는 분이 없거나 받을 수 없는 계정이면 같은 문구로 안내한다 (가입 여부 노출 방지).
+  if (!receiver || receiver.role !== 'user' || receiver.status !== 'active' || receiver.id === userId) fail('선물할 수 없는 이메일입니다. 받는 분의 가입 이메일을 확인해 주세요.');
   const memo = String(message).trim().slice(0, 40);
   const row = record(state, { userId, type: 'gift_out', points: amount, status: 'complete', counterpart: receiver.id, memo });
   record(state, { userId: receiver.id, type: 'gift_in', points: amount, status: 'complete', counterpart: userId, memo });
@@ -1536,6 +1577,7 @@ export function adjust(state, adminId, userId, amount, reason) {
   if (!amount || Math.abs(amount) > 1000000) fail('조정 포인트는 0이 아닌 ±1,000,000 이내로 입력해 주세요.');
   if (!String(reason ?? '').trim()) fail('조정 사유를 입력해 주세요.');
   if (account(state, userId)?.role !== 'user') fail('회원을 찾을 수 없습니다.');
+  if (account(state, userId).status === 'deleted') fail('탈퇴한 회원의 포인트는 조정할 수 없습니다.');
   if (amount < 0 && balances(state, userId).available + amount < 0) fail('차감 후 잔액이 0보다 작아집니다.');
   const row = record(state, { userId, type: 'adjust', points: amount, status: 'complete', memo: String(reason).trim().slice(0, 60), handler: adminId });
   notify(state, userId, `관리자 포인트 ${amount > 0 ? '지급' : '차감'}: ${Math.abs(amount).toLocaleString('ko-KR')} P (${row.memo})`, 'app/user/activity');
@@ -1853,6 +1895,17 @@ export function privateAccount(a, { maskBank = false } = {}) {
   return out;
 }
 const hideCode = row => row.type === 'coupon' && row.coupon && !row.coupon.revealed ? { ...row, coupon: { ...row.coupon, code: '' } } : row;
+// 회원에게 보내는 거래에서는 운영 내부 정보를 뺀다: 쿠폰 공급가(마진), 처리한 운영진 번호, 지급대행사·PG 거래번호와 오류 문구, 공급사 상품 코드, 알림톡 대기 상태.
+// 화면에 필요한 것만 남긴다 — 자동 승인 여부, 이체 단계·입금 시각, 결제 승인 확인 중 여부, 쿠폰 발행·취소 진행 상태.
+export function memberRow(row) {
+  if (!row || typeof row !== 'object' || !row.type) return row;
+  const { supply, alert, handler, payout, pg, fulfillment, ...rest } = hideCode(row);
+  if (handler === 'auto') rest.handler = 'auto';
+  if (payout) rest.payout = { status: payout.status, ...(payout.method ? { method: payout.method } : {}), ...(payout.paidAt ? { paidAt: payout.paidAt } : {}) };
+  if (pg) rest.pg = pg.paymentKey ? { paymentKey: 'set' } : {};
+  if (fulfillment) rest.fulfillment = { operation: fulfillment.operation, ...(fulfillment.review ? { review: fulfillment.review } : {}), results: { ...(fulfillment.results?.cancel ? { cancel: fulfillment.results.cancel } : {}) } };
+  return rest;
+}
 const hideHookCode = hook => hook.data?.code ? { ...hook, data: { ...hook.data, code: '••••••' } } : hook;
 
 // 로그인하지 않은 방문자에게 보내는 운영 설정 (메인·이용 안내·FAQ에 쓰는 값만)
@@ -1903,7 +1956,7 @@ export function snapshot(state, viewer, options = {}) {
   }
   const rows = state.transactions.filter(row => row.userId === viewer.id);
   const others = new Set(rows.map(row => row.counterpart).filter(Boolean));
-  return { ...base, accounts: [privateAccount(viewer), ...state.accounts.filter(a => others.has(a.id)).map(brief)], transactions: rows.map(hideCode),
+  return { ...base, accounts: [privateAccount(viewer), ...state.accounts.filter(a => others.has(a.id)).map(brief)], transactions: rows.map(memberRow),
     tickets: state.tickets.filter(item => item.userId === viewer.id), notifications: mine, confirmations: (state.confirmations ?? []).filter(item => item.userId === viewer.id).map(({ review, ...item }) => item), attendance: { [viewer.id]: state.attendance[viewer.id] ?? [] },
     available: Object.fromEntries(Object.keys(viewer.links ?? {}).map(id => [id, partnerAvailable(state, viewer.id, id)])) };
 }

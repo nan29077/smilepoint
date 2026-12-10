@@ -1,5 +1,7 @@
 import { animals, categories, config, escape, format, icon, providers } from '../catalog.js';
-import { account, chargeMethods, direction, payoutLabels, percent, statuses, types } from '../state.js';
+import { account, chargeMethods, direction, isPlaceholderEmail, payoutLabels, percent, statuses, types } from '../state.js';
+// 화면에 보여 줄 이메일: 이메일 제공 없이 소셜로 가입한 회원의 내부용 임시 주소와 탈퇴 회원의 익명화 주소는 그대로 보여 주지 않는다.
+export const shownEmail = profile => isPlaceholderEmail(profile?.email) ? '이메일 미제공 (소셜 로그인)' : /@deleted\.invalid$/.test(profile?.email ?? '') ? '—' : (profile?.email ?? '');
 
 export const money = value => `${format(value)} <small>${config.point}</small>`;
 export const showDate = value => new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium' }).format(new Date(value));

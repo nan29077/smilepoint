@@ -1,8 +1,8 @@
 import { escape, format, icon } from '../catalog.js';
-import { account, feePercent, kstDay, linkRequests, monthly, series, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612101901';
-import { statementsPage } from './settle.js?v=r2612101901';
-import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612101901';
+import { account, feePercent, kstDay, linkRequests, monthly, series, settleCycles, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612110103';
+import { statementsPage } from './settle.js?v=r2612110103';
+import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612110103';
 
 export const partnerMenu = [
   ['업무', [['overview', 'home', '자사 개요'], ['confirms', 'check', '포인트 확정 요청'], ['requests', 'exchange', '회원 연결·교환'], ['activity', 'file', '거래 내역'], ['members', 'users', '회원 현황']]],
@@ -58,7 +58,7 @@ function overview(state, me, partner) {
     </div>
     <div class="dash-grid two-one">
       ${panel('최근 14일 교환 신청액', barChart(daily, { tone: 'blue' }))}
-      ${panel('처리 현황', donut([{ label: '완료', value: count('complete'), color: '#18563e' }, { label: '대기', value: count('pending'), color: '#f0a43a' }, { label: '반려', value: count('rejected'), color: '#d65a5a' }, { label: '취소', value: count('canceled'), color: '#a9b6af' }], `<strong>${rows.length}</strong><small>전체 건</small>`))}
+      ${panel('처리 현황', donut([{ label: '확정 완료', value: count('complete'), color: '#18563e' }, { label: '승인 대기', value: count('confirming') + count('pending'), color: '#f0a43a' }, { label: '미확정', value: count('held'), color: '#6f86d6' }, { label: '반려', value: count('rejected'), color: '#d65a5a' }, { label: '취소', value: count('canceled'), color: '#a9b6af' }], `<strong>${rows.length}</strong><small>전체 건</small>`))}
     </div>
     <div class="dash-grid two-one">
       ${panel('사용 승인 대기', confirmationTable(state, asks.slice(0, 6), { actions: true }), button('전체 보기', '#app/partner/confirms', 'text-btn', 'chevron'))}
@@ -152,7 +152,7 @@ function integration(state, me, partner, ui) {
 
 function policy(state, partner) {
   return `<div class="dash-grid two-one"><section class="panel"><div class="panel-head"><h2>${escape(partner.name)} 교환 정책</h2>${pill(partner.active ? '운영 중' : '일시 중지', partner.active ? 'complete' : 'rejected')}</div>
-    <div class="form-summary"><div><span>연동 방식</span><strong>${partner.flow === 'pull' ? '스마일 포인트에서 교환 신청 → 웹하드 승인' : '웹하드에서 전환 → 회원 확정 → 웹하드 사용 승인'}</strong></div><div><span>전환 수수료</span><strong>${feePercent(partner)}% (웹하드에서 차감 후 전송)</strong></div><div><span>교환 비율</span><strong>${partner.divisor} P → 1 스마일 P</strong></div><div><span>최소 신청 금액</span><strong>${format(partner.min)} P</strong></div><div><span>교환 대상</span><strong>${escape(partner.type)}</strong></div><div><span>안내 승인 시간</span><strong>${escape(partner.approval)}</strong></div><div><span>일일 승인 한도</span><strong>${partner.dailyLimit ? format(partner.dailyLimit) + ' 스마일 P' : '제한 없음'}</strong></div><div><span>2차 승인 기준</span><strong>${partner.reviewOver ? format(partner.reviewOver) + ' 스마일 P 초과' : '없음'}</strong></div><div><span>신용 한도 (미입금 정산금)</span><strong>${partner.creditLimit ? `${format(unsettledFor(state, partner.id))} / ${format(partner.creditLimit)}원` : '제한 없음'}</strong></div><div><span>정산 기준</span><strong>사용 승인된 스마일 1 P = 1원 · 정산 주기는 계약에 따름</strong></div></div>
+    <div class="form-summary"><div><span>연동 방식</span><strong>${partner.flow === 'pull' ? '스마일 포인트에서 교환 신청 → 웹하드 승인' : '웹하드에서 전환 → 회원 확정 → 웹하드 사용 승인'}</strong></div><div><span>전환 수수료</span><strong>${feePercent(partner)}% (웹하드에서 차감 후 전송)</strong></div><div><span>교환 비율</span><strong>${partner.divisor} P → 1 스마일 P</strong></div><div><span>최소 신청 금액</span><strong>${format(partner.min)} P</strong></div><div><span>교환 대상</span><strong>${escape(partner.type)}</strong></div><div><span>안내 승인 시간</span><strong>${escape(partner.approval)}</strong></div><div><span>일일 승인 한도</span><strong>${partner.dailyLimit ? format(partner.dailyLimit) + ' 스마일 P' : '제한 없음'}</strong></div><div><span>2차 승인 기준</span><strong>${partner.reviewOver ? format(partner.reviewOver) + ' 스마일 P 초과' : '없음'}</strong></div><div><span>신용 한도 (미입금 정산금)</span><strong>${partner.creditLimit ? `${format(unsettledFor(state, partner.id))} / ${format(partner.creditLimit)}원` : '제한 없음'}</strong></div><div><span>정산 기준</span><strong>사용 승인된 스마일 1 P = 1원</strong></div><div><span>정산 주기 · 입금 기한</span><strong>${escape(settleCycles[partner.settleCycle ?? 'monthly'] ?? '월 1회')} · 기간 종료 후 ${partner.settleDue ?? 10}일</strong></div></div>
     <p class="muted small">고액이거나 하루 승인 합계가 한도를 넘는 교환·포인트 확정, 미입금 정산금이 신용 한도를 넘는 승인은 스마일 포인트 운영팀의 2차 승인 후 적립됩니다. 정산금이 입금되면 신용 한도가 다시 늘어납니다.</p>
     <p class="muted small">정책 변경은 계약 조건에 따라 최고 관리자가 반영합니다. 변경이 필요하면 운영팀(partner@smilepoint.kr)에 요청해 주세요.</p></section>
     <section class="panel"><h2>교환 예시</h2><ul class="fee-list">${[10000, 50000, 100000].map(v => `<li><span>${format(v)} P 교환</span><b>${format(Math.floor(v / partner.divisor))} 스마일 P</b></li>`).join('')}</ul></section></div>`;
@@ -241,7 +241,7 @@ export function partnerPage(state, me, page, ui, profilePage) {
     case 'confirms': return confirmsPage(state, me, partner, ui);
     case 'statements': return statementsPage(state, me, ui);
     case 'requests': return `${linkPanel(state, me.partnerId)}${pendingQueue(state, me, rows)}${panel('처리 내역', table(state, rows.filter(row => row.status !== 'pending'), me, { showUser: true, showUpdate: true }))}`;
-    case 'activity': return `${activityFilters(ui, ['exchange'])}<section class="panel" data-csv>${table(state, applyFilters(state, rows, ui), me, { showUser: true, showUpdate: true })}</section>`;
+    case 'activity': return `${activityFilters(ui, ['exchange'], '거래번호, 웹하드 아이디·거래번호')}<section class="panel" data-csv>${table(state, applyFilters(state, rows, ui), me, { showUser: true, showUpdate: true })}</section>`;
     case 'members': return membersPage(state, me, ui);
     case 'report': return reportPage(state, me, partner);
     case 'settlement': return `<div class="tabs">${[7, 14, 30].map(d => `<button type="button" class="tab ${(Number(ui.days) || 14) === d ? 'active' : ''}" data-action="ui" data-key="days" data-value="${d}">최근 ${d}일</button>`).join('')}</div>${settlementTable(state, [partner], Number(ui.days) || 14, { canConfirm: true })}`;

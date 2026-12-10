@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612101901';
-import { statementDetail } from './views/settle.js?v=r2612101901';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612101901';
-import { legalBody } from './views/legal.js?v=r2612101901';
-import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612101901';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612101901';
-import { notificationList, shopLocked } from './views/user.js?v=r2612101901';
+import { memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612110103';
+import { statementDetail } from './views/settle.js?v=r2612110103';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612110103';
+import { legalBody } from './views/legal.js?v=r2612110103';
+import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612110103';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612110103';
+import { notificationList, shopLocked } from './views/user.js?v=r2612110103';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -27,6 +27,7 @@ let slideTimer;
 let route;
 let toastTimer;
 let ui = {};
+let nextUi = null; // 다른 메뉴로 옮겨 가면서 넘겨줄 검색·필터 (예: 회원 상세 → 전체 거래에서 그 회원만 보기)
 let nextAfterLogin = '';
 
 const me = () => S.current(state);
@@ -171,7 +172,7 @@ function render(keepScroll = false) {
     if (viewer.role !== route.role) { location.replace(`#app/${viewer.role}/overview`); return; }
   }
   if ((route.view === 'login' || route.view === 'signup') && viewer) { location.replace(`#app/${viewer.role}/overview`); return; }
-  if (previous && (previous.view !== route.view || previous.page !== route.page)) ui = {};
+  if (previous && (previous.view !== route.view || previous.page !== route.page)) { ui = nextUi ?? {}; nextUi = null; }
   if (route.view === 'dashboard' && route.role === 'user' && route.page === 'support' && state.tickets.some(t => t.userId === viewer.id && t.status === 'answered' && !t.seen)) {
     act('seenTickets').then(() => render(true)).catch(() => {});
   }
@@ -524,14 +525,21 @@ async function onAction(event) {
     case 'statement-ack': await act('ackStatement', { id }); refresh('정산서를 확인했습니다. 스마일 포인트 운영팀에 알렸어요.'); break;
     case 'statement-dispute': dialog('정산서 이의 제기', `<form class="stack" data-form="statement-dispute" data-id="${escape(id)}"><p class="muted">금액이나 건수가 자사 장부와 다르면 내용을 적어 주세요. 운영팀이 확인 후 연락드립니다.</p><label for="sd-msg">이의 내용</label><textarea id="sd-msg" name="message" required maxlength="300" rows="4" placeholder="예: 자사 집계 41,500원, 11/12 GF-1001 건 누락 확인 요청"></textarea><button class="btn primary" type="submit">이의 제기</button></form>`, 'narrow'); break;
     case 'memo-delete': await act('deleteMemo', { id }); render(true); dialog('회원 상세', memberDetail(state, me(), trigger.dataset.key), 'wide'); notify('메모를 삭제했습니다.'); break;
-    case 'member-tx': { const u = state.accounts.find(a => a.id === id); modal.close(); ui = { q: u?.email ?? '' }; go('#app/admin/transactions'); break; }
+    case 'member-tx': {
+      // 전체 거래 화면에서 이 회원의 거래만 보여 준다 (이메일은 회원마다 하나뿐이라 다른 회원과 섞이지 않는다)
+      const u = state.accounts.find(a => a.id === id);
+      const filter = { q: u?.email ?? '' };
+      if (modal.open) modal.close();
+      if (route?.view === 'dashboard' && route.page === 'transactions') { ui = filter; render(); } else { nextUi = filter; go('#app/admin/transactions'); }
+      break;
+    }
     case 'confirm-approve': { const r = await act('approveConfirm', { id }); refresh(r?.status === 'approved' ? '확정 요청을 승인했습니다. 회원의 사용 가능 포인트로 반영되었어요.' : `고액·한도 기준(${r?.review ?? ''})에 걸려 운영팀 2차 승인 후 반영됩니다.`); break; }
     case 'confirm-reject':
       dialog('확정 요청 거절', `<form class="stack" data-form="confirm-reject" data-id="${escape(id)}"><p class="muted">거절하면 포인트가 회원의 미확정 포인트로 돌아갑니다.</p><label for="cr-reason">거절 사유</label><input id="cr-reason" name="reason" required maxlength="100" placeholder="회원에게 안내되는 사유입니다"><button class="btn danger" type="submit">거절하기</button></form>`, 'narrow');
       break;
     case 'transfer-cancel': await act('cancelTransfer', { transferId: id, partnerId: key, reason: document.getElementById('cancel-reason')?.value ?? '' }); refresh('미확정 포인트 전환을 취소했습니다. 회원에게 알림을 보냈어요.'); break;
     case 'charge-close': await act('closeCharge', { id }); refresh('결제 대기를 닫았습니다.'); break;
-    case 'charge-cancel': await act('cancelCharge', { id, reason: document.getElementById('charge-reason')?.value ?? '' }); refresh('충전을 취소했습니다. PG 결제 취소도 진행해 주세요.'); break;
+    case 'charge-cancel': await act('cancelCharge', { id, reason: document.getElementById('charge-reason')?.value ?? '' }); { const pgDone = state.transactions.find(row => row.id === id)?.pg?.cancel?.status === 'done'; refresh(pgDone ? '충전을 취소하고 카드 결제도 함께 취소했습니다.' : '충전을 취소했습니다. 카드로 결제한 충전이면 PG 관리 화면에서 결제 취소도 진행해 주세요.'); } break;
     case 'link': linkDialog(id); break;
     case 'unlink':
       dialog('연결 해제', `<p>${escape(state.partners.find(p => p.id === id)?.name ?? '웹하드')} 연결을 해제할까요? 다시 연결하면 잔액을 새로 불러옵니다.</p><div class="dialog-actions"><button class="btn danger" type="button" data-action="unlink-confirm" data-id="${id}">해제</button><button class="btn outline" type="button" data-action="close">취소</button></div>`, 'narrow');
@@ -637,7 +645,7 @@ async function onAction(event) {
     case 'barcode': {
       const row = state.transactions.find(item => item.id === id);
       if (!row?.coupon?.code) break;
-      dialog(escape(state.products.find(p => p.id === row.product)?.name ?? '쿠폰'), `<div class="barcode-large">${row.fulfillment ? '' : barcode(row.coupon.code)}<code>${row.coupon.code.replace(/(\d{4})(?=\d)/g, '$1 ')}</code></div><p class="muted small center">쿠폰 사용처에서 번호를 확인해 주세요. 유효기간 ~ ${showDate(row.coupon.expires)}</p>`, 'narrow');
+      dialog(escape(state.products.find(p => p.id === row.product)?.name ?? '쿠폰'), `<div class="barcode-large">${row.fulfillment ? '' : barcode(row.coupon.code)}<code>${escape(row.coupon.code).replace(/(\d{4})(?=\d)/g, '$1 ')}</code></div><p class="muted small center">쿠폰 사용처에서 번호를 확인해 주세요. 유효기간 ~ ${showDate(row.coupon.expires)}</p>`, 'narrow');
       break;
     }
     case 'notifications':
@@ -867,8 +875,8 @@ async function submitForm(form, kind) {
       case 'ticket': await act('openTicket', data); refresh('문의를 등록했습니다. 답변이 등록되면 알려 드릴게요.'); break;
       case 'reply': await act('replyTicket', { id: form.dataset.id, reply: data.reply }); refresh('답변을 등록했습니다.'); break;
       case 'profile': await act('updateProfile', { name: data.name, phone: data.phone }); refresh('프로필을 저장했습니다.'); break;
-      case 'notify': await act('updateProfile', { notify: { email: checked('email'), sms: checked('sms'), alimtalk: checked('alimtalk'), marketing: checked('marketing') } }); notify('알림 설정을 저장했습니다.'); break;
-      case 'password': await act('changePassword', { before: data.before, after: data.after }); form.reset(); notify('비밀번호를 변경했습니다.'); break;
+      case 'notify': await act('updateProfile', { notify: { email: checked('email'), sms: checked('sms'), alimtalk: checked('alimtalk'), marketing: checked('marketing') } }); dirty = false; notify('알림 설정을 저장했습니다.'); break;
+      case 'password': await act('changePassword', { before: data.before, after: data.after }); form.reset(); dirty = false; notify('비밀번호를 변경했습니다.'); break;
       case 'adjust': await act('adjust', { userId: form.dataset.id, amount, reason: data.reason }); refresh('포인트를 조정했습니다.'); break;
       case 'partner': await act('updatePartner', { partnerId: form.dataset.id, divisor: Number(data.divisor), min: Number(data.min), dailyLimit: Number(data.dailyLimit), reviewOver: Number(data.reviewOver), creditLimit: Number(data.creditLimit ?? 0), ip: data.ip ?? '', active: checked('active'), signedRequests: checked('signedRequests'), flow: data.flow, settleCycle: data.settleCycle, settleDue: data.settleDue, ...(form.elements.demoAutoApprove ? { demoAutoApprove: checked('demoAutoApprove') } : {}) }); refresh('제휴사 정책을 저장했습니다.'); break;
       case 'product-edit': await act('updateProduct', { productId: form.dataset.id, cost: Number(data.cost), stock: Number(data.stock), supplyPrice: data.supplyPrice, active: checked('active') }); refresh('상품을 저장했습니다.'); break;

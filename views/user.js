@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { usableCoupon, activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612101901';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612110103';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -306,15 +306,20 @@ function attendancePage(state, me) {
 function giftPage(state, me) {
   const bal = balances(state, me.id);
   const history = visibleTransactions(state, me).filter(row => row.type === 'gift_out' || row.type === 'gift_in');
+  const today = kstDay();
+  const sentToday = history.filter(row => row.type === 'gift_out' && row.status === 'complete' && kstDay(row.date) === today).reduce((sum, row) => sum + row.points, 0);
+  const limitLeft = Math.max(0, (state.settings.dailyGiftLimit ?? 100000) - sentToday);
+  const max = Math.min(bal.withdrawable, limitLeft);
+  const short = max < state.settings.giftMinimum;
   return `<div class="dash-grid two-one">
     <section class="panel"><div class="panel-head"><h2>포인트 선물하기</h2>${pill('수수료 무료', 'complete')}</div>
       <form class="stack" data-form="gift"><label for="gift-email">받는 분 이메일</label><input id="gift-email" name="email" type="email" required placeholder="friend@example.com">
-        <label for="gift-amount">선물할 포인트</label><div class="amount-field"><input id="gift-amount" name="amount" type="number" required min="${state.settings.giftMinimum}" max="${bal.withdrawable}" placeholder="${format(state.settings.giftMinimum)} 이상"><span>P</span></div>
-        <div class="chips">${[1000, 3000, 5000, 10000].map(v => `<button type="button" class="chip" data-action="fill" data-target="gift-amount" data-value="${v}" ${v > bal.withdrawable ? 'disabled' : ''}>${format(v)}</button>`).join('')}</div>
-        <p class="muted small">선물 가능 ${format(bal.withdrawable)} P${bal.charged + bal.bonus ? ` · 충전·혜택 포인트 ${format(bal.charged + bal.bonus)} P는 선물할 수 없어요` : ''}${bal.locked ? ` · 출금 대기 ${format(bal.locked)} P` : ''}</p>
+        <label for="gift-amount">선물할 포인트</label><div class="amount-field"><input id="gift-amount" name="amount" type="number" inputmode="numeric" required min="${state.settings.giftMinimum}" ${short ? '' : `max="${max}"`} step="1" placeholder="${format(state.settings.giftMinimum)} 이상"><span>P</span></div>
+        <div class="chips">${[1000, 3000, 5000, 10000].map(v => `<button type="button" class="chip" data-action="fill" data-target="gift-amount" data-value="${v}" ${v > max || v < state.settings.giftMinimum ? 'disabled' : ''}>${format(v)}</button>`).join('')}</div>
+        <p class="muted small">선물 가능 ${format(bal.withdrawable)} P · 오늘 남은 한도 ${format(limitLeft)} P${bal.charged + bal.bonus ? ` · 충전·혜택 포인트 ${format(bal.charged + bal.bonus)} P는 선물할 수 없어요` : ''}${bal.locked ? ` · 출금 대기 ${format(bal.locked)} P` : ''}</p>
         <label for="gift-msg">메시지 <small class="muted">(선택, 40자)</small></label><input id="gift-msg" name="message" maxlength="40" placeholder="고마워요! 맛있는 거 사 먹어요 :)">
         <div class="form-summary"><div><span>사용 가능</span><strong>${money(bal.available)}</strong></div></div>
-        <button class="btn primary" type="submit">선물 보내기 ${icon('send', 17)}</button>
+        <button class="btn primary" type="submit" ${short ? 'disabled' : ''}>${short ? (limitLeft < state.settings.giftMinimum ? '오늘 선물 한도를 모두 썼어요' : '선물 가능 포인트가 부족해요') : '선물 보내기'} ${icon('send', 17)}</button>
         <p class="muted small">${state.server?.demo !== false ? '데모에서는 haneul@example.com, doyun@example.com 등에게 보낼 수 있어요. ' : ''}선물한 포인트는 되돌릴 수 없습니다.</p></form></section>
     <section class="panel invite-card big"><span class="eyebrow">친구 초대</span><h2>초대하고 함께 ${format(state.settings.referralBonus)} P 받기</h2><p class="muted small">친구가 가입할 때 아래 추천 코드를 입력하면 두 분 모두에게 포인트를 드려요.</p>
       <div class="code-box"><code>${me.referral}</code>${action('복사', 'copy', `data-value="${me.referral}"`, 'btn outline sm', 'copy')}</div>
@@ -322,8 +327,8 @@ function giftPage(state, me) {
     ${panel('선물 내역', table(state, history, me, { empty: '주고받은 선물이 없습니다.' }))}`;
 }
 
-export function activityFilters(ui, typeList) {
-  return `<div class="filters"><label class="search-field">${icon('search', 18)}<span class="sr-only">검색</span><input type="search" data-ui="q" value="${escape(ui.q ?? '')}" placeholder="거래번호, 내용 검색"></label>
+export function activityFilters(ui, typeList, hint = '거래번호, 내용 검색') {
+  return `<div class="filters"><label class="search-field">${icon('search', 18)}<span class="sr-only">검색</span><input type="search" data-ui="q" value="${escape(ui.q ?? '')}" placeholder="${escape(hint)}"></label>
     <select data-ui="type" aria-label="유형"><option value="">전체 유형</option>${typeList.map(t => `<option value="${t}" ${ui.type === t ? 'selected' : ''}>${types[t]}</option>`).join('')}</select>
     <select data-ui="status" aria-label="상태"><option value="">전체 상태</option>${[['held', '미확정'], ['confirming', '승인 대기'], ['pending', '처리 대기'], ['processing', '이체 중'], ['complete', '완료'], ['rejected', '반려'], ['canceled', '취소']].map(([v, l]) => `<option value="${v}" ${ui.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <select data-ui="period" aria-label="기간">${[['', '전체 기간'], ['7', '최근 7일'], ['30', '최근 30일'], ['90', '최근 90일']].map(([v, l]) => `<option value="${v}" ${(ui.period ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -333,7 +338,8 @@ export function applyFilters(state, rows, ui) {
   const q = (ui.q ?? '').trim().toLowerCase();
   const since = ui.period ? new Date(Date.now() - Number(ui.period) * 86400000).toISOString() : '';
   return rows.filter(row => (!ui.type || row.type === ui.type) && (!ui.status || row.status === ui.status) && (!since || row.date >= since)
-    && (!q || [row.id, row.memo, state.partners.find(p => p.id === row.partner)?.name, state.products.find(p => p.id === row.product)?.name, state.accounts.find(a => a.id === row.userId)?.name].join(' ').toLowerCase().includes(q)));
+    && (!q || (() => { const owner = state.accounts.find(a => a.id === row.userId); // 운영진 화면: 회원 이메일·웹하드 아이디·웹하드 거래번호로도 찾는다
+      return [row.id, row.memo, state.partners.find(p => p.id === row.partner)?.name, state.products.find(p => p.id === row.product)?.name, owner?.name, owner?.email, row.member, row.transferId].join(' ').toLowerCase().includes(q); })()));
 }
 
 function activityPage(state, me, ui) {
@@ -372,7 +378,7 @@ export function supportPage(state, me, viewerIsAdmin = false, ui = {}) {
 export function profilePage(state, me) {
   const isUser = me.role === 'user';
   return `<div class="dash-grid two-one">
-    <section class="panel profile-panel"><div class="profile-current">${avatar(me, 'profile-avatar')}<div><h2>${escape(me.name)}</h2><p>${escape(me.email)} · ${providerName(me.provider)} 가입</p>
+    <section class="panel profile-panel"><div class="profile-current">${avatar(me, 'profile-avatar')}<div><h2>${escape(me.name)}</h2><p>${escape(shownEmail(me))} · ${providerName(me.provider)} 가입</p>
       <div class="profile-actions"><label class="btn outline sm" for="profile-photo">${icon('edit', 16)} 사진 올리기</label><input class="sr-only" id="profile-photo" type="file" accept="image/jpeg,image/png,image/webp">
       ${me.photo || me.photoUrl ? action('사진 삭제', 'remove-photo', '', 'text-btn') : ''}</div><p class="muted small">JPG·PNG·WebP, 8MB 이하. 직접 올린 사진이 캐릭터보다 우선 표시됩니다.</p></div></div>
       <div class="profile-character"><img src="./assets/animal-${animalIndex(me) + 1}.jpg" alt="" loading="lazy"><div><strong>내 캐릭터 · ${animals[animalIndex(me)]}</strong><small>가입할 때 무작위로 정해진 캐릭터예요. 사진을 올리면 사진이 먼저 보이고, 사진을 삭제하면 다시 이 캐릭터가 표시됩니다.</small></div>${me.photo || me.photoUrl ? pill('사진 사용 중', 'complete') : pill('캐릭터 사용 중')}</div>
@@ -380,7 +386,7 @@ export function profilePage(state, me) {
     <div class="side-stack">
       <section class="panel"><h2>기본 정보</h2><form class="stack" data-form="profile"><label for="profile-name">표시 이름</label><input id="profile-name" name="name" required maxlength="24" value="${escape(me.name)}">
         <label for="profile-phone">연락처</label><input id="profile-phone" name="phone" inputmode="tel" maxlength="20" value="${escape(me.phone ?? '')}">
-        <label for="profile-email">이메일</label><input id="profile-email" value="${escape(me.email)}" disabled>
+        <label for="profile-email">이메일</label><input id="profile-email" value="${escape(shownEmail(me))}" disabled>
         ${isUser && (me.bank || me.bankRequest) ? '<p class="muted small">출금 계좌를 등록해 이름은 바꿀 수 없습니다.</p>' : ''}
         <button class="btn primary sm" type="submit">저장</button></form></section>
       ${isUser ? `<section class="panel"><h2>알림 설정</h2><form class="stack" data-form="notify">${notifyOptions(state).map(([k, l, note, off]) => `<label class="switch"><input type="checkbox" name="${k}" ${me.notify?.[k] && !off ? 'checked' : ''} ${off ? 'disabled' : ''} data-autosubmit><i></i>${l}${note ? ` <small class="muted">${note}</small>` : ''}</label>`).join('')}</form>
