@@ -563,7 +563,8 @@ async function deliverWebhooks() {
       S.apiLog(db, { partner: partner.id, method: 'POST', path: `${path} (${hook.event})`, status: result.code ?? 0, ms: result.ms, source: 'webhook' });
     }
     persist();
-  } finally { delivering = false; }
+  } catch (error) { console.error('[웹훅] 전송 처리 오류:', error); } // 주기 작업의 오류로 서버가 멈추지 않게 한다
+  finally { delivering = false; }
 }
 setInterval(deliverWebhooks, 15000).unref();
 
@@ -663,7 +664,7 @@ async function processPayouts() {
 }
 setInterval(processPayouts, 10000).unref();
 // 공급사(쿠폰) 작업이 30분 넘게 끝나지 않으면 운영팀에 알린다.
-if (connectors.voucher) setInterval(() => { if (staleVoucherJobs(db)) persist(); }, 5 * 60000).unref();
+if (connectors.voucher) setInterval(() => { try { if (staleVoucherJobs(db)) persist(); } catch (error) { console.error('[쿠폰] 지연 확인 오류:', error); } }, 5 * 60000).unref();
 const schedulePayouts = () => { if (payout && S.payoutQueue(db).length) setTimeout(processPayouts, payout.mock ? 3000 : 0).unref(); };
 schedulePayouts();
 // 데모: '자동 승인' 웹하드의 포인트 사용 승인을 3초 뒤 흉내 낸다. (운영에서는 웹하드가 승인 API를 호출)
@@ -839,7 +840,8 @@ async function checkPgCharges() {
       S.notify(db, 'admin', `충전 ${row.id}의 결제 승인 결과를 24시간 동안 확인하지 못했습니다. 토스페이먼츠 관리 화면에서 확인해 주세요.`, 'app/admin/transactions');
       persist();
     }
-  } finally { pgChecking = false; }
+  } catch (error) { console.error('[PG] 결제 확인 처리 오류:', error); }
+  finally { pgChecking = false; }
 }
 if (pg) setInterval(checkPgCharges, 60000).unref();
 // 관리자 충전 취소: 원장은 이미 취소(포인트 묶임)된 상태에서 PG 취소를 요청한다. 거절되면 원장을 되돌린다.
@@ -937,7 +939,8 @@ async function deliverMails() {
       if (!ok && (item.tries ?? 0) < 2) retry.push({ ...item, tries: (item.tries ?? 0) + 1 });
     }
     if (retry.length) { db.mailQueue = [...retry, ...(db.mailQueue ?? [])]; persist(); }
-  } finally { mailing = false; }
+  } catch (error) { console.error('[mail] 발송 처리 오류:', error); }
+  finally { mailing = false; }
 }
 setInterval(deliverMails, 10000).unref();
 const emailVerifyOn = () => demo || !!env.MAIL_WEBHOOK_URL; // 메일을 보낼 수 있을 때만 이메일 인증을 요구한다
@@ -1155,8 +1158,10 @@ const server = createServer(async (request, response) => {
     if (url.pathname.startsWith('/pay/')) return await handlePg(request, response, url);
     serveStatic(request, response, path);
   } catch (error) {
-    console.error(error);
-    if (!response.headersSent) json(response, 500, { error: '서버 오류가 발생했습니다.' });
+    // 요청이 너무 큰 경우 등 알려진 오류는 그 상태 코드로 답한다.
+    const known = error instanceof S.AppError && error.status >= 400 && error.status < 500;
+    if (!known) console.error(error);
+    if (!response.headersSent) json(response, known ? error.status : 500, { error: known ? error.message : '서버 오류가 발생했습니다.' });
   }
 });
 server.on('error', error => { console.error(`서버를 시작할 수 없습니다. ${error.message}`); process.exitCode = 1; });

@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612090927';
-import { statementDetail } from './views/settle.js?v=r2612090927';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612090927';
-import { legalBody } from './views/legal.js?v=r2612090927';
-import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612090927';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612090927';
-import { notificationList, shopLocked } from './views/user.js?v=r2612090927';
+import { memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612101901';
+import { statementDetail } from './views/settle.js?v=r2612101901';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612101901';
+import { legalBody } from './views/legal.js?v=r2612101901';
+import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612101901';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612101901';
+import { notificationList, shopLocked } from './views/user.js?v=r2612101901';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -238,7 +238,14 @@ function dialog(title, body, css = '') {
   modal.setAttribute('aria-labelledby', 'dialog-title');
   stackTables(modal);
   if (!modal.open) modal.showModal();
-  modal.querySelector('input:not([type=hidden]):not([disabled]), textarea')?.focus();
+  // 첫 입력 칸에 커서를 둔다. 다만 터치 기기에서는 입력 칸이 대화상자 위쪽에 있는 입력용 창일 때만 —
+  // 거래 상세처럼 내용 아래쪽에 입력 칸이 있는 창을 열 때 키보드가 올라와 내용을 가리지 않게 한다.
+  const field = modal.querySelector('input:not([type=hidden]):not([disabled]), textarea');
+  if (field) {
+    const touch = globalThis.matchMedia?.('(pointer: coarse)').matches;
+    const nearTop = field.getBoundingClientRect().top - modal.getBoundingClientRect().top < 280;
+    if (!touch || nearTop) field.focus({ preventScroll: !nearTop });
+  }
 }
 
 // PG 결제창 (토스페이먼츠 v1). 결제가 끝나면 PG가 서버의 /pay/toss/success 또는 /fail 로 돌려보낸다.
@@ -313,13 +320,14 @@ function exchangeDialog(id) {
   const item = state.partners.find(partner => partner.id === id);
   if (!item || viewer?.role !== 'user') return;
   const available = S.partnerAvailable(state, viewer.id, id);
-  dialog(item.name + ' 포인트 교환', `<p class="muted">${item.type} · ${item.divisor} P당 1 스마일 P · 최소 ${format(item.min)} P · ${item.approval}</p>
-    <form class="stack" data-form="exchange" data-id="${id}"><label for="exchange-amount">교환할 ${item.name} 포인트</label>
+  const name = escape(item.name);
+  dialog(name + ' 포인트 교환', `<p class="muted">${escape(item.type)} · ${item.divisor} P당 1 스마일 P · 최소 ${format(item.min)} P · ${escape(item.approval)}</p>
+    <form class="stack" data-form="exchange" data-id="${id}"><label for="exchange-amount">교환할 ${name} 포인트</label>
     <div class="amount-field"><input id="exchange-amount" data-divisor="${item.divisor}" name="amount" type="number" min="${item.min}" ${available === null ? '' : `max="${available}"`} step="${item.divisor}" required placeholder="${format(item.min)}"><span>P</span></div>
     <div class="chips"><button type="button" class="chip" data-action="fill" data-target="exchange-amount" data-value="${item.min}">최소</button>${available === null ? '' : `<button type="button" class="chip" data-action="fill" data-target="exchange-amount" data-value="${available - (available % item.divisor)}">전액</button>`}</div>
-    <div class="form-summary"><div><span>교환 가능</span><strong>${available === null ? `${item.name} 승인 시 확인` : money(available)}</strong></div><div class="total"><span>받을 스마일 포인트</span><strong id="exchange-net">0 P</strong></div></div>
+    <div class="form-summary"><div><span>교환 가능</span><strong>${available === null ? `${name} 승인 시 확인` : money(available)}</strong></div><div class="total"><span>받을 스마일 포인트</span><strong id="exchange-net">0 P</strong></div></div>
     <button class="btn primary block" type="submit" ${available !== null && available < item.min ? 'disabled' : ''}>교환 신청 ${icon('arrow', 17)}</button>
-    <p class="muted small">신청 후 ${item.name} 승인 시 사용 가능 포인트로 적립됩니다. 승인 전에는 거래 내역에서 취소할 수 있어요.</p></form>`);
+    <p class="muted small">신청 후 ${name} 승인 시 사용 가능 포인트로 적립됩니다. 승인 전에는 거래 내역에서 취소할 수 있어요.</p></form>`);
 }
 // 웹하드에서 넘어온 미확정 포인트 확정 (전액 또는 일부)
 function confirmDialog(id) {
@@ -494,7 +502,10 @@ async function onAction(event) {
       break;
     }
     case 'confirm-all-go': { const list = await act('requestConfirmAll'); refresh(`${list.length}개 웹하드에 확정 요청을 보냈어요. 승인되면 알림으로 알려 드릴게요.`); followConfirms(); break; }
-    case 'confirm-approve-all': { const r = await act('approveConfirms', { ids: (trigger.dataset.ids ?? '').split(',').filter(Boolean) }); refresh(`확정 요청 ${r.done}건을 승인했습니다.${r.review ? ` ${r.review}건은 고액·한도 기준에 걸려 운영팀 2차 승인을 기다립니다.` : ''}`); break; }
+    case 'confirm-approve-all': {
+      const ids = (trigger.dataset.ids ?? '').split(',').filter(Boolean);
+      if (!(await askConfirm(`승인 대기 중인 확정 요청 ${ids.length}건을 모두 승인할까요? 승인하면 회원의 사용 가능 포인트로 바로 반영되고 정산 대상이 됩니다.`, `${ids.length}건 모두 승인`))) break;
+      const r = await act('approveConfirms', { ids: (trigger.dataset.ids ?? '').split(',').filter(Boolean) }); refresh(`확정 요청 ${r.done}건을 승인했습니다.${r.review ? ` ${r.review}건은 고액·한도 기준에 걸려 운영팀 2차 승인을 기다립니다.` : ''}`); break; }
     case 'confirm-resend': await act('resendConfirm', { id }); refresh('웹하드로 사용 요청을 다시 보냈습니다.'); if (modal.open && viewer.role === 'admin') { const owner = state.confirmations.find(c => c.id === id)?.userId; if (owner) dialog('회원 상세', memberDetail(state, me(), owner), 'wide'); } break;
     case 'statement': dialog('정산 상세', statementDetail(state, viewer, id), 'wide'); break;
     case 'statement-issue': {
@@ -523,7 +534,7 @@ async function onAction(event) {
     case 'charge-cancel': await act('cancelCharge', { id, reason: document.getElementById('charge-reason')?.value ?? '' }); refresh('충전을 취소했습니다. PG 결제 취소도 진행해 주세요.'); break;
     case 'link': linkDialog(id); break;
     case 'unlink':
-      dialog('연결 해제', `<p>${state.partners.find(p => p.id === id)?.name} 연결을 해제할까요? 다시 연결하면 잔액을 새로 불러옵니다.</p><div class="dialog-actions"><button class="btn danger" type="button" data-action="unlink-confirm" data-id="${id}">해제</button><button class="btn outline" type="button" data-action="close">취소</button></div>`, 'narrow');
+      dialog('연결 해제', `<p>${escape(state.partners.find(p => p.id === id)?.name ?? '웹하드')} 연결을 해제할까요? 다시 연결하면 잔액을 새로 불러옵니다.</p><div class="dialog-actions"><button class="btn danger" type="button" data-action="unlink-confirm" data-id="${id}">해제</button><button class="btn outline" type="button" data-action="close">취소</button></div>`, 'narrow');
       break;
     case 'unlink-confirm': { const waiting = me()?.links?.[id] && !me().links[id].verified; await act('unlinkPartner', { partnerId: id }); refresh(waiting ? '연결 요청을 취소했습니다.' : '웹하드 연결을 해제했습니다.'); break; }
     case 'link-verify': linkVerifyDialog(id); break;
@@ -584,7 +595,9 @@ async function onAction(event) {
       if (value === 'unpaid') transactionDialog(id);
       break;
     }
-    case 'payout-manual': await act('completePayout', { id }); refresh('수동 지급 완료로 처리했습니다. 회원에게 알림을 보냈어요.'); break;
+    case 'payout-manual':
+      if (!(await askConfirm('이 출금액을 은행에서 직접 송금했나요? 수동 지급 완료로 마감하면 되돌릴 수 없고, 회원에게 지급 완료 알림이 갑니다.', '수동 지급 완료'))) break;
+      await act('completePayout', { id }); refresh('수동 지급 완료로 처리했습니다. 회원에게 알림을 보냈어요.'); break;
     case 'payout-refund': await act('refundPayout', { id, reason: document.getElementById('reject-reason')?.value ?? '' }); refresh('출금을 반려하고 포인트를 복원했습니다.'); break;
     case 'read-all': await act('readAll'); refresh('알림을 모두 읽음으로 표시했습니다.'); break;
     case 'bulk': {
@@ -633,8 +646,10 @@ async function onAction(event) {
       document.querySelector('.bell b')?.remove();
       break;
     case 'member': dialog('회원 상세', memberDetail(state, viewer, id), 'wide'); break;
-    case 'member-status': await act('setMemberStatus', { userId: id, status: value }); refresh(value === 'active' ? '이용 정지를 해제했습니다.' : '이용을 정지했습니다.'); break;
-    case 'partner-edit': dialog(`${state.partners.find(p => p.id === id).name} 정책 수정`, partnerForm(state.partners.find(p => p.id === id), state.server?.demo !== false), 'narrow'); break;
+    case 'member-status':
+      if (value === 'suspended' && !(await askConfirm('이 회원의 이용을 정지할까요? 정지하면 바로 로그아웃되고, 해제할 때까지 로그인·교환·출금·구매를 할 수 없습니다.', '이용 정지', 'danger'))) break;
+      await act('setMemberStatus', { userId: id, status: value }); refresh(value === 'active' ? '이용 정지를 해제했습니다.' : '이용을 정지했습니다.'); break;
+    case 'partner-edit': dialog(`${escape(state.partners.find(p => p.id === id).name)} 정책 수정`, partnerForm(state.partners.find(p => p.id === id), state.server?.demo !== false), 'narrow'); break;
     case 'product-edit': dialog(escape(state.products.find(p => p.id === id).name), productForm(state.products.find(p => p.id === id)), 'narrow'); break;
     case 'announce-toggle': await act('toggleAnnouncement', { id }); refresh('공지 노출 상태를 바꿨습니다.'); break;
     case 'regen-key':
@@ -664,7 +679,9 @@ async function onAction(event) {
       break;
     case 'event-toggle': await act('setEventActive', { id, active: !!value }); refresh(value ? '이벤트를 시작했습니다.' : '이벤트를 중지했습니다.'); break;
     case 'test-webhook': await act('testWebhook'); refresh(live() ? '테스트 웹훅을 보냈습니다. 잠시 뒤 전송 결과가 표시됩니다.' : '데모 모드에서는 웹훅이 실제로 전송되지 않습니다. 서버를 실행해 주세요.'); if (live()) setTimeout(poll, 2500); break;
-    case 'staff-status': await act('setStaffStatus', { id, status: value }); refresh(value === 'active' ? '계정을 활성화했습니다.' : '계정을 정지했습니다.'); break;
+    case 'staff-status':
+      if (value === 'suspended' && !(await askConfirm(`${state.accounts.find(a => a.id === id)?.name ?? '이 운영진'} 계정을 정지할까요? 정지하면 바로 로그아웃되고, 다시 활성화할 때까지 로그인할 수 없습니다.`, '계정 정지', 'danger'))) break;
+      await act('setStaffStatus', { id, status: value }); refresh(value === 'active' ? '계정을 활성화했습니다.' : '계정을 정지했습니다.'); break;
     case 'reset-password':
       dialog('비밀번호 초기화', `<p>${escape(state.accounts.find(a => a.id === id)?.name ?? '')}님의 비밀번호를 임시 비밀번호로 바꿉니다.</p><div class="dialog-actions"><button class="btn danger" type="button" data-action="reset-password-confirm" data-id="${id}">초기화</button><button class="btn outline" type="button" data-action="close">취소</button></div>`, 'narrow');
       break;

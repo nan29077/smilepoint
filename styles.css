@@ -194,6 +194,9 @@ p { line-height: 1.65; word-break: keep-all; }
 .footer-top, .footer-bottom { display: flex; justify-content: space-between; align-items: center; gap: 15px; }
 .footer-top nav { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; font-weight: 700; }
 .footer-bottom { border-top: 1px solid var(--line); margin-top: 21px; padding-top: 15px; color: var(--muted); font-size: 12px; }
+/* 하단 링크는 손가락으로 누르기 쉽게 누르는 영역을 넓힌다 */
+.footer-top nav a, .footer-bottom a { display: inline-block; padding: 6px 0; }
+@media (max-width: 760px) { .footer-top nav { gap: 2px 18px; } .footer-top nav a, .footer-bottom a { padding: 10px 0; } }
 .login-page { display: grid; min-height: calc(100dvh - 79px); place-items: center; padding: 38px 20px; background: radial-gradient(ellipse at 10% 12%, #e0eedc, #f6f8f1 57%, #eaf4eb); }
 .login-card { width: min(100%, 510px); background: #fff; border: 1px solid var(--line); border-radius: 26px; padding: 36px; box-shadow: 0 22px 65px #123b2c10; }
 .login-card > img { margin-bottom: 18px; }
@@ -625,7 +628,11 @@ dialog.wide { max-width: min(720px, calc(100% - 28px)); }
 .grade-steps .on { color: var(--green); font-weight: 900; }
 .code-box { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 13px; border-radius: 11px; background: #f1f6ef; margin: 10px 0; }
 .code-box code { flex: 1; font-size: 17px; font-weight: 900; letter-spacing: .08em; color: var(--green); overflow: hidden; text-overflow: ellipsis; }
+.code-box code { min-width: 0; }
 .code-box.wide code { font-size: 13px; letter-spacing: .02em; }
+/* 긴 키(API 키·서명 키·임시 비밀번호)는 좁은 화면에서 잘리거나 넘치지 않게 줄바꿈한다 */
+.code-box.wide code { white-space: normal; overflow-wrap: anywhere; word-break: break-all; line-height: 1.5; }
+.code-box .btn { flex: none; }
 .invite-card.big h2 { font-size: 22px; margin-top: 6px; }
 .link-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
 .link-list li { display: flex; align-items: center; gap: 10px; }
@@ -736,7 +743,9 @@ td code, .endpoint-list code { background: #f1f5f1; padding: 2px 6px; border-rad
 .status-list i { width: 9px; height: 9px; border-radius: 50%; background: #3cb371; box-shadow: 0 0 0 4px #3cb37122; }
 .status-list small { margin-left: auto; color: var(--muted); }
 .endpoint-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 9px; }
-.endpoint-list li { display: grid; grid-template-columns: 46px 1fr; gap: 2px 8px; align-items: center; }
+.endpoint-list li { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 2px 8px; align-items: center; }
+/* 긴 API 경로·본문 예시는 좁은 칸(노트북 화면의 오른쪽 열)에서도 칸 안에서 줄바꿈한다 */
+.endpoint-list code { overflow-wrap: anywhere; }
 .endpoint-list b { font-size: 10.5px; text-align: center; padding: 3px 0; border-radius: 5px; color: #fff; }
 .endpoint-list b.get { background: #3d8a5f; } .endpoint-list b.post { background: #3d5aa6; }
 .endpoint-list small { grid-column: 2; color: var(--muted); font-size: 12px; }
@@ -1068,3 +1077,16 @@ tr.row-on td { background: #f1f8ee; }
 .chart-col small, .product-image span { font-size: 12px; }
 small { font-size: max(12px, .83em); }
 .pin, .product-image .best { font-size: 12px; }
+
+/* ───────── 5차: 좁은 화면(320px)·긴 코드 넘침 수정 ───────── */
+.field-grid > div { min-width: 0; }
+.notice-bar code, .integration-list code, td code, .panel p code, .panel small code { overflow-wrap: anywhere; }
+@media (max-width: 340px) {
+  .header-inner { gap: 6px; }
+  .brand { font-size: 16px; gap: 7px; }
+  .brand img { width: 30px; height: 30px; }
+  .header-login, .header-cta { padding: 6px 7px; font-size: 11.5px; }
+}
+.stack { grid-template-columns: minmax(0, 1fr); }
+.sticky-save { flex-wrap: wrap; }
+.sticky-save .btn { margin-top: 0; }

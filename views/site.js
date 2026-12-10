@@ -1,7 +1,7 @@
 import { bonusWhen, business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
 import { current, publicStats } from '../state.js';
-import { legalBody, legalDocs } from './legal.js?v=r2612090927';
-import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=r2612090927';
+import { legalBody, legalDocs } from './legal.js?v=r2612101901';
+import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=r2612101901';
 
 export const slides = [
   { image: 'hero-exchange-v2', mobileImage: 'hero-exchange-mobile-v3', label: '포인트 교환', title: ['흩어진 포인트,', '한곳에 모으세요.'], copy: '여러 웹하드에 쌓인 포인트를 스마일 포인트로 모아\n계좌로 출금하거나 모바일 쿠폰으로 바꿔 보세요.', button: '포인트 교환하기', page: 'exchange' },
@@ -61,7 +61,7 @@ export function footer(state) {
     </div><div class="container footer-info"><p>${config.name}(가칭) · 고객센터 ${config.support} (${config.hours}) · 제휴 문의 partner@smilepoint.kr</p>
     ${businessInfo(state)}
     ${demo ? '<p>개발 중인 데모 서비스입니다. 제휴사·상품·거래 데이터는 샘플이며 실제 포인트 교환과 지급은 일어나지 않습니다.</p>' : ''}</div>
-    <div class="container footer-bottom"><span><a href="#terms">이용약관</a> · <a href="#privacy"><b>개인정보처리방침</b></a></span><span>© 2026 ${config.english}</span></div></footer>`;
+    <div class="container footer-bottom"><span><a href="#terms">이용약관</a> · <a href="#privacy"><b>개인정보처리방침</b></a></span><span>© ${new Date().getFullYear()} ${config.english}</span></div></footer>`;
 }
 
 export function hero(index) {

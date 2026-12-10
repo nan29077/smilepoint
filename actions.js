@@ -185,7 +185,7 @@ export function clean(result) {
   if (Array.isArray(result)) return result.map(clean);
   if (result && typeof result === 'object' && 'role' in result && 'email' in result) return S.privateAccount(result);
   if (result && typeof result === 'object') {
-    const { password, apiKey, totp, bankRequest, ...rest } = result;
+    const { password, apiKey, webhookSecret, totp, bankRequest, ...rest } = result;
     if (rest.row && typeof rest.row === 'object') rest.row = clean(rest.row);
     return rest;
   }

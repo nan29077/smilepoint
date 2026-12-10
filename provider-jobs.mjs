@@ -55,8 +55,10 @@ function jobFor(state, channel, row) {
 }
 
 export function pendingJobs(state, channel, after = '') {
-  return state.transactions.filter(row => row.id > after).map(row => jobFor(state, channel, row))
-    .filter(Boolean).sort((a, b) => a.id < b.id ? -1 : 1).slice(0, 50);
+  // 거래번호(SP-9999 → SP-10000)는 글자 순서가 아니라 숫자 순서로 비교한다. 글자 순서로는 자릿수가 늘 때 새 작업이 누락된다.
+  const order = (a, b) => String(a).localeCompare(String(b), 'en', { numeric: true });
+  return state.transactions.filter(row => !after || order(row.id, after) > 0).map(row => jobFor(state, channel, row))
+    .filter(Boolean).sort((a, b) => order(a.id, b.id)).slice(0, 50);
 }
 
 export function finishJob(state, channel, body) {

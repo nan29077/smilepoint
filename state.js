@@ -247,6 +247,7 @@ export function loginAs(state, id) {
 export function logout(state) { state.session = null; }
 
 export function signup(state, input, now = new Date()) {
+  if (state.settings?.maintenance) fail('서비스 점검 중에는 회원가입을 할 수 없습니다.', 503);
   const name = String(input.name ?? '').trim();
   const email = String(input.email ?? '').trim();
   if (name.length < 2 || name.length > 20) fail('이름은 2~20자로 입력해 주세요.');
@@ -452,6 +453,8 @@ export function notify(state, to, text, link = '', date = new Date().toISOString
 function queueMail(state, to, text, link, date) {
   const target = (state.accounts ?? []).find(item => item.id === to);
   if (!target || target.role !== 'user' || target.status !== 'active' || target.notify?.email === false || !target.email || target.email.endsWith('.invalid') || isPlaceholderEmail(target.email)) return;
+  // 소유가 확인되지 않은 주소로는 알림 메일을 보내지 않는다 (남의 이메일로 가입한 경우 그 사람에게 거래 알림이 가지 않도록).
+  if (target.emailVerified === false) return;
   state.mailQueue ??= [];
   state.mailQueue.push({ id: 'M-' + Date.parse(date).toString(36) + Math.random().toString(36).slice(2, 6), to: target.email, name: target.name, text, link, date });
   if (state.mailQueue.length > 500) state.mailQueue.splice(0, state.mailQueue.length - 500);
@@ -582,11 +585,12 @@ export function transferIn(state, partnerId, input = {}) {
   const existing = state.transactions.filter(row => row.type === 'exchange' && row.partner === partnerId && row.transferId === transferId);
   if (existing.length) {
     // 같은 거래번호를 다른 회원·금액으로 다시 보내면 조용히 무시하지 않고 오류로 알린다 (웹하드 장부 불일치 조기 발견).
-    const first = existing[existing.length - 1];
+    // 일부만 확정하면 한 전환이 여러 행으로 나뉘므로, 행 하나가 아니라 거래번호 전체 합계와 비교한다.
+    const first = transferView(state, partnerId, transferId);
     const differs = (input.source !== undefined && int(Number(input.source)) !== first.source) || (input.points !== undefined && int(Number(input.points)) !== first.points)
       || (input.member !== undefined && String(input.member).trim().toLowerCase() !== String(first.member ?? '').toLowerCase());
-    if (differs) fail(`이미 받은 거래번호(${transferId})인데 회원 또는 금액이 처음 요청과 다릅니다. 새 전환이면 새 거래번호로 보내 주세요.`, 409, { code: 'transfer_conflict', transfer: transferView(state, partnerId, transferId) });
-    return { duplicate: true, transfer: transferView(state, partnerId, transferId) };
+    if (differs) fail(`이미 받은 거래번호(${transferId})인데 회원 또는 금액이 처음 요청과 다릅니다. 새 전환이면 새 거래번호로 보내 주세요.`, 409, { code: 'transfer_conflict', transfer: first });
+    return { duplicate: true, transfer: first };
   }
   if (!partner.active) fail(`${partner.name} 연동이 일시 중지되어 있습니다.`, 409, { code: 'partner_inactive' });
   const member = String(input.member ?? '').trim();
@@ -1823,7 +1827,8 @@ export function publicStats(state) {
     members: state.accounts.filter(item => item.role === 'user' && item.status !== 'deleted').length,
   };
 }
-const publicPartner = ({ apiKey, webhookSecret, webhook, ip, ...rest }) => rest;
+// 방문자·회원·다른 제휴사에게는 화면에 필요한 정보만 보낸다. 심사 기준·한도·정산 조건 같은 내부 정책은 최고 관리자와 해당 제휴사 담당자만 본다.
+const publicPartner = ({ apiKey, webhookSecret, webhook, ip, dailyLimit, reviewOver, creditLimit, signedRequests, demoAutoApprove, settleCycle, settleDue, ...rest }) => rest;
 // 최고 관리자 화면에도 API 키 전체는 내려보내지 않는다 (앞부분만 표시).
 const adminPartner = ({ apiKey, webhookSecret, ...rest }) => ({ ...rest, apiKeyHint: String(apiKey ?? '').slice(0, 12) });
 export const maskName = name => {
@@ -2202,13 +2207,24 @@ export function deleteAccount(state, userId, { password, confirm } = {}) {
   if (target.password ? !security.verify(String(password ?? ''), target.password) : String(confirm ?? '').trim() !== '탈퇴') fail(target.password ? '비밀번호가 일치하지 않습니다.' : "확인을 위해 '탈퇴'를 입력해 주세요.");
   if (state.transactions.some(row => row.userId === userId && ['pending', 'processing'].includes(row.status) && ['exchange', 'withdrawal', 'coupon'].includes(row.type))) fail('처리 중인 교환·출금·쿠폰 주문이 있어 탈퇴할 수 없습니다. 처리가 끝난 뒤 다시 시도해 주세요.');
   if (state.transactions.some(row => row.userId === userId && row.type === 'exchange' && ['held', 'confirming'].includes(row.status))) fail('웹하드에서 넘어온 미확정 포인트가 있어 탈퇴할 수 없습니다. 포인트를 확정해 사용하거나 고객센터로 문의해 주세요.');
+  // 결제창에서 돌아와 승인 결과를 확인 중인 충전이 있으면 탈퇴를 미룬다 (결제만 되고 포인트를 받을 계정이 없어지는 일 방지).
+  if (state.transactions.some(row => row.userId === userId && row.type === 'charge' && row.status === 'pending' && row.pg?.paymentKey)) fail('결제 승인 결과를 확인하고 있는 충전이 있어 탈퇴할 수 없습니다. 1~2분 뒤 충전 내역을 확인한 다음 다시 시도해 주세요.');
+  // 결제하지 않고 남겨 둔 결제 대기 충전은 닫는다.
+  for (const row of state.transactions.filter(item => item.userId === userId && item.type === 'charge' && item.status === 'pending')) failCharge(state, row.id, '회원 탈퇴');
   const left = Math.max(0, balances(state, userId).available);
+  const oldEmail = target.email;
   for (const [partnerId, link] of Object.entries(target.links ?? {})) if (link.verified) queueWebhook(state, partnerId, 'member.unlinked', { member: link.loginId });
   for (const row of state.transactions) if (row.userId === userId && row.hold && row.status === 'pending') row.status = 'canceled';
   Object.assign(target, { status: 'deleted', deletedAt: new Date().toISOString(), name: '탈퇴 회원', email: `deleted+${userId}@deleted.invalid`, phone: '', password: '', photo: '', bank: null, links: {}, referral: null, notify: { email: false, sms: false, marketing: false } });
   for (const key of ['bankRequest', 'social', 'totp', 'lastLogin', 'linkTries', 'bankTries', 'consent']) delete target[key];
   delete state.attendance[userId];
   state.resets = (state.resets ?? []).filter(item => item.accountId !== userId);
+  // 이메일이 남아 있는 인증 요청·발송 대기 메일도 함께 파기한다.
+  state.verifies = (state.verifies ?? []).filter(item => item.accountId !== userId);
+  if (state.mailQueue) state.mailQueue = state.mailQueue.filter(item => item.to !== oldEmail);
+  // 탈퇴한 회원의 알림함은 다시 볼 사람이 없으므로 지우고, 감사 기록에 남은 이메일은 회원 번호로 바꾼다 (거래 기록은 법정 기간 동안 보관).
+  state.notifications = state.notifications.filter(item => item.to !== userId);
+  for (const entry of state.audit) if (entry.target === oldEmail) entry.target = userId;
   log(state, userId, '회원 탈퇴', userId, left ? `잔여 ${left.toLocaleString('ko-KR')} P 소멸` : '');
   state.session = null;
   return { left };

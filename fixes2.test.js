@@ -245,7 +245,9 @@ test('서버(운영, 메일 설정): 가입하면 인증 메일, 회원 알림�
     assert.equal(verifyMail.to, 'mail@test.kr');
     assert.equal(verifyMail.auth, 'Bearer mailtoken');
     assert.match(verifyMail.text, /https:\/\/smile\.test\/#verify\//);
-    assert.ok(await wait(() => mails.some(m => m.kind === 'notification' && /가입을 환영/.test(m.text))), '가입 환영 알림 메일');
+    // 소유가 확인되지 않은 주소로는 인증 메일만 보낸다 (남의 이메일로 가입해도 그 사람에게 알림 메일이 가지 않는다)
+    await new Promise(r => setTimeout(r, 400));
+    assert.ok(!mails.some(m => m.kind === 'notification'), '인증 전에는 알림 메일을 보내지 않는다');
     const token = verifyMail.text.match(/#verify\/([\w-]+)/)[1];
     assert.equal((await call('verifyEmail', { token })).status, 200);
     assert.ok(await wait(() => mails.some(m => m.kind === 'notification' && /이메일 인증이 완료/.test(m.text))));
