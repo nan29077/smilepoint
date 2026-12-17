@@ -128,6 +128,8 @@ export const ops = {
   approveBank: admin((s, a, p) => S.approveBank(s, a.id, p.userId)),
   payoutAccount: admin((s, a, p) => S.payoutAccount(s, a.id, p.id)),
   updatePartner: admin((s, a, p) => S.updatePartner(s, a.id, p.partnerId, p)),
+  // 웹하드 담당자가 대시보드를 쓰지 않는 업체에 운영팀이 API 키를 전달할 때: 새 키를 발급하고 이 응답에서 한 번만 보여 준다.
+  issuePartnerKey: admin((s, a, p) => S.issuePartnerKey(s, a.id, p.partnerId)),
   createPartner: admin((s, a, p) => S.createPartner(s, a.id, p)),
   updateProduct: admin((s, a, p) => S.updateProduct(s, a.id, p.productId, p)),
   createProduct: admin((s, a, p) => S.createProduct(s, a.id, p)),

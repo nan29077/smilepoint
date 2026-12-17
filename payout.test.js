@@ -142,9 +142,18 @@ test('지급대행: 응답 없음으로 실패한 출금은 재시도 전에 상
   const refused = await call('retryPayout', { id: id2 }, admin.cookie);
   assert.equal(refused.status, 503);
   assert.equal((await rowOf(admin.cookie, id2)).payout.status, 'checking');
-  // 조회 결과 미송금(실패)이면 다시 보낸다
+  // 조회 결과 미송금(실패)이면 다시 보낸다. 지급대행사가 실패로 확정한 이체이므로 새 거래번호(-R2)를 쓴다
+  // (같은 번호로 보내면 지급대행사가 이전 실패 결과를 그대로 돌려주거나 중복으로 거절한다).
   reply = () => ({ code: 200, body: { status: 'FAILED' } });
   assert.equal((await call('retryPayout', { id: id2 }, admin.cookie)).body.result.retryOutcome, 'requeued');
   reply = () => ({ code: 200, body: { status: 'ACCEPTED', transferKey: 'TK-again' } });
-  await until(async () => received.filter(r => r.method === 'POST' && r.body?.transferId === id2).length === 2);
+  const again = await until(async () => received.find(r => r.method === 'POST' && r.body?.transferId === id2 + '-R2'));
+  assert.equal(again.headers['idempotency-key'], id2 + '-R2', '멱등 키도 새 거래번호');
+  assert.equal(received.filter(r => r.method === 'POST' && r.body?.transferId === id2).length, 1, '이전 번호로는 다시 보내지 않는다');
+  // 새 번호의 결과 통지로 완료, 이전 번호의 늦은 통지는 반영하지 않는다
+  await until(async () => (await rowOf(admin.cookie, id2)).payout.status === 'sent');
+  assert.equal((await (await webhook({ transferId: id2, status: 'FAILED', message: '이전 시도' })).json()).ignored, 'stale_attempt');
+  assert.equal((await rowOf(admin.cookie, id2)).payout.status, 'sent');
+  assert.equal((await webhook({ transferId: id2 + '-R2', status: 'COMPLETED', transferKey: 'TK-again' })).status, 200);
+  assert.equal((await rowOf(admin.cookie, id2)).status, 'complete');
 });

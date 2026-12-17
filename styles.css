@@ -1090,3 +1090,16 @@ small { font-size: max(12px, .83em); }
 .stack { grid-template-columns: minmax(0, 1fr); }
 .sticky-save { flex-wrap: wrap; }
 .sticky-save .btn { margin-top: 0; }
+
+/* 제휴사 정책 수정: 웹하드 서버 연동 묶음 · 키 발급 줄 */
+.form-section { margin: 8px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 15px; }
+.key-issue { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.key-issue > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.key-issue small { overflow-wrap: anywhere; }
+.key-issue .btn { flex: none; }
+@media (max-width: 520px) { .key-issue { flex-direction: column; align-items: stretch; } }
+/* 연동 상태: 설정 점검 목록 */
+.check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.check-list li { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: #fff6e5; color: #7a4a00; font-size: 14px; line-height: 1.5; }
+.check-list li svg { flex: none; margin-top: 3px; }
+.check-list li span { min-width: 0; overflow-wrap: anywhere; }

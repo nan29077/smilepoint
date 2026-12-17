@@ -1,10 +1,10 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
-import { account, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612110120';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612110120';
-import { slides } from './site.js?v=r2612110120';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612110120';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612110120';
+import { account, actorName, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
+import { statementsPage } from './settle.js?v=r2612171043';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612171043';
+import { slides } from './site.js?v=r2612171043';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612171043';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612171043';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -79,6 +79,7 @@ function overview(state, me) {
   const money$ = receivables(state);
   const overdue = (state.statements ?? []).filter(item => item.status === 'issued' && item.due < today);
   const disputes = (state.statements ?? []).filter(item => item.status !== 'canceled' && item.dispute);
+  const failedHooks = (state.webhooks ?? []).filter(item => item.status === 'failed' && Date.now() - new Date(item.date) < 86400000).length;
   const alerts = [
     overdue.length && ['wallet', `입금 기한이 지난 정산서 ${overdue.length}건 · ${format(overdue.reduce((s, r) => s + r.points, 0))}원`, '#app/admin/statements', 'rejected'],
     disputes.length && ['alert', `웹하드 정산 이의 제기 ${disputes.length}건`, '#app/admin/statements', 'rejected'],
@@ -93,6 +94,8 @@ function overview(state, me) {
     openTickets && ['help', `답변 대기 문의 ${openTickets}건`, '#app/admin/support', 'pending'],
     lowStock.length && ['alert', `재고 부족 상품 ${lowStock.length}개 (${lowStock.slice(0, 2).map(p => escape(p.name)).join(', ')}${lowStock.length > 2 ? ' 외' : ''})`, '#app/admin/products', 'rejected'],
     state.settings.maintenance && ['settings', '점검 모드가 켜져 있습니다.', '#app/admin/settings', 'rejected'],
+    state.server?.warnings?.length && ['alert', `연동 설정 점검 ${state.server.warnings.length}건 · 외부 연동에서 확인해 주세요.`, '#app/admin/integrations', 'rejected'],
+    failedHooks && ['send', `전송에 실패한 웹하드 웹훅 ${failedHooks}건 (최근 24시간) · 웹하드 서버 상태 확인 필요`, '#app/admin/integrations', 'rejected'],
     state.server?.mode === 'server' && state.server?.demo === false && !(state.settings.legal?.final && state.settings.business?.company) && ['file', '사업자 정보·약관이 확정되지 않았습니다. 운영 설정에서 입력해 주세요.', '#app/admin/settings', 'rejected'],
   ].filter(Boolean);
   const recent = users.filter(u => u.status !== 'deleted').sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
@@ -121,7 +124,7 @@ function overview(state, me) {
     </div>`;
 }
 
-const auditList = (state, items) => items.length ? `<ul class="audit-list">${items.map(item => `<li><b>${escape(item.action)}</b><span>${escape(item.detail || item.target)}</span><small>${escape(account(state, item.actor)?.name ?? item.actor)} · ${showTime(item.date)}</small></li>`).join('')}</ul>` : blank('기록이 없습니다.');
+const auditList = (state, items) => items.length ? `<ul class="audit-list">${items.map(item => `<li><b>${escape(item.action)}</b><span>${escape(item.detail || item.target)}</span><small>${escape(actorName(state, item.actor))} · ${showTime(item.date)}</small></li>`).join('')}</ul>` : blank('기록이 없습니다.');
 
 const memberStatus = u => u.status === 'active' ? pill('활성', 'complete') : u.status === 'deleted' ? pill('탈퇴', 'canceled') : pill('정지', 'rejected');
 function members(state, me, ui) {
@@ -171,13 +174,14 @@ function partners(state) {
     const done = rows.filter(r => r.status === 'complete');
     const manager = state.accounts.find(a => a.role === 'partner' && a.partnerId === p.id && a.status === 'active');
     return `<article class="partner-card admin"><div class="partner-top"><span class="partner-logo ${p.color}">${escape(p.initials)}</span>${pill(p.active ? '운영 중' : '일시 중지', p.active ? 'complete' : 'rejected')}</div>
-      <h3>${escape(p.name)}</h3><p class="muted small">${escape(p.type)} · 담당 ${manager ? escape(manager.name) : '미지정'}</p>${manager ? '' : `<p class="small warn-text">${icon('alert', 14)} 활성 담당자 계정이 없으면 웹하드 서버의 승인·취소 API가 거부됩니다. 운영진 계정에서 담당자를 만들어 주세요.</p>`}
-      <dl class="mini-dl"><div><dt>연동 방식</dt><dd>${p.flow === 'pull' ? '교환 신청' : '웹하드 전환'}</dd></div><div><dt>전환 수수료</dt><dd>${feePercent(p)}%</dd></div><div><dt>확정 대기</dt><dd>${(state.confirmations ?? []).filter(c => c.partner === p.id && c.status === 'pending').length}건</dd></div><div><dt>정산 주기</dt><dd>${escape((settleCycles[p.settleCycle ?? 'monthly'] ?? '').split(' (')[0])}</dd></div><div><dt>받을 정산금</dt><dd>${(() => { const r = receivables(state, p.id); return format(r.issued + r.unissued) + '원'; })()}</dd></div><div><dt>신용 한도</dt><dd>${p.creditLimit ? `${format(unsettledFor(state, p.id))} / ${format(p.creditLimit)}원` : '제한 없음'}</dd></div><div><dt>교환 비율</dt><dd>${p.divisor}:1</dd></div><div><dt>최소</dt><dd>${format(p.min)} P</dd></div><div><dt>대기</dt><dd>${rows.filter(r => r.status === 'pending').length}건</dd></div><div><dt>누적 적립</dt><dd>${format(done.filter(r => !r.reversed).reduce((s, r) => s + r.points, 0))} P</dd></div><div><dt>연결 회원</dt><dd>${state.accounts.filter(a => a.links?.[p.id]?.verified).length}명</dd></div><div><dt>승인 시간</dt><dd>${escape(p.approval)}</dd></div><div><dt>일일 한도</dt><dd>${p.dailyLimit ? format(p.dailyLimit) + ' P' : '없음'}</dd></div><div><dt>2차 승인</dt><dd>${p.reviewOver ? format(p.reviewOver) + ' P 초과' : '없음'}</dd></div></dl>
+      <h3>${escape(p.name)}</h3><p class="muted small">${escape(p.type)} · 담당 ${manager ? escape(manager.name) : '미지정'}</p>${manager ? '' : `<p class="small muted">담당자 계정이 없어도 웹하드 서버 연동(API 키)은 동작합니다. 웹하드 담당자가 대시보드를 써야 하면 운영진 계정에서 만들어 주세요.</p>`}
+      <dl class="mini-dl"><div><dt>연동 방식</dt><dd>${p.flow === 'pull' ? '교환 신청' : '웹하드 전환'}</dd></div><div><dt>웹훅</dt><dd>${p.webhook ? '등록됨' : '미등록'}</dd></div><div><dt>전환 수수료</dt><dd>${feePercent(p)}%</dd></div><div><dt>확정 대기</dt><dd>${(state.confirmations ?? []).filter(c => c.partner === p.id && c.status === 'pending').length}건</dd></div><div><dt>정산 주기</dt><dd>${escape((settleCycles[p.settleCycle ?? 'monthly'] ?? '').split(' (')[0])}</dd></div><div><dt>받을 정산금</dt><dd>${(() => { const r = receivables(state, p.id); return format(r.issued + r.unissued) + '원'; })()}</dd></div><div><dt>신용 한도</dt><dd>${p.creditLimit ? `${format(unsettledFor(state, p.id))} / ${format(p.creditLimit)}원` : '제한 없음'}</dd></div><div><dt>교환 비율</dt><dd>${p.divisor}:1</dd></div><div><dt>최소</dt><dd>${format(p.min)} P</dd></div><div><dt>대기</dt><dd>${rows.filter(r => r.status === 'pending').length}건</dd></div><div><dt>누적 적립</dt><dd>${format(done.filter(r => !r.reversed).reduce((s, r) => s + r.points, 0))} P</dd></div><div><dt>연결 회원</dt><dd>${state.accounts.filter(a => a.links?.[p.id]?.verified).length}명</dd></div><div><dt>승인 시간</dt><dd>${escape(p.approval)}</dd></div><div><dt>일일 한도</dt><dd>${p.dailyLimit ? format(p.dailyLimit) + ' P' : '없음'}</dd></div><div><dt>2차 승인</dt><dd>${p.reviewOver ? format(p.reviewOver) + ' P 초과' : '없음'}</dd></div></dl>
       <div class="partner-actions">${action('정책 수정', 'partner-edit', `data-id="${p.id}"`, 'btn outline sm', 'edit')}</div></article>`;
   }).join('')}</div>`;
 }
 
-export function partnerForm(p, demo = false) {
+export function partnerForm(p, demo = false, server = {}) {
+  const specs = server.adapters ?? [];
   return `<form class="stack" data-form="partner" data-id="${p.id}"><label for="pe-flow">연동 방식</label><select id="pe-flow" name="flow"><option value="push" ${p.flow === 'pull' ? '' : 'selected'}>웹하드 전환 → 회원 확정 → 웹하드 사용 승인 (기본)</option><option value="pull" ${p.flow === 'pull' ? 'selected' : ''}>스마일 포인트에서 교환 신청 → 웹하드 승인 (이전 방식)</option></select>
     <div class="field-grid"><div><label for="pe-div">교환 비율 (제휴 P : 1) · 2 = 수수료 50%</label><input id="pe-div" name="divisor" type="number" min="1" max="20" value="${p.divisor}" required></div>
     <div><label for="pe-min">최소 신청 금액</label><input id="pe-min" name="min" type="number" min="1" value="${p.min}" required></div>
@@ -189,21 +193,35 @@ export function partnerForm(p, demo = false) {
     <label class="switch"><input type="checkbox" name="signedRequests" ${p.signedRequests ? 'checked' : ''}><i></i>API 요청 서명 필수 (X-SmilePoint-Signature · 서명 키는 웹훅 서명 키와 같음)</label>
     ${p.ip ? '' : '<p class="notice-bar warn small">API 허용 IP가 없습니다. 운영 전 웹하드 서버 IP를 등록하거나 요청 서명을 필수로 켜 두세요.</p>'}
     <div class="field-grid"><div><label for="pe-cycle">정산 주기</label><select id="pe-cycle" name="settleCycle">${Object.entries(settleCycles).map(([id, label]) => `<option value="${id}" ${(p.settleCycle ?? 'monthly') === id ? 'selected' : ''}>${label}</option>`).join('')}</select></div><div><label for="pe-due">입금 기한 (정산서 발행 후 일)</label><input id="pe-due" name="settleDue" type="number" min="0" max="60" value="${p.settleDue ?? 10}" required></div></div>
+    <h3 class="form-section">웹하드 서버 연동</h3>
+    <div><label for="pe-hook">웹훅 주소 (웹하드가 사용 요청·정산 통지를 받을 주소)</label><input id="pe-hook" name="webhook" type="url" maxlength="300" value="${escape(p.webhook ?? '')}" placeholder="https://api.webhard.example/smilepoint/webhook"><small class="muted">https 주소만 등록할 수 있습니다. 비우면 통지를 보내지 않고, 웹하드가 조회 API로 확인합니다. 웹하드 담당자가 대시보드에서 직접 등록해도 됩니다.</small></div>
+    ${specs.length > 1 ? `<div><label for="pe-spec">연동 규격</label><select id="pe-spec" name="adapter">${specs.map(item => `<option value="${escape(item.id)}" ${(p.adapter ?? 'standard') === item.id ? 'selected' : ''}>${escape(item.label)}</option>`).join('')}</select><small class="muted">웹하드가 자기 규격으로만 연동할 수 있을 때 그 업체용 규격을 고릅니다.</small></div>` : ''}
+    <label class="switch"><input type="checkbox" name="instantReply" ${p.instantReply ? 'checked' : ''}><i></i>웹훅 응답으로 바로 승인·거절 받기 (웹하드가 사용 요청에 {"result":"approved"}로 답하는 방식)</label>
+    <div class="key-issue"><div><strong>API 키 · 웹훅 서명 키</strong><small class="muted">현재 키 <code>${escape(p.apiKeyHint ?? String(p.apiKey ?? '').slice(0, 12))}…</code> · 웹하드 개발 담당자에게 전달할 키를 새로 발급합니다. 발급하면 이전 키는 바로 폐기됩니다.</small></div>${action('새 키 발급', 'partner-key', `data-id="${p.id}"`, 'btn outline sm', 'refresh')}</div>
     ${demo ? `<label class="switch"><input type="checkbox" name="demoAutoApprove" ${p.demoAutoApprove ? 'checked' : ''}><i></i>데모: 포인트 확정을 3초 뒤 자동 승인 (웹하드 서버 흉내)</label>` : ''}
     <p class="muted small">변경 내용은 즉시 사용자 화면에 반영되고 감사 기록에 남습니다. 이미 접수된 신청은 신청 당시 비율로 처리됩니다. 한도를 넘거나 기준보다 큰 교환·포인트 확정, 미입금 정산금이 신용 한도를 넘는 승인은 제휴사가 승인해도 최고 관리자 2차 승인 후 적립됩니다.</p>
     <button class="btn primary" type="submit">저장</button></form>`;
 }
 
+export function issuedKey(result) {
+  const line = (label, value) => `<label>${label}</label><div class="code-box wide"><code>${escape(value)}</code>${action('복사', 'copy', `data-value="${escape(value)}"`, 'btn outline sm', 'copy')}</div>`;
+  return `<div class="stack"><p class="notice-bar warn small">이 창을 닫으면 키를 다시 볼 수 없습니다. 지금 복사해 웹하드 개발 담당자에게 안전한 방법으로 전달해 주세요. 이전 키는 폐기되었습니다.</p>
+    ${line('API 키 (X-Api-Key)', result.key)}${line('웹훅 서명 키 (서명 확인 · 요청 서명)', result.secret)}
+    <div class="dialog-actions"><button class="btn primary" type="button" data-action="close">복사했습니다</button></div></div>`;
+}
+
 function products(state) {
+  const live = !!state.server?.coupon;
   return `<details class="panel create-box"><summary>${icon('plus', 18)} 새 상품 등록</summary><form class="stack" data-form="product-create">
     <div class="field-grid three"><div><label for="pr-name">상품명</label><input id="pr-name" name="name" required maxlength="40"></div><div><label for="pr-brand">브랜드</label><input id="pr-brand" name="brand" required maxlength="20"></div><div><label for="pr-cat">분류</label><select id="pr-cat" name="category">${['카페', '외식', '편의점', '디저트', '문화', '상품권'].map(c => `<option>${c}</option>`).join('')}</select></div>
-    <div><label for="pr-cost">판매 포인트</label><input id="pr-cost" name="cost" type="number" min="100" required></div><div><label for="pr-supply">공급가(원)</label><input id="pr-supply" name="supplyPrice" type="number" min="0" placeholder="비우면 판매가의 92%"></div><div><label for="pr-stock">재고</label><input id="pr-stock" name="stock" type="number" min="0" value="100" required></div></div>
-    <p class="muted small">판매 포인트 − 공급가 = 쿠폰 마진(수익)입니다. 쿠폰 공급사 API를 연동하면 공급 단가를 자동으로 받아오도록 확장합니다.</p><button class="btn primary sm" type="submit">등록</button></form></details>
-    <section class="panel" data-csv><div class="panel-head"><h2>상품 ${state.products.length}종</h2>${action('CSV', 'csv', 'data-name="쿠폰상품"', 'btn outline sm', 'download')}</div><div class="table-scroll"><table><thead><tr><th>상품</th><th>분류</th><th class="numeric">판매 포인트</th><th class="numeric">공급가</th><th class="numeric">마진</th><th class="numeric">재고</th><th class="numeric">판매 수</th><th>상태</th><th><span class="sr-only">관리</span></th></tr></thead>
-    <tbody>${state.products.map(p => `<tr><td><div class="cell-user"><span class="thumb">${productVisual(p)}</span><span><strong>${escape(p.name)}</strong><small>${escape(p.brand)}</small></span></div></td><td>${escape(p.category)}</td><td class="numeric">${format(p.cost)}</td><td class="numeric">${format(p.supplyPrice ?? 0)}</td><td class="numeric">${format(p.cost - (p.supplyPrice ?? 0))} (${p.cost ? Math.round((p.cost - (p.supplyPrice ?? 0)) / p.cost * 1000) / 10 : 0}%)</td><td class="numeric ${p.stock < 30 ? 'minus' : ''}">${format(p.stock)}</td><td class="numeric">${state.transactions.filter(r => r.type === 'coupon' && r.product === p.id && r.status !== 'canceled').length}</td><td>${pill(p.active ? '판매 중' : '판매 중지', p.active ? 'complete' : 'canceled')}</td><td>${action('수정', 'product-edit', `data-id="${p.id}"`, 'text-btn')}</td></tr>`).join('')}</tbody></table></div></section>`;
+    <div><label for="pr-cost">판매 포인트</label><input id="pr-cost" name="cost" type="number" min="100" required></div><div><label for="pr-supply">공급가(원)</label><input id="pr-supply" name="supplyPrice" type="number" min="0" placeholder="비우면 판매가의 92%"></div><div><label for="pr-stock">재고</label><input id="pr-stock" name="stock" type="number" min="0" value="100" required></div>
+    <div><label for="pr-sku">공급사 상품 코드</label><input id="pr-sku" name="sku" maxlength="128" pattern="[\\w.:\\/\\-]{1,128}" placeholder="계약한 공급사의 상품 코드"></div></div>
+    <p class="muted small">판매 포인트 − 공급가 = 쿠폰 마진(수익)입니다. 공급사 상품 코드는 쿠폰 공급사와 연결했을 때 발행 요청에 쓰는 코드로, 운영 모드에서는 코드가 있는 상품만 구매할 수 있습니다.</p><button class="btn primary sm" type="submit">등록</button></form></details>
+    <section class="panel" data-csv><div class="panel-head"><h2>상품 ${state.products.length}종</h2>${action('CSV', 'csv', 'data-name="쿠폰상품"', 'btn outline sm', 'download')}</div><div class="table-scroll"><table><thead><tr><th>상품</th><th>분류</th><th class="numeric">판매 포인트</th><th class="numeric">공급가</th><th class="numeric">마진</th><th class="numeric">재고</th><th class="numeric">판매 수</th><th>공급사 코드</th><th>상태</th><th><span class="sr-only">관리</span></th></tr></thead>
+    <tbody>${state.products.map(p => `<tr><td><div class="cell-user"><span class="thumb">${productVisual(p)}</span><span><strong>${escape(p.name)}</strong><small>${escape(p.brand)}</small></span></div></td><td>${escape(p.category)}</td><td class="numeric">${format(p.cost)}</td><td class="numeric">${format(p.supplyPrice ?? 0)}</td><td class="numeric">${format(p.cost - (p.supplyPrice ?? 0))} (${p.cost ? Math.round((p.cost - (p.supplyPrice ?? 0)) / p.cost * 1000) / 10 : 0}%)</td><td class="numeric ${p.stock < 30 ? 'minus' : ''}">${format(p.stock)}</td><td class="numeric">${state.transactions.filter(r => r.type === 'coupon' && r.product === p.id && r.status !== 'canceled').length}</td><td>${p.sku ? `<code>${escape(p.sku)}</code>` : live && state.server?.couponProducts?.includes(p.id) ? '<span class="muted small">서버 설정값</span>' : live ? pill('미연결', 'rejected') : '—'}</td><td>${pill(p.active ? '판매 중' : '판매 중지', p.active ? 'complete' : 'canceled')}</td><td>${action('수정', 'product-edit', `data-id="${p.id}"`, 'text-btn')}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
 export function productForm(p) {
-  return `<form class="stack" data-form="product-edit" data-id="${p.id}"><div class="field-grid"><div><label for="pp-cost">판매 포인트</label><input id="pp-cost" name="cost" type="number" min="100" value="${p.cost}" required></div><div><label for="pp-supply">공급가(원)</label><input id="pp-supply" name="supplyPrice" type="number" min="0" value="${p.supplyPrice ?? ''}"></div><div><label for="pp-stock">재고</label><input id="pp-stock" name="stock" type="number" min="0" value="${p.stock}" required></div></div>
+  return `<form class="stack" data-form="product-edit" data-id="${p.id}"><div class="field-grid"><div><label for="pp-cost">판매 포인트</label><input id="pp-cost" name="cost" type="number" min="100" value="${p.cost}" required></div><div><label for="pp-supply">공급가(원)</label><input id="pp-supply" name="supplyPrice" type="number" min="0" value="${p.supplyPrice ?? ''}"></div><div><label for="pp-stock">재고</label><input id="pp-stock" name="stock" type="number" min="0" value="${p.stock}" required></div><div><label for="pp-sku">공급사 상품 코드</label><input id="pp-sku" name="sku" maxlength="128" pattern="[\\w.:\\/\\-]{1,128}" value="${escape(p.sku ?? '')}" placeholder="비우면 연결 안 함"></div></div>
     <label class="switch"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}><i></i>판매 중</label><button class="btn primary" type="submit">저장</button></form>`;
 }
 
@@ -361,7 +379,7 @@ function audit(state, ui) {
   const q = (ui.q ?? '').trim().toLowerCase();
   const list = state.audit.filter(item => !q || (item.action + item.detail + item.target).toLowerCase().includes(q));
   return `<div class="filters"><label class="search-field">${icon('search', 18)}<span class="sr-only">검색</span><input type="search" data-ui="q" value="${escape(ui.q ?? '')}" placeholder="작업, 대상, 내용 검색"></label>${action('CSV', 'csv', 'data-name="감사기록"', 'btn outline sm', 'download')}</div>
-    <section class="panel" data-csv>${list.length ? `<div class="table-scroll"><table><thead><tr><th>일시</th><th>관리자</th><th>작업</th><th>대상</th><th>내용</th></tr></thead><tbody>${list.slice(0, pageSize(ui)).map(item => `<tr><td>${showTime(item.date)}</td><td>${escape(account(state, item.actor)?.name ?? item.actor)}</td><td>${pill(escape(item.action))}</td><td>${escape(item.target)}</td><td class="wrap">${escape(item.detail)}</td></tr>`).join('')}</tbody></table></div>${moreButton(list.length, Math.min(pageSize(ui), list.length))}` : blank('기록이 없습니다.')}</section>`;
+    <section class="panel" data-csv>${list.length ? `<div class="table-scroll"><table><thead><tr><th>일시</th><th>관리자</th><th>작업</th><th>대상</th><th>내용</th></tr></thead><tbody>${list.slice(0, pageSize(ui)).map(item => `<tr><td>${showTime(item.date)}</td><td>${escape(actorName(state, item.actor))}</td><td>${pill(escape(item.action))}</td><td>${escape(item.target)}</td><td class="wrap">${escape(item.detail)}</td></tr>`).join('')}</tbody></table></div>${moreButton(list.length, Math.min(pageSize(ui), list.length))}` : blank('기록이 없습니다.')}</section>`;
 }
 
 function staff(state, me) {
@@ -393,16 +411,24 @@ function integrations(state) {
     ['users', 'Google 로그인', '.env의 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET · Redirect URI: /auth/google/callback', status(server.oauth?.google)],
     ['users', 'Apple 로그인', '.env의 APPLE_CLIENT_ID(서비스 ID) / APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY(.p8) · Return URL: /auth/apple/callback', status(server.oauth?.apple)],
     ['send', '메일 발송', live ? (server.mail ? '.env의 MAIL_WEBHOOK_URL로 이메일 인증·비밀번호 재설정·알림 메일 발송 ({to, subject, text, kind} POST)' : 'MAIL_WEBHOOK_URL 미설정 · 이메일 인증을 요구하지 않고, 비밀번호 재설정 링크는 서버 로그와 관리자 알림으로 남김') : '서버 실행 시 동작', status(live && server.mail, '연동됨', live ? '미설정' : '데모')],
-    ['send', '웹하드 웹훅 발송', live ? (server.webhooks ? 'HMAC 서명 · 실패 시 최대 3회 재시도' : 'WEBHOOK_DELIVERY=off 로 꺼져 있음') : '서버 실행 시 동작', status(live && server.webhooks, '동작 중', '대기')],
-    ['gift', '기프티콘·상품권 공급사', '계약 상품별 발행·취소 결과를 주문에 반영합니다.', status(server.coupon, '접수 가능', '계약 전')],
+    ['send', '웹하드 웹훅 발송', live ? (server.webhooks ? 'HMAC 서명 · 실패하면 30초·2분·10분·30분 뒤 다시 보내 모두 5번 시도' : 'WEBHOOK_DELIVERY=off 로 꺼져 있음') : '서버 실행 시 동작', status(live && server.webhooks, '동작 중', '대기')],
+    ['gift', '기프티콘·상품권 공급사', `계약 상품별 발행·취소 결과를 주문에 반영합니다.${server.coupon ? ` 공급사 상품 코드 연결 ${linked}/${state.products.length}종` : ' 상품 관리에서 상품마다 공급사 상품 코드를 넣어 둡니다.'}`, status(server.coupon, '접수 가능', '계약 전')],
     ['send', '거래 알림톡', '수신 신청한 회원에게 쿠폰 발행·출금 입금 완료·출금 반려·충전 완료 알림 (회원이 등록한 휴대폰 번호로 발송)', status(server.alimtalk, '전달 가능', '계약 전')],
     ['card', '카드 충전 PG', server.pg ? `${escape(server.pg.provider)} ${escape(server.pg.modeLabel)} · 결과 주소 /pay/toss/success · /pay/toss/fail · 웹훅 /pay/toss/webhook` : '.env의 PG_PROVIDER=toss, TOSS_CLIENT_KEY / TOSS_SECRET_KEY 입력 시 결제창으로 충전', status(!!server.pg, server.pg?.mode === 'test' ? '테스트 결제' : '연동됨', live ? '계약 전' : '모의 결제')],
     ['bank', '출금 지급대행(펌뱅킹)', pay.live ? `${escape(pay.name)} API 연동 · 결과 통지 주소 /api/payout/webhook${pay.webhook ? '' : ' (PAYOUT_WEBHOOK_SECRET 미설정: 상태 조회로 확인)'}` : `.env의 PAYOUT_API_URL / PAYOUT_API_KEY 입력 시 자동 이체 · 현재 ${pay.api ? '모의 지급대행으로 흐름만 재현' : '관리자가 수동 지급'}`, status(pay.live, '연동됨', pay.api ? '모의' : '수동 지급')],
     ['bank', '계좌 1원 인증', live ? (server.bankVerify ? '.env의 BANK_VERIFY_URL로 1원 송금 요청 → 회원이 입금자명 숫자 입력' : 'BANK_VERIFY_URL 미설정 · 회원 관리에서 관리자가 명의 확인 후 승인') : '데모: 화면에 인증 숫자 표시', status(live && server.bankVerify, '연동됨', live ? '관리자 승인' : '데모')],
     ['shield', '본인 확인', '휴대폰 본인인증(PASS 등)으로 실명·명의 확인 (계약 후 가입 단계에 연결)', status(false, '', '계약 전')],
   ];
-  return `<section class="panel"><h2>외부 연동 상태</h2><ul class="integration-list">${rows.map(([glyph, name, copy, badge]) => `<li><span class="feature-icon tone-1">${icon(glyph, 20)}</span><div><strong>${name}</strong><small>${copy}</small></div>${badge}</li>`).join('')}</ul></section>
-    ${panel('제휴사 API 상태', `<div class="table-scroll"><table><thead><tr><th>제휴사</th><th>상태</th><th>API 키</th><th>웹훅</th><th>최근 API 호출</th></tr></thead><tbody>${state.partners.map(p => { const last = lastCall(p.id); return `<tr><td><strong>${escape(p.name)}</strong></td><td>${pill(p.active ? '운영' : '중지', p.active ? 'complete' : 'canceled')}</td><td><code>${escape(p.apiKeyHint ?? (p.apiKey ?? '').slice(0, 12))}…</code></td><td>${p.webhook ? `<code>${escape(p.webhook.replace(/^https:\/\//, '').slice(0, 34))}</code>` : '—'}</td><td>${last ? showTime(last.date) + ' · ' + last.status : '—'}</td></tr>`; }).join('')}</tbody></table></div>`)}
+  const linked = state.products.filter(p => p.sku || server.couponProducts?.includes(p.id)).length;
+  const warnings = [...(server.warnings ?? []), ...(server.coupon && linked < state.products.filter(p => p.active).length ? [`쿠폰 공급사: 판매 중인 상품 ${state.products.filter(p => p.active).length}종 가운데 ${linked}종만 공급사 상품 코드가 연결돼 있습니다. 나머지는 구매할 수 없습니다 (상품 관리에서 코드 입력).`] : [])];
+  return `${warnings.length ? `<section class="panel"><h2>설정 점검</h2><ul class="check-list">${warnings.map(text => `<li>${icon('alert', 16)}<span>${escape(text)}</span></li>`).join('')}</ul></section>` : ''}<section class="panel"><h2>외부 연동 상태</h2><ul class="integration-list">${rows.map(([glyph, name, copy, badge]) => `<li><span class="feature-icon tone-1">${icon(glyph, 20)}</span><div><strong>${name}</strong><small>${copy}</small></div>${badge}</li>`).join('')}</ul></section>
+    ${panel('제휴사 API 상태', `<div class="table-scroll"><table><thead><tr><th>제휴사</th><th>상태</th><th>API 키</th><th>웹훅</th><th>연동 규격</th><th>최근 API 호출</th></tr></thead><tbody>${state.partners.map(p => { const last = lastCall(p.id); return `<tr><td><strong>${escape(p.name)}</strong></td><td>${pill(p.active ? '운영' : '중지', p.active ? 'complete' : 'canceled')}</td><td><code>${escape(p.apiKeyHint ?? (p.apiKey ?? '').slice(0, 12))}…</code></td><td>${p.webhook ? `<code>${escape(p.webhook.replace(/^https:\/\//, '').slice(0, 34))}</code>` : '—'}</td><td>${escape((server.adapters ?? []).find(item => item.id === (p.adapter ?? 'standard'))?.label ?? (p.adapter && p.adapter !== 'standard' ? p.adapter + ' (파일 없음 · 표준으로 동작)' : '표준 규격'))}</td><td>${last ? showTime(last.date) + ' · ' + last.status : '—'}</td></tr>`; }).join('')}</tbody></table></div>`)}
+    ${(() => {
+      const hooks = (state.webhooks ?? []).slice(0, 15);
+      const label = { delivered: '전송 완료', failed: '전송 실패', retry: '재시도 대기', queued: live ? '전송 대기' : '데모: 전송 안 함', skipped: '보내지 않음' };
+      const tone = { delivered: 'complete', failed: 'rejected', retry: 'pending', queued: 'pending' };
+      return panel('최근 웹훅 전송', hooks.length ? `<div class="table-scroll"><table><thead><tr><th>시각</th><th>제휴사</th><th>이벤트</th><th>결과</th><th>시도</th><th>응답</th></tr></thead><tbody>${hooks.map(h => `<tr><td>${showTime(h.date)}</td><td>${escape(state.partners.find(p => p.id === h.partner)?.name ?? h.partner)}</td><td><code>${escape(h.event)}</code></td><td>${pill(label[h.status] ?? escape(h.status), tone[h.status] ?? 'canceled')}${h.decision ? ` <small class="muted">응답으로 ${h.decision === 'approve' ? '승인' : '거절'}</small>` : ''}</td><td>${h.attempts ?? 0}회</td><td>${h.code ? 'HTTP ' + escape(String(h.code)) : escape(h.error ?? '—')}</td></tr>`).join('')}</tbody></table></div>` : blank('전송 기록이 없습니다.', 'send'));
+    })()}
     <section class="panel"><h2>서버 실행 방법</h2><pre class="code-sample">npm run dev            # http://localhost:3070
 cp .env.example .env   # 소셜 로그인 키, 운영 옵션 설정
 DEMO_MODE=off          # 운영 모드 (외부 주소로 열면 자동으로 운영 모드)</pre></section>`;

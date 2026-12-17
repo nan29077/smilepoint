@@ -18,6 +18,7 @@ import { bankCodes, testPassword } from './catalog.js';
 import { providerConfig, pendingJobs, finishJob, staleVoucherJobs } from './provider-jobs.mjs';
 import { createPayoutProvider } from './payout.mjs';
 import { createPg } from './pg.mjs';
+import { adapterFor, adapterList, adapters, checkCommands, DECIDABLE, loadAdapters } from './webhard.mjs';
 import * as S from './state.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -25,6 +26,13 @@ loadEnv(join(root, '.env'));
 const env = process.env;
 const port = Number(env.PORT || 3070);
 const host = env.HOST || '127.0.0.1';
+// 설정이 잘못돼 시작하지 못할 때는 긴 오류 추적 대신 이유 한 줄만 보여 준다 (시작한 뒤의 오류는 그대로 기록하고 종료).
+let booted = false;
+process.on('uncaughtException', error => {
+  if (booted) console.error('[치명적 오류]', error);
+  else console.error(`\n[시작 실패] ${error?.message ?? error}\n설정(.env)과 데이터 폴더를 확인한 뒤 다시 실행해 주세요.`);
+  process.exit(1);
+});
 const publicUrl = (env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/$/, '');
 const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
 // 데모 모드(테스트 계정 로그인·데모 초기화·인증번호 화면 표시)는 내 PC(127.0.0.1)에서 실행할 때만 기본으로 켜진다.
@@ -37,12 +45,39 @@ const proxyHops = env.TRUST_PROXY === 'on' ? Math.max(1, Number(env.TRUST_PROXY_
 const sessionDays = 7;
 const staffSessionHours = Math.max(1, Number(env.STAFF_SESSION_HOURS) || 12); // 운영진(최고·웹하드 관리자) 로그인 유지 시간
 if (demo && !loopback) console.warn('\n[보안 경고] 외부에서 접속할 수 있는 주소에서 데모 모드가 켜져 있습니다. 누구나 테스트 계정(최고 관리자 포함)으로 로그인할 수 있습니다. 운영 전 DEMO_MODE=off로 바꾸세요.\n');
+// ───────── 연동 설정 점검 (시작할 때 한 번) ─────────
+// 주소 형식이 틀리면 시작하지 않는다 (요청할 때마다 조용히 실패하는 것보다 시작 단계에서 알리는 편이 안전하다).
+// 그 밖의 누락·위험 설정은 [연동 점검] 경고로 남긴다.
+const configWarnings = [];
+{
+  const local = name => /^(localhost|127\.|\[?::1\]?$)/.test(name);
+  const warn = text => configWarnings.push(text);
+  for (const key of ['PUBLIC_URL', 'MAIL_WEBHOOK_URL', 'BANK_VERIFY_URL', 'PAYOUT_API_URL', 'TOSS_API_URL']) {
+    if (!env[key]) continue;
+    let parsed;
+    try { parsed = new URL(env[key]); } catch { throw new Error(`${key} 값이 올바른 주소가 아닙니다: ${env[key]}`); }
+    if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error(`${key}는 http:// 또는 https:// 로 시작해야 합니다: ${env[key]}`);
+    if (!demo && parsed.protocol === 'http:' && !local(parsed.hostname)) warn(`${key}가 http 주소입니다. 운영에서는 https를 써야 내용과 인증 키가 평문으로 노출되지 않습니다.`);
+  }
+  if (!demo && !publicUrl.startsWith('https://')) warn('PUBLIC_URL이 https가 아닙니다. 로그인 쿠키에 Secure가 붙지 않고, 소셜 로그인·Apple·PG 결제 복귀 주소로 등록할 수 없습니다.');
+  if (!demo && loopback && !proxyHops) warn('HOST가 127.0.0.1인데 TRUST_PROXY가 꺼져 있습니다. 리버스 프록시 뒤라면 모든 접속이 같은 IP로 보여 로그인 시도 제한과 제휴사 허용 IP 확인이 잘못 동작합니다. TRUST_PROXY=on을 넣어 주세요.');
+  if (!!env.PAYOUT_API_URL !== !!env.PAYOUT_API_KEY) warn(`지급대행: ${env.PAYOUT_API_URL ? 'PAYOUT_API_KEY' : 'PAYOUT_API_URL'}가 비어 있어 지급대행 연동을 끈 채 시작합니다.`);
+  if (env.PAYOUT_API_URL && env.PAYOUT_API_KEY && !env.PAYOUT_WEBHOOK_SECRET) warn('지급대행: PAYOUT_WEBHOOK_SECRET이 없어 이체 결과 통지를 받지 못합니다 (1분 간격 상태 조회로만 확인).');
+  if (env.MAIL_WEBHOOK_URL && !env.MAIL_WEBHOOK_TOKEN) warn('메일: MAIL_WEBHOOK_TOKEN이 없어 인증 없이 메일 발송 주소를 호출합니다.');
+  if (env.BANK_VERIFY_URL && !env.BANK_VERIFY_TOKEN) warn('1원 인증: BANK_VERIFY_TOKEN이 없어 인증 없이 송금 요청 주소를 호출합니다.');
+  if (demo && env.PAYOUT_API_URL && env.PAYOUT_API_KEY && !local(new URL(env.PAYOUT_API_URL).hostname)) warn('데모 모드인데 실제 지급대행 주소가 설정돼 있습니다. 테스트 계정으로 로그인한 누구나 출금을 승인해 실제 송금을 일으킬 수 있습니다.');
+  if (demo && /^live_/.test(String(env.TOSS_SECRET_KEY ?? ''))) warn('데모 모드인데 토스페이먼츠 라이브 키가 설정돼 있습니다. 실제 카드 결제가 일어납니다.');
+}
 const payout = createPayoutProvider(env, { demo }); // 실제 지급대행 | 모의(데모) | null(운영 모드에서 미설정)
 // 쿠폰 공급사(기프티콘 등) API 연동 여부. 연동 전 운영 모드에서는 쿠폰 구매를 막는다 (자체 생성 번호는 실제 매장에서 쓸 수 없음).
 const connectors = providerConfig(env, demo);
 const couponLive = !!connectors.voucher;
+if (env.VOUCHER_ENABLED === 'on' && demo) configWarnings.push('쿠폰 공급사: 데모 모드에서는 공급사 연결(VOUCHER_ENABLED)이 꺼집니다. 운영 모드(DEMO_MODE=off)에서만 동작합니다.');
+if (env.ALIMTALK_ENABLED === 'on' && demo) configWarnings.push('알림톡: 데모 모드에서는 알림톡 연결(ALIMTALK_ENABLED)이 꺼집니다. 운영 모드(DEMO_MODE=off)에서만 동작합니다.');
 // 카드 충전 PG (토스페이먼츠). 키 설정이 잘못되면 시작하지 않는다 (잘못된 키로 결제를 받는 사고 방지).
 const pg = createPg(env);
+// 웹하드 업체별 연동 어댑터 (webhard.mjs). adapters/ 폴더에 업체별 파일이 있으면 읽어 등록한다.
+const customAdapters = await loadAdapters(env.WEBHARD_ADAPTER_DIR || join(root, 'adapters'));
 
 // ───────── 비밀번호: scrypt ─────────
 S.security.hash = text => {
@@ -392,7 +427,68 @@ async function handleOAuth(request, response, url) {
 // ───────── 제휴사 서버용 API (/api/v1) ─────────
 const seenSignatures = new Map(); // 재전송 방지: 최근 10분 동안 받은 요청 서명
 setInterval(() => { const cut = Date.now() - 600000; for (const [key, at] of seenSignatures) if (at < cut) seenSignatures.delete(key); }, 60000).unref();
+// 업체 규격 통지: 자기 규격으로만 보낼 수 있는 웹하드는 POST /api/v1/inbound/{제휴사 ID} 로 보내고, 그 업체의 어댑터(webhard.mjs)가 표준 동작으로 바꾼다.
+// 인증: X-Api-Key가 그 제휴사의 키와 같거나, 어댑터가 서명을 직접 확인한다고 선언한 경우(verifiesInbound)에만 받는다.
+async function handlePartnerInbound(request, response, url, partnerId) {
+  const started = Date.now();
+  const partner = db.partners.find(item => item.id === partnerId);
+  const adapter = partner && adapterFor(partner);
+  if (!partner || typeof adapter.inbound !== 'function' || request.method !== 'POST') return json(response, 404, { error: 'not_found' });
+  const finish = (status, body) => {
+    S.apiLog(db, { partner: partner.id, method: 'POST', path: `${url.pathname} (${adapter.id})`, status, ms: Date.now() - started, source: 'partner-api', ip: ip(request) });
+    persist();
+    if (db.webhooks?.some(item => item.status === 'queued')) setImmediate(deliverWebhooks);
+    if (db.mailQueue?.length) setImmediate(deliverMails);
+    json(response, status, body);
+  };
+  if (limited('api:' + ip(request), 30)) return json(response, 429, { error: 'too_many_requests' });
+  const key = String(request.headers['x-api-key'] ?? '');
+  if (key ? !sameText(partner.apiKey, key) : adapter.verifiesInbound !== true) {
+    failed('api:' + ip(request));
+    if (limited('api:' + ip(request), 30)) return json(response, 429, { error: 'too_many_requests' });
+    return json(response, 401, { error: 'invalid_api_key', message: 'X-Api-Key가 올바르지 않습니다.' });
+  }
+  const enforceIp = env.ENFORCE_PARTNER_IP === 'on' || (!demo && env.ENFORCE_PARTNER_IP !== 'off');
+  if (enforceIp && !S.ipAllowed(partner, ip(request))) return finish(403, { error: 'ip_not_allowed', message: '등록되지 않은 IP에서 호출했습니다.' });
+  let raw = '';
+  try { raw = await readRaw(request, 64 * 1024); } catch (error) { return finish(error.status === 413 ? 413 : 400, { error: error.status === 413 ? 'payload_too_large' : 'invalid_request' }); }
+  let body = null;
+  try { body = raw ? JSON.parse(raw) : null; } catch { /* JSON이 아닌 규격(폼 등)은 어댑터가 raw로 해석한다 */ }
+  let parsed;
+  try {
+    parsed = await adapter.inbound({ partner: { id: partner.id, name: partner.name }, secret: partner.webhookSecret, headers: request.headers, raw, body, query: url.searchParams });
+    checkCommands(parsed?.commands ?? []);
+  } catch (error) {
+    const status = error.status >= 400 && error.status < 500 ? error.status : 500;
+    if (status === 500) console.error(`[웹하드 어댑터 ${adapter.id}] 통지 해석 오류:`, error.message);
+    if (status === 401) failed('api:' + ip(request)); // 서명이 틀린 통지를 계속 보내면 잠시 막는다
+    return finish(status, { error: status === 401 ? 'invalid_signature' : status === 500 ? 'adapter_error' : 'invalid_request', message: status === 500 ? '통지를 해석하지 못했습니다.' : error.message });
+  }
+  // 해석한 동작은 한꺼번에 반영한다: 하나라도 실패하면 이 통지의 변경을 모두 되돌린다 (백업부터 복구까지 await 없음).
+  const actor = S.apiActor(partner.id);
+  const backup = JSON.stringify(db);
+  try {
+    const results = (parsed?.commands ?? []).map(command => {
+      if (command.type === 'transfer') { const r = S.transferIn(db, partner.id, command); return { type: 'transfer', transferId: r.transfer.transferId, duplicate: r.duplicate, status: r.transfer.status }; }
+      if (command.type === 'cancel') { const r = S.cancelTransfer(db, actor, String(command.transferId ?? ''), command.reason ?? '', partner.id); return { type: 'cancel', transferId: r.transferId, status: r.status }; }
+      const item = command.type === 'approve' ? S.approveConfirm(db, actor, String(command.confirmationId ?? '')) : S.rejectConfirm(db, actor, String(command.confirmationId ?? ''), command.reason ?? '');
+      return { type: command.type, confirmationId: item.id, status: item.status, review: item.status === 'pending' && item.partnerApproved ? 'admin_review' : null };
+    });
+    return finish(parsed?.status ?? 200, parsed?.response ?? { ok: true, results });
+  } catch (error) {
+    if (!error.keep) db = JSON.parse(backup);
+    const status = error.status ?? 500;
+    if (status >= 500) console.error(error);
+    const failure = { error: error.code ?? 'request_failed', message: status >= 500 ? '서버 오류가 발생했습니다.' : error.message };
+    // 업체 규격의 오류 응답 모양이 따로 있으면 어댑터가 바꾼다 (없으면 표준 오류 JSON).
+    let shaped = null;
+    try { shaped = adapter.inboundError?.({ status, ...failure }) ?? null; } catch (shapeError) { console.error(`[웹하드 어댑터 ${adapter.id}] 오류 응답 생성 실패:`, shapeError.message); }
+    return finish(shaped?.status ?? status, shaped?.response ?? failure);
+  }
+}
 async function handlePartnerApi(request, response, url) {
+  const inbound = /^\/api\/v1\/inbound\/([\w-]{1,40})$/.exec(url.pathname);
+  if (inbound) return handlePartnerInbound(request, response, url, inbound[1]);
   const started = Date.now();
   const key = String(request.headers['x-api-key'] ?? '');
   const partner = key ? db.partners.find(item => item.apiKey && sameText(item.apiKey, key)) : null;
@@ -410,8 +506,10 @@ async function handlePartnerApi(request, response, url) {
   // 허용 IP를 등록한 제휴사는 운영 모드에서 기본으로 IP를 확인한다 (ENFORCE_PARTNER_IP=off로 끌 수 있음, 데모는 =on일 때만)
   const enforceIp = env.ENFORCE_PARTNER_IP === 'on' || (!demo && env.ENFORCE_PARTNER_IP !== 'off');
   if (enforceIp && !S.ipAllowed(partner, ip(request))) return finish(403, { error: 'ip_not_allowed', message: '등록되지 않은 IP에서 호출했습니다. 최고 관리자에게 허용 IP 등록을 요청하세요.' });
-  const manager = db.accounts.find(item => item.role === 'partner' && item.partnerId === partner.id && item.status === 'active');
+  // 처리 주체: API 키로 인증된 제휴사 서버. 웹하드 담당자 계정이 없어도(대시보드를 쓰지 않는 업체) API만으로 승인·거절·취소·회수할 수 있다.
+  const actor = S.apiActor(partner.id);
   const parts = url.pathname.split('/').filter(Boolean); // api v1 ...
+  const page = () => ({ limit: Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 100)), offset: Math.max(0, Number(url.searchParams.get('offset')) || 0) });
   const view = row => ({ id: row.id, status: row.status, member: row.member ?? S.account(db, row.userId)?.links?.[partner.id]?.loginId ?? null, amount: row.source, points: row.points, rate: row.rate, requestedAt: row.date, processedAt: row.updated ?? null, reason: row.reason ?? null,
     review: row.partnerApproved && row.status === 'pending' ? { status: 'admin_review', reason: row.review } : null, reversed: row.reversed ? { at: row.reversed.at, reason: row.reversed.reason } : null });
   // 본문을 먼저 다 읽은 뒤 백업한다. (본문을 기다리는 동안 다른 요청이 저장한 변경이 오류 복구 때 함께 지워지지 않도록,
@@ -431,7 +529,7 @@ async function handlePartnerApi(request, response, url) {
     const expected = 'sha256=' + createHmac('sha256', partner.webhookSecret).update(`${timestamp}.${request.method}.${url.pathname}${url.search}.${raw}`).digest('hex');
     if (!/^\d{9,11}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return finish(401, { error: 'invalid_timestamp', message: 'X-SmilePoint-Timestamp가 없거나 5분 넘게 차이 납니다.' });
     if (!signature || !sameText(signature, expected)) return finish(401, { error: 'invalid_signature', message: '요청 서명이 올바르지 않습니다.' });
-    if (seenSignatures.has(signature)) return finish(409, { error: 'replayed_request', message: '이미 처리한 요청 서명입니다.' });
+    if (seenSignatures.has(signature)) return finish(409, { error: 'replayed_request', message: '이미 처리한 요청 서명입니다. 재시도할 때는 X-SmilePoint-Timestamp를 새로 만들어 다시 서명해 주세요.' });
     seenSignatures.set(signature, Date.now());
   }
   const backup = JSON.stringify(db);
@@ -444,11 +542,10 @@ async function handlePartnerApi(request, response, url) {
       return finish(200, { data: rows.slice(offset, offset + limit).map(view), total: rows.length, next: offset + limit < rows.length ? offset + limit : null });
     }
     if (request.method === 'POST' && parts[2] === 'exchanges' && ['approve', 'reject', 'reverse'].includes(parts[4]) && parts.length === 5) {
-      if (!manager) return finish(409, { error: 'no_manager', message: '활성 담당자 계정이 없습니다.' });
       const row = db.transactions.find(item => item.id === parts[3] && item.type === 'exchange' && item.partner === partner.id);
       if (!row) return finish(404, { error: 'not_found' });
-      if (parts[4] === 'reverse') S.reverseExchange(db, manager.id, row.id, body.reason ?? '');
-      else S.update(db, manager.id, row.id, parts[4] === 'approve' ? 'complete' : 'rejected', body.reason ?? '');
+      if (parts[4] === 'reverse') S.reverseExchange(db, actor, row.id, body.reason ?? '');
+      else S.update(db, actor, row.id, parts[4] === 'approve' ? 'complete' : 'rejected', body.reason ?? '');
       return finish(200, { data: view(row) });
     }
     if (request.method === 'GET' && parts[2] === 'link-requests' && parts.length === 3) return finish(200, { data: S.linkRequests(db, partner.id) });
@@ -471,8 +568,7 @@ async function handlePartnerApi(request, response, url) {
         return item ? finish(200, { data: item }) : finish(404, { error: 'not_found' });
       }
       if (request.method === 'POST' && parts.length === 5 && parts[4] === 'cancel') {
-        if (!manager) return finish(409, { error: 'no_manager', message: '활성 담당자 계정이 없습니다.' });
-        return finish(200, { data: S.cancelTransfer(db, manager.id, decodeURIComponent(parts[3]), body.reason ?? '', partner.id) });
+        return finish(200, { data: S.cancelTransfer(db, actor, decodeURIComponent(parts[3]), body.reason ?? '', partner.id) });
       }
     }
     // ── 정산서: 발행된 정산서 목록 (웹훅 settlement.issued 로도 전달)
@@ -481,18 +577,24 @@ async function handlePartnerApi(request, response, url) {
         .map(item => ({ id: item.id, from: item.from, to: item.to, count: item.count, amount: item.points, gross: item.gross ?? item.points, deduct: item.deduct ?? 0, adjustments: item.adjustments ?? [], source: item.source, status: item.status, due: item.due, issuedAt: item.issuedAt, paidAt: item.paidAt ?? null, paidAmount: item.paidAmount ?? null }));
       return finish(200, { data: list });
     }
+    // 정산서 확인·이의 제기 (대시보드를 쓰지 않는 웹하드도 API로 처리할 수 있게)
+    if (request.method === 'POST' && parts[2] === 'statements' && parts.length === 5 && ['confirm', 'dispute'].includes(parts[4])) {
+      const item = parts[4] === 'confirm' ? S.ackStatement(db, actor, parts[3]) : S.disputeStatement(db, actor, parts[3], body.message ?? body.reason ?? '');
+      return finish(200, { data: { id: item.id, status: item.status, confirmedAt: item.ack?.at ?? null, dispute: item.dispute ? { at: item.dispute.at, message: item.dispute.message } : null } });
+    }
     // ── 포인트 확정 요청: 회원이 확정하면 웹훅 points.confirm_requested 로 알리고, 웹하드가 승인·거절 API를 호출한다
     if (parts[2] === 'confirmations') {
       const confirmView = item => ({ id: item.id, status: item.status, member: item.member, points: item.points, source: item.source, transfers: item.transfers, requestedAt: item.date, processedAt: item.updated ?? null, reason: item.reason ?? null,
         review: item.status === 'pending' && item.partnerApproved ? { status: 'admin_review', reason: item.review } : null });
       if (request.method === 'GET' && parts.length === 3) {
+        // 다른 목록과 같이 limit(최대 200)·offset으로 나눠 받는다. 대기 건이 200건을 넘어도 next로 끝까지 읽을 수 있다.
         const status = url.searchParams.get('status');
+        const { limit, offset } = page();
         const list = (db.confirmations ?? []).filter(item => item.partner === partner.id && (!status || item.status === status));
-        return finish(200, { data: list.slice(0, 200).map(confirmView), total: list.length });
+        return finish(200, { data: list.slice(offset, offset + limit).map(confirmView), total: list.length, next: offset + limit < list.length ? offset + limit : null });
       }
       if (request.method === 'POST' && parts.length === 5 && ['approve', 'reject'].includes(parts[4])) {
-        if (!manager) return finish(409, { error: 'no_manager', message: '활성 담당자 계정이 없습니다.' });
-        const item = parts[4] === 'approve' ? S.approveConfirm(db, manager.id, parts[3]) : S.rejectConfirm(db, manager.id, parts[3], body.reason ?? '');
+        const item = parts[4] === 'approve' ? S.approveConfirm(db, actor, parts[3]) : S.rejectConfirm(db, actor, parts[3], body.reason ?? '');
         return finish(200, { data: confirmView(item) });
       }
     }
@@ -533,8 +635,11 @@ function postJson(target, body, headers, timeout = 5000) {
     const hostname = url.hostname.replace(/^\[|\]$/g, '');
     if (S.isPrivateHost(hostname) || (isIP(hostname) && S.isPrivateIp(hostname))) return reject(Object.assign(new Error('blocked'), { code: 'BLOCKED_PRIVATE_ADDRESS' }));
     const req = httpsRequest(url, { method: 'POST', lookup: guardedLookup, timeout, headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'User-Agent': 'SmilePoint-Webhook/1', ...headers } }, res => {
-      res.resume();
-      res.on('end', () => resolve(res.statusCode));
+      // 응답 본문은 앞 8KB만 읽는다 (사용 요청에 대한 즉시 승인·거절 응답 해석용).
+      let size = 0; const chunks = [];
+      res.on('data', chunk => { if (size < 8192) { chunks.push(chunk); size += chunk.length; } });
+      res.on('end', () => resolve({ code: res.statusCode, text: Buffer.concat(chunks).toString('utf8').slice(0, 8192) }));
+      res.on('error', reject);
     });
     req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'TIMEOUT' })));
     req.on('error', reject);
@@ -542,6 +647,26 @@ function postJson(target, body, headers, timeout = 5000) {
   });
 }
 
+// 웹훅 응답(또는 업체 규격 통지)으로 받은 승인·거절을 반영한다. 실패해도 웹훅 전송 결과에는 영향을 주지 않고 연동 기록에 남긴다.
+function applyDecision(partner, hook, decision) {
+  const id = String(hook.data?.[DECIDABLE[hook.event]] ?? '');
+  const actor = S.apiActor(partner.id);
+  const backup = JSON.stringify(db);
+  try {
+    if (hook.event === 'points.confirm_requested') decision.type === 'approve' ? S.approveConfirm(db, actor, id) : S.rejectConfirm(db, actor, id, decision.reason ?? '');
+    else S.update(db, actor, id, decision.type === 'approve' ? 'complete' : 'rejected', decision.reason || (decision.type === 'reject' ? '웹하드에서 승인이 거절되었습니다.' : ''));
+    const current = (db.webhooks ?? []).find(item => item.id === hook.id);
+    if (current) current.decision = decision.type;
+    S.apiLog(db, { partner: partner.id, method: 'REPLY', path: `${hook.event} → ${decision.type} (${id})`, status: 200, ms: 0, source: 'webhook' });
+  } catch (error) {
+    db = JSON.parse(backup);
+    // 이미 처리된 요청(승인 API를 먼저 호출했거나 재전송에 다시 답한 경우)은 정상이다. 그 밖의 오류만 기록한다.
+    if (error.status !== 409) { console.error('[웹훅] 즉시 응답 반영 실패:', hook.event, id, error.message); S.apiLog(db, { partner: partner.id, method: 'REPLY', path: `${hook.event} → ${decision.type} (${id})`, status: error.status ?? 500, ms: 0, source: 'webhook' }); }
+  }
+}
+// 웹훅 재시도: 실패하면 30초 · 2분 · 10분 · 30분 뒤에 다시 보내 모두 5번까지 시도한다 (웹하드 서버의 배포·재시작 시간을 넘길 수 있게).
+// 그래도 못 보낸 이벤트는 '전송 실패'로 남고, 웹하드는 조회 API(확정 요청·연결 인증번호·정산서)로 같은 내용을 가져갈 수 있다.
+const WEBHOOK_RETRY_MS = [30000, 120000, 600000, 1800000];
 let delivering = false;
 async function deliverWebhooks() {
   if (delivering || !webhookDelivery) return;
@@ -553,27 +678,42 @@ async function deliverWebhooks() {
       const hook = pick();
       if (!hook) continue;
       const partner = db.partners.find(item => item.id === hook.partner);
-      if (!partner?.webhook) { Object.assign(hook, { status: 'skipped', error: '웹훅 주소 없음' }); continue; }
+      if (!partner) { Object.assign(hook, { status: 'skipped', error: '제휴사 없음' }); continue; }
+      // 보낼 요청은 그 웹하드의 연동 어댑터가 만든다 (기본: 표준 규격 웹훅). 표준 본문·서명 헤더를 넘겨주고, 업체 규격이면 어댑터가 바꾼다.
+      const adapter = adapterFor(partner);
       const body = JSON.stringify({ id: hook.id, event: hook.event, data: hook.data, sentAt: new Date().toISOString() });
+      // 서명: 웹훅 서명 키로 "타임스탬프.본문"을 HMAC — 수신 측은 시각이 5분 이내인지와 서명을 함께 확인해 재전송 공격을 막는다.
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const secret = partner.webhookSecret || partner.apiKey;
+      const standardHeaders = { 'X-SmilePoint-Event': hook.event, 'X-SmilePoint-Timestamp': timestamp, 'X-SmilePoint-Signature': 'sha256=' + createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex') };
+      let target = null;
+      try { target = adapter.outbound({ partner, hook, body, standardHeaders, secret }); }
+      catch (error) { console.error(`[웹훅] 어댑터(${adapter.id}) 요청 생성 오류:`, error.message); Object.assign(hook, { status: 'failed', error: 'ADAPTER_ERROR', attempts: (hook.attempts ?? 0) + 1 }); continue; }
+      if (!target?.url) { Object.assign(hook, { status: 'skipped', error: partner.webhook ? '이 연동 규격에서 보내지 않는 이벤트' : '웹훅 주소 없음' }); continue; }
       const started = Date.now();
       const result = { attempts: (hook.attempts ?? 0) + 1 };
+      let decision = null;
       try {
-        // 서명: 웹훅 서명 키로 "타임스탬프.본문"을 HMAC — 수신 측은 시각이 5분 이내인지와 서명을 함께 확인해 재전송 공격을 막는다.
-        const timestamp = String(Math.floor(Date.now() / 1000));
-        const secret = partner.webhookSecret || partner.apiKey;
-        result.code = await postJson(partner.webhook, body, { 'X-SmilePoint-Event': hook.event, 'X-SmilePoint-Timestamp': timestamp, 'X-SmilePoint-Signature': 'sha256=' + createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex') });
-        result.status = result.code >= 200 && result.code < 300 ? 'delivered' : result.attempts >= 3 ? 'failed' : 'retry';
+        const reply = await postJson(target.url, String(target.body ?? ''), target.headers ?? {});
+        result.code = reply.code;
+        let read;
+        try { read = adapter.reply({ partner, hook, status: reply.code, text: reply.text }) ?? {}; }
+        catch (error) { console.error(`[웹훅] 어댑터(${adapter.id}) 응답 해석 오류:`, error.message); read = { delivered: reply.code >= 200 && reply.code < 300 }; }
+        result.status = read.delivered ? 'delivered' : result.attempts > WEBHOOK_RETRY_MS.length ? 'failed' : 'retry';
+        if (read.delivered && read.decision && DECIDABLE[hook.event]) decision = read.decision;
       } catch (error) {
-        result.status = error.code === 'BLOCKED_PRIVATE_ADDRESS' || result.attempts >= 3 ? 'failed' : 'retry';
+        result.status = error.code === 'BLOCKED_PRIVATE_ADDRESS' || result.attempts > WEBHOOK_RETRY_MS.length ? 'failed' : 'retry';
         result.error = error.code ?? error.name;
       }
       result.ms = Date.now() - started;
-      if (result.status === 'retry') result.next = Date.now() + result.attempts * 30000;
+      if (result.status === 'retry') result.next = Date.now() + WEBHOOK_RETRY_MS[result.attempts - 1];
       const current = pick();
       if (current) Object.assign(current, result);
       let path = '';
-      try { path = new URL(partner.webhook).pathname; } catch {}
+      try { path = new URL(target.url).pathname; } catch {}
       S.apiLog(db, { partner: partner.id, method: 'POST', path: `${path} (${hook.event})`, status: result.code ?? 0, ms: result.ms, source: 'webhook' });
+      // 웹하드가 사용 요청에 바로 승인·거절로 답한 경우: 승인 API를 호출한 것과 똑같이 반영한다 (고액·한도 초과는 2차 승인으로 넘어감).
+      if (decision && current) applyDecision(partner, hook, decision);
     }
     persist();
   } catch (error) { console.error('[웹훅] 전송 처리 오류:', error); } // 주기 작업의 오류로 서버가 멈추지 않게 한다
@@ -659,7 +799,7 @@ async function processPayouts() {
       const attempts = pending.payout.attempts;
       pending.payout.checkedAt = Date.now();
       try {
-        const result = await payout.status({ transferId: id });
+        const result = await payout.status({ transferId: S.payoutTransferId(pending) });
         const row = db.transactions.find(item => item.id === id);
         if (!['sent', 'checking'].includes(row?.payout?.status) || row.payout.attempts !== attempts) continue;
         row.payout.checkedAt = Date.now();
@@ -708,8 +848,18 @@ async function handlePayoutWebhook(request, response) {
   let data;
   try { data = JSON.parse(raw); } catch { return json(response, 400, { error: 'invalid_json' }); }
   const event = payout.parseWebhook(data);
-  const row = db.transactions.find(item => item.id === event.transferId && item.type === 'withdrawal');
-  if (!row) return json(response, 404, { error: 'unknown_transfer' });
+  const found = S.payoutByTransfer(db, event.transferId);
+  if (!found) return json(response, 404, { error: 'unknown_transfer' });
+  const { row } = found;
+  if (!found.current) {
+    // 다시 보내기 전의 이전 시도에 대한 늦은 통지. 실패 통지는 무시하고, 송금 완료 통지면 이중 송금일 수 있으므로 운영팀에 바로 알린다.
+    if (event.state === 'paid' && !(row.payout?.staleNotices ?? []).includes(event.transferId)) {
+      row.payout = { ...row.payout, staleNotices: [...(row.payout?.staleNotices ?? []), event.transferId].slice(-5) };
+      S.notify(db, 'admin', `주의: 출금 ${row.id}의 이전 이체 시도(${event.transferId})가 지급대행사에서 송금 완료로 통지되었습니다. 다시 보낸 이체와 이중 송금이 아닌지 지급대행사 관리 화면에서 확인해 주세요.`, 'app/admin/payouts');
+      persist();
+    }
+    return json(response, 200, { ok: true, ignored: 'stale_attempt', status: row.status });
+  }
   if (row.status === 'rejected' && event.state === 'paid' && !row.payout?.lateNotice) {
     // 이미 반려(포인트 복원)한 출금이 실제로는 송금된 경우: 관리자가 바로 알 수 있게 한다.
     row.payout = { ...row.payout, lateNotice: true, ref: event.ref || row.payout?.ref };
@@ -812,7 +962,7 @@ async function handlePg(request, response, url) {
   if (!S.chargeByOrder(db, orderId) || !paymentKey) return json(response, 200, { ok: true, ignored: true });
   try {
     const result = await pg.get(paymentKey);
-    if (result.orderId !== orderId) return json(response, 200, { ok: true, ignored: true });
+    if (result.state === 'none' || result.orderId !== orderId) return json(response, 200, { ok: true, ignored: true });
     const row = S.chargeByOrder(db, orderId); // 조회를 기다린 뒤 원장을 다시 찾는다
     if (!row) return json(response, 200, { ok: true, ignored: true });
     if (result.state === 'canceled' && row.status === 'complete' && !row.pg?.externalCancel) {
@@ -841,6 +991,7 @@ async function checkPgCharges() {
       row.pg.checkedAt = Date.now();
       try {
         const result = await pg.get(row.pg.paymentKey);
+        if (result.state === 'none') continue; // PG에 아직(또는 영영) 없는 결제 키: 24시간 뒤 운영팀 알림으로 넘어간다
         // 결제창에서 돌아온 뒤 승인 요청이 닿지 않은 결제(READY 등)는 다시 승인을 시도한다.
         const orderId = S.chargeOrderId(row);
         if (result.state === 'pending' && ['READY', 'IN_PROGRESS'].includes(result.raw)) applyPg(orderId, await pg.confirm({ paymentKey: row.pg.paymentKey, orderId, amount: row.points }));
@@ -931,13 +1082,14 @@ async function sendMail(to, subject, text, kind) {
 async function deliverResetMail(account, link) {
   const text = `${account.name}님, 아래 링크에서 30분 안에 비밀번호를 다시 설정해 주세요.\n${link}\n요청하지 않았다면 이 메일을 무시하세요.`;
   if (await sendMail(account.email, '[스마일 포인트] 비밀번호 재설정 안내', text, 'password_reset')) return;
-  console.log(`[mail] 메일 발송 설정 없음 — ${account.email} 재설정 링크: ${link}`);
-  if (!demo) { S.notify(db, 'admin', `비밀번호 재설정 요청: ${account.email} (메일 발송 설정이 없어 서버 로그에 링크를 남겼습니다)`, 'app/admin/integrations'); persist(); }
+  const why = env.MAIL_WEBHOOK_URL ? '메일 발송 실패' : '메일 발송 설정 없음';
+  console.log(`[mail] ${why} — ${account.email} 재설정 링크: ${link}`);
+  if (!demo) { S.notify(db, 'admin', `비밀번호 재설정 요청: ${account.email} (${env.MAIL_WEBHOOK_URL ? '메일 발송에 실패해' : '메일 발송 설정이 없어'} 서버 로그에 링크를 남겼습니다)`, 'app/admin/integrations'); persist(); }
 }
 async function deliverVerifyMail(account, token) {
   const link = `${publicUrl}/#verify/${token}`;
   const sent = await sendMail(account.email, '[스마일 포인트] 이메일 인증 안내', `${account.name}님, 아래 링크를 눌러 이메일 인증을 완료해 주세요 (24시간 유효).\n${link}\n인증을 마치면 출금과 선물을 이용할 수 있습니다.`, 'email_verify');
-  if (!sent) console.log(`[mail] 메일 발송 설정 없음 — ${account.email} 인증 링크: ${link}`);
+  if (!sent) console.log(`[mail] ${env.MAIL_WEBHOOK_URL ? '메일 발송 실패' : '메일 발송 설정 없음'} — ${account.email} 인증 링크: ${link}`);
   return link;
 }
 // 회원 알림 메일: state.notify가 쌓은 대기열을 10초마다 보낸다. 발송 설정이 없으면 대기열만 비운다 (앱 안 알림은 그대로).
@@ -963,9 +1115,9 @@ const emailVerifyOn = () => demo || !!env.MAIL_WEBHOOK_URL; // 메일을 보낼 
 // 화면에 필요한 연동 여부만 공개한다. 지급대행사 이름·웹훅 발송 등 운영 정보는 최고 관리자 화면 데이터(serverInfo)로만 보낸다.
 function health(full = false) {
   const base = { ok: true, mode: 'server', demo, version: 2, oauth: Object.fromEntries(Object.keys(oauth).map(key => [key, !!oauth[key]])), mail: !!env.MAIL_WEBHOOK_URL, emailVerify: emailVerifyOn(), bankVerify: !!env.BANK_VERIFY_URL,
-    coupon: couponLive, couponProducts: Object.keys(connectors.skus), alimtalk: !!connectors.alimtalk, pg: pg ? { provider: pg.name, mode: pg.mode, modeLabel: pg.modeLabel } : null };
+    coupon: couponLive, couponProducts: couponLive ? Object.keys(S.supplierSkus(db, connectors.skus)) : [], alimtalk: !!connectors.alimtalk, pg: pg ? { provider: pg.name, mode: pg.mode, modeLabel: pg.modeLabel } : null };
   if (!full) return base;
-  return { ...base, webhooks: webhookDelivery, payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, kakaoUnlink: !!env.KAKAO_ADMIN_KEY, time: new Date().toISOString() };
+  return { ...base, webhooks: webhookDelivery, payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, kakaoUnlink: !!env.KAKAO_ADMIN_KEY, warnings: configWarnings, publicUrl, adapters: adapterList(), time: new Date().toISOString() };
 }
 const sessionOps = { changePassword: 1, resetPassword: 1, setStaffStatus: 1, setMemberStatus: 1, resetWithToken: 1, deleteAccount: 1 };
 // 로그인한 상태에서 비밀번호·인증 코드를 다시 확인하는 기능: 계정별로 10분에 10번까지만 틀릴 수 있다 (훔친 세션으로 비밀번호·OTP를 맞혀 보는 시도 차단).
@@ -1027,17 +1179,19 @@ async function handleApi(request, response, url) {
       dupKey = key; // 처리에 실패하면 지워서 바로 다시 시도할 수 있게 한다
     }
     if (op === 'updateSettings' && payload.payoutMode === 'api' && !payout) return json(response, 400, { error: '지급대행 API 키(PAYOUT_API_URL, PAYOUT_API_KEY)가 설정되지 않아 자동 이체를 켤 수 없습니다.' });
+    if (op === 'updatePartner' && payload.adapter !== undefined && !adapters[String(payload.adapter)]) return json(response, 400, { error: '서버에 없는 연동 규격입니다. adapters 폴더의 어댑터 파일을 확인해 주세요.' });
     // 이체 재시도 전에 지급대행사에 실제 송금 여부를 먼저 조회한다 (응답 없음 → 실제로는 송금된 경우 이중 송금 방지).
     let payoutCheck;
     if (op === 'retryPayout' && viewer?.role === 'admin' && payout?.live) {
-      try { payoutCheck = await payout.status({ transferId: String(payload.id ?? '') }); }
+      const target = db.transactions.find(item => item.id === String(payload.id ?? '') && item.type === 'withdrawal');
+      try { payoutCheck = await payout.status({ transferId: target ? S.payoutTransferId(target) : String(payload.id ?? '') }); }
       catch (error) { payoutCheck = { state: 'unknown', error: error.message }; }
     }
     const socialBefore = op === 'deleteAccount' && viewer?.social ? { ...viewer.social } : null; // 탈퇴하면 지워지므로 미리 보관
     db.session = null;
     backup = JSON.stringify(db); // 처리 중 오류가 나면 이 시점으로 되돌린다 (백업~저장 사이에 await가 없어 다른 요청과 섞이지 않음)
     let result;
-    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive, couponSkus: connectors.skus, emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg }); }
+    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive, couponSkus: S.supplierSkus(db, connectors.skus), emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg }); }
     catch (error) {
       if (op === 'login') for (const key of loginKeys) failed(key, key.startsWith('login-email') ? 15 * 60000 : 10 * 60000);
       if (codeOps.includes(op)) failed(`code:${who}`);
@@ -1196,12 +1350,33 @@ const server = createServer(async (request, response) => {
 });
 server.on('error', error => { console.error(`서버를 시작할 수 없습니다. ${error.message}`); process.exitCode = 1; });
 server.listen(port, host, () => {
+  booted = true;
   console.log(`스마일 포인트 서버 http://localhost:${server.address().port}/`);
   console.log(`  데이터: ${dbFile}`);
   console.log(`  데모 모드: ${demo ? '켜짐 (테스트 계정 로그인 가능)' : '꺼짐 (운영 모드)'}`);
   console.log(`  소셜 로그인: ${Object.entries(oauth).map(([k, v]) => `${k}=${v ? '연동' : '미설정'}`).join(', ')}`);
   console.log(`  출금 지급: ${payout ? payout.name + (payout.live ? ' (API 연동)' : ' (데모)') : '수동 지급 (지급대행 미설정)'}`);
+  console.log(`  카드 충전: ${pg ? `${pg.name} (${pg.modeLabel})` : demo ? '모의 결제 (데모)' : '미설정 — 충전 불가'} · 메일: ${env.MAIL_WEBHOOK_URL ? '연동' : '미설정'} · 1원 인증: ${env.BANK_VERIFY_URL ? '연동' : '운영팀 승인'} · 쿠폰 공급사: ${couponLive ? '연동' : demo ? '모의 발행 (데모)' : '미설정 — 구매 불가'} · 알림톡: ${connectors.alimtalk ? '연동' : '미설정'}`);
+  if (!demo && couponLive && !Object.keys(S.supplierSkus(db, connectors.skus)).length) console.warn('[연동 점검] 쿠폰 공급사: 공급사 상품 코드가 연결된 상품이 없습니다. 최고 관리자 > 상품 관리에서 상품마다 공급사 상품 코드를 넣어 주세요.');
+  if (customAdapters.length) console.log(`  웹하드 연동 어댑터: 표준 + ${customAdapters.join(', ')}`);
+  for (const partner of db.partners) if (partner.adapter && !adapters[partner.adapter]) console.warn(`[연동 점검] ${partner.name}: 연동 규격 '${partner.adapter}' 어댑터 파일이 없어 표준 규격으로 동작합니다.`);
+  for (const text of configWarnings) console.warn('[연동 점검] ' + text);
 });
+// 종료 신호(배포·재시작)를 받으면 새 요청을 받지 않고, 처리 중인 요청을 마친 뒤 저장하고 끝낸다.
+let closing = false;
+function shutdown(signal) {
+  if (closing) return;
+  closing = true;
+  console.log(`${signal} 수신: 처리 중인 요청을 마치고 종료합니다.`);
+  const done = () => { try { persist(); } catch (error) { console.error('[종료] 저장 실패:', error.message); } process.exit(0); };
+  server.close(done);
+  server.closeIdleConnections?.();
+  setTimeout(done, 8000).unref(); // 외부 응답을 기다리는 요청이 있어도 8초 뒤에는 저장하고 끝낸다
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+// 기다리지 않는 외부 호출(메일·연결 끊기 등)의 실패로 서버가 멈추지 않게 기록만 남긴다.
+process.on('unhandledRejection', error => console.error('[처리되지 않은 오류]', error));
 
 function loadEnv(file) {
   if (!existsSync(file)) return;

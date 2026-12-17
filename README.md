@@ -102,6 +102,7 @@ npm.cmd run dev
 - 이체 요청은 거래번호를 `Idempotency-Key`로 보내 같은 출금이 두 번 송금되지 않게 합니다. 응답을 받지 못하면 자동으로 다시 보내지 않고 `이체 실패(확인 필요)`로 남깁니다.
 - 결과 통지 주소는 `{PUBLIC_URL}/api/payout/webhook`이며 `X-Payout-Signature: sha256=HMAC(PAYOUT_WEBHOOK_SECRET, 본문)` 서명이 맞을 때만 반영합니다. 통지가 1분 넘게 없으면 상태 조회 API로 확인합니다.
 - 이체 실패 건을 **재시도**하면 먼저 지급대행사에 상태를 조회합니다. 이미 송금됐으면 다시 보내지 않고 완료 처리, 처리 중이면 결과 대기, 조회가 안 되면 재시도를 막습니다(이중 송금 방지).
+- 재시도할 때의 거래번호: 지급대행사에 **기록이 없으면(조회 404)** 같은 거래번호로 다시 보내고(멱등 키가 이중 송금을 막음), 지급대행사가 **실패로 확정한 이체**는 거래번호 뒤에 `-R2`, `-R3`…을 붙여 새 번호로 보냅니다 (같은 번호를 다시 보내면 이전 실패 결과가 그대로 돌아오기 때문). 새 번호로 보낸 뒤 이전 번호가 뒤늦게 '송금 완료'로 통지되면 이중 송금 경고를 운영팀에 알립니다.
 - 이체 실패 건은 관리자가 **재시도**, **수동 지급 완료**, **반려(포인트 복원)** 중에서 처리합니다. 이체 중에는 회원이 출금을 취소하거나 계좌를 바꿀 수 없습니다.
 - 키가 없으면 데모 모드는 **모의 지급대행**(실제 송금 없음, 계좌번호가 0000으로 끝나면 실패 재현)으로, 운영 모드는 수동 지급으로 동작합니다.
 
@@ -110,12 +111,22 @@ npm.cmd run dev
 | 구분 | 주소 | 인증 |
 | --- | --- | --- |
 | 서비스 | `GET /api/health`, `GET /api/state`, `POST /api/action` | 세션 쿠키 + `X-SmilePoint: 1` 헤더 |
-| 제휴사(웹하드) — 전환·확정 | `POST /api/v1/transfers` `{transferId, member, source, points}` (전환 전송), `GET /api/v1/transfers?status=unconfirmed\|confirming\|confirmed\|canceled`, `GET /api/v1/transfers/{transferId}`, `POST /api/v1/transfers/{transferId}/cancel`, `GET /api/v1/confirmations?status=pending`, `POST /api/v1/confirmations/{id}/approve`, `POST /api/v1/confirmations/{id}/reject` `{reason}`, `GET /api/v1/statements` (정산서) · 실패 응답의 `error`: `member_not_linked`, `invalid_amount`, `invalid_transfer_id`, `partner_inactive` 등 | `X-Api-Key` |
+| 제휴사(웹하드) — 전환·확정 | `POST /api/v1/transfers` `{transferId, member, source, points}` (전환 전송), `GET /api/v1/transfers?status=unconfirmed\|confirming\|confirmed\|canceled`, `GET /api/v1/transfers/{transferId}`, `POST /api/v1/transfers/{transferId}/cancel`, `GET /api/v1/confirmations?status=pending&limit=100&offset=0` (응답 `next`로 다음 페이지), `POST /api/v1/confirmations/{id}/approve`, `POST /api/v1/confirmations/{id}/reject` `{reason}`, `GET /api/v1/statements` (정산서), `POST /api/v1/statements/{id}/confirm`, `POST /api/v1/statements/{id}/dispute` `{message}` · 실패 응답의 `error`: `member_not_linked`, `invalid_amount`, `invalid_transfer_id`, `partner_inactive` 등 | `X-Api-Key` |
 | 제휴사(웹하드) — 이전 방식·공통 | `GET /api/v1/exchanges?status=pending&limit=100&offset=0` (응답 `next`로 다음 페이지), `POST /api/v1/exchanges/{id}/approve`, `POST /api/v1/exchanges/{id}/reject`, `POST /api/v1/exchanges/{id}/reverse` (완료 30일 이내 회수), `GET /api/v1/link-requests` (회원 연결 인증번호), `GET /api/v1/settlements?date=YYYY-MM-DD`, `POST /api/v1/settlements/{YYYY-MM-DD}` (자사 합계 `{count, amount}` 제출 → 일치/불일치) | `X-Api-Key` (웹하드 관리자 > API·연동에서 확인) |
-| 소셜 로그인 | `/auth/kakao`, `/auth/naver`, `/auth/google` | `.env`에 키가 있을 때 실제 OAuth, 없으면 데모 동의 화면 |
+| 제휴사(웹하드) — 업체 규격 | `POST /api/v1/inbound/{제휴사 ID}` — 자기 규격으로만 보낼 수 있는 웹하드의 통지를 그 업체의 어댑터(`webhard.mjs`)가 표준 동작으로 바꿔 처리 | `X-Api-Key` 또는 어댑터의 서명 확인 |
+| 소셜 로그인 | `/auth/kakao`, `/auth/naver`, `/auth/google`, `/auth/apple` | `.env`에 키가 있을 때 실제 OAuth, 없으면 데모 동의 화면 |
 | 지급대행 결과 통지 | `POST /api/payout/webhook` | `X-Payout-Signature` HMAC 서명 |
 
-회원 연결 인증번호(`member.link_requested`)·연결/해제, 교환 신청·취소·관리자 처리·회수, 테스트 이벤트는 제휴사 웹훅 주소로 전송합니다. 본문은 제휴사별 **웹훅 서명 키**(`whsec_…`, API 키와 별도 · 웹하드 관리자 > API·연동에서 확인)로 `X-SmilePoint-Signature: sha256=HMAC(서명 키, X-SmilePoint-Timestamp + "." + 본문)` 서명하고(수신 측은 타임스탬프가 5분 이내인지도 확인), API 키를 재발급하면 서명 키도 함께 바뀝니다. 전송에 실패하면 30초 간격으로 최대 3회 재시도합니다. 제휴사가 승인한 교환이 **고액(기본 10만 P 초과)이거나 제휴사 일일 승인 한도(기본 100만 P)를 넘으면** 바로 적립하지 않고 최고 관리자 2차 승인으로 넘깁니다 (API 응답 `review.status = "admin_review"`).
+회원 연결 인증번호(`member.link_requested`)·연결/해제, 교환 신청·취소·관리자 처리·회수, 테스트 이벤트는 제휴사 웹훅 주소로 전송합니다. 본문은 제휴사별 **웹훅 서명 키**(`whsec_…`, API 키와 별도 · 웹하드 관리자 > API·연동에서 확인)로 `X-SmilePoint-Signature: sha256=HMAC(서명 키, X-SmilePoint-Timestamp + "." + 본문)` 서명하고(수신 측은 타임스탬프가 5분 이내인지도 확인), API 키를 재발급하면 서명 키도 함께 바뀝니다. 전송에 실패하면 30초·2분·10분·30분 뒤에 다시 보내 모두 5번까지 시도하고, 그래도 실패한 이벤트는 조회 API(확정 요청·연결 인증번호·정산서)로 가져갈 수 있습니다. 제휴사가 승인한 교환이 **고액(기본 10만 P 초과)이거나 제휴사 일일 승인 한도(기본 100만 P)를 넘으면** 바로 적립하지 않고 최고 관리자 2차 승인으로 넘깁니다 (API 응답 `review.status = "admin_review"`).
+
+**웹하드 연동에서 알아 둘 점**
+
+- **API 키만으로 처리**: 승인·거절·취소·회수 API는 API 키로 인증한 웹하드 서버를 처리 주체로 기록합니다(감사 기록에 `웹하드 이름 API`). 웹하드 담당자 계정이 없어도 동작합니다.
+- **키·웹훅 주소 전달**: 웹하드 담당자가 대시보드를 쓰지 않는 업체는 최고 관리자 > 제휴사 관리 > 정책 수정에서 웹훅 주소를 대신 등록하고 **새 키 발급**으로 API 키·서명 키를 받아 전달합니다 (발급 창에서 한 번만 표시, 이전 키는 즉시 폐기).
+- **웹훅 이벤트**: `points.confirm_requested` `points.confirm_approved` `points.confirm_rejected` `member.link_requested` `member.linked` `member.unlinked` `exchange.requested` `exchange.canceled` `exchange.completed` `exchange.rejected` `exchange.reversed` `settlement.issued` `settlement.adjusted` `settlement.paid` `settlement.canceled` `ping`.
+- **웹훅 응답으로 바로 승인·거절(선택)**: 정책 수정에서 켠 웹하드는 `points.confirm_requested`·`exchange.requested` 웹훅에 `{"result":"approved"}` 또는 `{"result":"rejected","reason":"…"}`로 답하면 승인 API를 따로 호출하지 않아도 그 자리에서 반영됩니다 (고액·한도 초과는 똑같이 2차 승인으로 넘어감).
+- **요청 서명 재시도**: 서명을 쓰는 웹하드는 같은 서명을 두 번 보낼 수 없으므로(`409 replayed_request`), 재시도할 때 `X-SmilePoint-Timestamp`를 새로 만들어 다시 서명합니다.
+- **업체 규격 어댑터**: 웹하드가 자기 규격서로만 연동할 수 있으면 `adapters/업체.mjs` 파일(또는 `WEBHARD_ADAPTER_DIR`)을 추가하고 정책 수정에서 그 업체의 **연동 규격**을 바꿉니다. 서버 코드는 고치지 않습니다. 어댑터는 ① 우리가 보내는 요청 만들기(`outbound`) ② 웹하드 응답 해석(`reply`) ③ 웹하드가 보내는 통지 해석(`inbound`) 세 가지만 정의합니다. 견본: `tools/sim/adapters/acme.mjs`.
 
 서버는 모든 요청에서 역할 권한을 다시 확인하고, 역할별로 볼 수 있는 데이터만 내려보냅니다. 사용자는 자기 거래만, 웹하드 관리자는 자사 교환과 마스킹된 회원 이름만 받습니다. 최고 관리자 화면 데이터에도 API 키 전체·계좌번호 전체·비밀번호 해시·OTP 키·인증번호는 들어가지 않습니다. 로그인은 같은 IP·이메일 5회, 같은 IP 30회, 같은 이메일(여러 IP 합산) 10회 실패하면 잠시 막습니다. 같은 요청이 3초 안에 다시 오면(더블클릭·중복 제출) 한 번만 처리합니다.
 
@@ -130,6 +141,10 @@ catalog.js      설정, 제휴사·상품 초기값, 아이콘
 views/          화면 (site: 메인·로그인·가입, user/partner/admin: 대시보드, ui: 공통 컴포넌트·차트)
 server.mjs      서버 (정적 파일, API, 세션, 제휴사 API, 웹훅, OAuth, 지급대행 이체 워커)
 payout.mjs      지급대행(펌뱅킹) 어댑터 — 지급대행사 규격은 이 파일에서 맞춤
+pg.mjs          카드 충전 PG 어댑터 (토스페이먼츠)
+webhard.mjs     웹하드 연동 어댑터 — 표준 규격 + 업체 규격(adapters/*.mjs) 등록
+provider-jobs.mjs  쿠폰 공급사·알림톡 커넥터 규약 (작업 조회·결과 반영)
+tools/integration-sim.mjs  연동 모의 점검 (가짜 외부 서버 + 운영 모드 서버) · tools/sim/ 은 그 부속
 data/           서버 데이터 (Git에 올리지 않음)
 ```
 
@@ -142,7 +157,9 @@ data/           서버 데이터 (Git에 올리지 않음)
 - 웹하드 계정 연결은 제휴사를 통해 전달되는 6자리 인증번호로 본인을 확인합니다 (10분·5회 제한). 남의 아이디를 입력해도 연결·교환할 수 없습니다.
 - 출금 계좌는 1원 인증(입금자명 숫자 4자리, 30분·5회 제한)을 거쳐야 등록되며, 계좌를 등록하면 이름을 바꿀 수 없습니다. `BANK_VERIFY_URL`이 없으면 최고 관리자가 명의를 확인한 뒤 승인합니다.
 - 쿠폰 번호는 회원이 '번호 보기'를 누를 때 처음 공개하고, 번호를 본 쿠폰은 회원이 직접 취소할 수 없습니다. 회원이 열어 보기 전에는 최고 관리자 화면 데이터에도 번호가 들어가지 않습니다. 유효기간이 지난 쿠폰은 번호를 새로 열 수 없습니다.
-- 운영 모드에서는 쿠폰 공급사 API를 연동하기 전까지 쿠폰 구매를 막습니다(자체 생성 번호는 실제 매장에서 쓸 수 없으므로). 연동 후 `server.mjs`의 `couponLive`를 켭니다.
+- 운영 모드에서는 쿠폰 공급사 커넥터를 연결(`VOUCHER_ENABLED=on`)하기 전까지 쿠폰 구매를 막습니다(자체 생성 번호는 실제 매장에서 쓸 수 없으므로). 연결한 뒤에는 **공급사 상품 코드**를 넣은 상품만 구매할 수 있습니다 (최고 관리자 > 상품 관리).
+- 서버는 시작할 때 연동 설정을 점검합니다. 주소 형식이 틀리면 `[시작 실패] 이유` 한 줄을 남기고 시작하지 않으며, 위험하거나 빠진 설정(https가 아닌 PUBLIC_URL, 프록시 뒤인데 TRUST_PROXY 없음, 지급대행 결과 통지 키 없음, 데모 모드에 실제 지급대행·라이브 PG 키 등)은 `[연동 점검]` 경고로 남기고 최고 관리자 > 외부 연동의 **설정 점검**에도 보여 줍니다.
+- 종료 신호(SIGTERM·SIGINT)를 받으면 새 요청을 받지 않고 처리 중인 요청을 마친 뒤 저장하고 끝냅니다 (배포·재시작 때 안전).
 - 로그인하지 않은 방문자에게는 메인·FAQ에 필요한 설정값만 보내고, 쿠폰 공급가는 최고 관리자에게만 보냅니다.
 - 운영 모드에서 2단계 인증을 켜지 않은 웹하드 관리자에게는 API 키·웹훅 서명 키를 보내지 않습니다(화면에 '2단계 인증을 켜면 볼 수 있음' 안내).
 - 회수 등으로 잔액이 마이너스가 된 회원의 출금은 승인·이체 재시도가 막히고, 회수 시점에 진행 중인 출금이 있으면 운영팀에 알림이 갑니다.
@@ -169,8 +186,11 @@ data/           서버 데이터 (Git에 올리지 않음)
 ## 검증
 
 ```powershell
-npm.cmd test   # 테스트 파일을 순서대로 실행합니다 (서버를 띄우는 테스트끼리 부하가 겹치지 않도록)
+npm.cmd test      # 테스트 파일을 순서대로 실행합니다 (서버를 띄우는 테스트끼리 부하가 겹치지 않도록). 연동 모의 점검 포함, 약 2분
+npm.cmd run sim   # 연동 모의 점검만 실행 (약 1분) — 항목별 ✓/✗ 출력. `-- --keep`을 붙이면 데이터·서버 로그를 남김
 ```
+
+**연동 모의 점검(`npm run sim`)** 은 가짜 외부 서버(웹하드 3곳·토스페이먼츠·지급대행·1원 인증·메일·카카오/네이버/Google/Apple·쿠폰/알림톡 커넥터)를 띄우고 서버를 **운영 모드**로 실행해, 키 발급부터 전환·확정·승인, 출금 이체와 결과 통지, 카드 충전, 쿠폰 발행, 소셜 로그인, 정산서 통지, 재시작까지 실제 연동 경로를 그대로 돌려 봅니다. 계약한 업체의 실제 응답 형식까지 확인해 주지는 않으므로, 계약 후에는 업체 테스트 환경에서 한 번 더 검수합니다.
 
 ### 2026-11-26 2차 보완
 
@@ -233,16 +253,28 @@ npm.cmd test   # 테스트 파일을 순서대로 실행합니다 (서버를 띄
 - **화면 다듬기**: 이메일 제공 없이 소셜로 가입한 회원의 내부용 임시 주소 대신 '이메일 미제공 (소셜 로그인)'으로 표시, 웹하드 교환 정책 화면에 실제 정산 주기·입금 기한 표시, 웹하드 개요의 처리 현황에 미확정·승인 대기 포함, PG로 결제한 충전을 취소했을 때의 안내 문구 정리.
 - **정산서 입금 기한 기준 변경**: 입금 기한을 기간 종료일이 아니라 **정산서 발행일로부터 N일**로 셉니다. 늦게 발행한 정산서가 발행 즉시 '입금 기한 지남'으로 표시되던 문제를 없앴습니다. 이미 발행한 정산서의 기한은 그대로입니다.
 
+### 2026-12-17 7차 점검 (연동 준비)
+
+- **API 키만으로 웹하드 연동**: 승인·거절·취소·회수 API가 웹하드 담당자 계정 없이도 동작합니다 (이전에는 활성 담당자 계정이 없으면 `409 no_manager`).
+- **최고 관리자의 연동 설정**: 제휴사 정책 수정에서 웹훅 주소 등록, API 키·서명 키 발급(한 번만 표시), 웹훅 즉시 응답, 연동 규격 선택.
+- **웹하드 연동 어댑터(`webhard.mjs`)**: 업체 규격 파일을 추가해 서버 코드 수정 없이 규격을 맞춥니다. 업체 규격 통지 주소 `POST /api/v1/inbound/{제휴사 ID}`.
+- **웹훅**: `settlement.paid`(입금 확인) 추가, 웹훅 응답으로 바로 승인·거절(선택), `GET /api/v1/confirmations` 페이지 나눔.
+- **쿠폰 공급사 상품 코드**를 상품 관리 화면에서 입력 (서버 재시작 불필요). `VOUCHER_PRODUCT_MAP`은 보조 값으로 남고 비워 둘 수 있습니다.
+- **지급대행 재시도 거래번호**: 실패로 확정된 이체는 새 번호(`-R2`)로, 기록이 없는 이체는 같은 번호로 다시 보냅니다. 이전 시도의 늦은 완료 통지는 이중 송금 경고로 알립니다. 상태 조회 404를 '기록 없음'으로 해석합니다 (이전에는 재시도가 막힘).
+- **시작 점검·종료**: 연동 설정 점검과 경고, 시작 실패 이유 한 줄 안내, 연동 상태 요약 출력, 종료 신호 처리, 기다리지 않는 외부 호출 실패 기록.
+- **그 밖에**: PG에 없는 결제 키의 웹훅은 무시(200), 메일 발송 실패와 미설정을 구분해 기록, 같은 밀리초에 만든 제휴사·상품·운영진 id 겹침 방지, 감사 기록에 API 처리 주체 이름 표시.
+- **연동 모의 점검** `npm run sim` 추가 (`npm test`에도 포함).
+
 ## 계약별 연동과 검수
 
 공개 Pages는 브라우저 데모다. 실서비스와 연동 검수에는 HTTPS Node 서버, 별도 데이터 디렉터리와 계약사 테스트 계정을 사용한다. 각 채널은 개별적으로 켠다.
 
 | 계약 | 서버 설정과 확인할 흐름 |
 | --- | --- |
-| 웹하드 2~3곳 | 관리자에서 회사별 제휴 레코드와 API 키, 서명 키, 웹훅 URL, 교환 비율과 정산 주기를 등록한다. 기존 /api/v1 문서에 따라 연결 → 미확정 적립 → 확정 → 정산을 업체별로 검수한다. 각 업체는 자체 거래번호를 재사용해도 다른 업체 거래에 영향을 주지 않는다. |
+| 웹하드 2~3곳 | 관리자에서 회사별 제휴 레코드를 만들고 정책 수정에서 웹훅 URL·허용 IP·교환 비율·정산 주기를 등록한 뒤 **새 키 발급**으로 API 키·서명 키를 받아 업체에 전달한다. /api/v1 문서에 따라 연결 → 미확정 적립 → 확정 → 정산을 업체별로 검수한다. 업체가 자기 규격서로만 연동하면 `adapters/업체.mjs` 어댑터를 추가하고 연동 규격을 바꾼다. 각 업체는 자체 거래번호를 재사용해도 다른 업체 거래에 영향을 주지 않는다. |
 | 카카오·네이버 로그인 | 서비스별 앱 키와 비밀키, PUBLIC_URL 및 /auth/kakao/callback, /auth/naver/callback 전체 HTTPS 주소를 각각 등록한다. 승인된 동의항목으로 신규 가입·재로그인·동의 취소를 각 개발 콘솔 테스트 계정에서 확인한다. |
-| 기프티콘·상품권 | 공급사 상품을 관리자에 등록하고 VOUCHER_PRODUCT_MAP에 내부 상품 ID와 공급사 SKU를 연결한다. 공급사가 번호로 교환하는 상품을 지원한다. 이미지형 쿠폰 등 별도 수단은 계약 명세에 맞춰 추가한다. |
-| PG 지급대행 | payout.mjs의 요청·응답·서명 형식을 계약사 명세와 맞춘 뒤 PAYOUT 설정을 등록한다. 테스트 계좌로 승인·이체·결과 조회·중복 웹훅·실패 대사를 확인하고 자동 지급을 켠다. |
+| 기프티콘·상품권 | 공급사 상품을 관리자에 등록하면서 **공급사 상품 코드**를 넣는다 (상품 관리 화면 · `VOUCHER_PRODUCT_MAP`은 보조). 공급사가 번호로 교환하는 상품을 지원한다. 이미지형 쿠폰 등 별도 수단은 계약 명세에 맞춰 추가한다. |
+| PG 지급대행 | payout.mjs의 요청·응답·서명 형식을 계약사 명세와 맞춘 뒤 PAYOUT 설정을 등록한다. 계약사가 재시도 거래번호(`거래번호-R2`)의 글자 규칙을 허용하는지, 상태 조회에서 없는 거래를 404로 답하는지 확인한다. 테스트 계좌로 승인·이체·결과 조회·중복 웹훅·실패 대사를 확인하고 자동 지급을 켠다. |
 | 알림톡 | 발신 프로필과 거래 템플릿(이벤트 5종)을 승인받고 커넥터에 매핑한다. 회원은 연락처에 휴대폰 번호를 저장한 뒤 프로필에서 알림톡을 선택한다. 작업의 phone으로 발송한다. 본인인증(PASS 등)을 계약하면 인증된 번호만 쓰도록 바꾼다. SMS 광고 수신 설정과 독립적이다. |
 | 카드 충전 PG | 토스페이먼츠 키(PG_PROVIDER=toss, TOSS_CLIENT_KEY, TOSS_SECRET_KEY)를 넣고 테스트 키로 결제·실패·결제창 취소·관리자 충전 취소를 확인한 뒤 라이브 키로 바꾼다. |
 | Apple 로그인 | Services ID와 Return URL(HTTPS)을 등록하고 APPLE_* 설정 후 신규 가입·재로그인·이메일 가리기(privaterelay)를 확인한다. |

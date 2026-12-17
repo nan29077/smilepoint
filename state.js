@@ -63,6 +63,8 @@ function seeded(seed) {
 }
 const code = (random, length = 12) => Array.from({ length }, () => Math.floor(random() * 10)).join('');
 
+// 시각으로 만드는 id (제휴사·상품·운영진 등): 같은 밀리초에 둘을 만들어도 겹치지 않게 한다.
+const timeId = (prefix, list) => { let stamp = Date.now(); while (list.some(item => item.id === prefix + stamp.toString(36))) stamp++; return prefix + stamp.toString(36); };
 export function nextId(state, prefix = 'SP') {
   state.seq += 1;
   return prefix + '-' + state.seq;
@@ -502,6 +504,16 @@ export function notificationsFor(state, viewer) {
   return state.notifications.filter(item => keys.has(item.to));
 }
 export function readAll(state, viewer) { for (const item of notificationsFor(state, viewer)) item.read = true; }
+// 제휴사 서버(API 키로 인증된 호출)를 나타내는 처리 주체. 담당자 계정이 없는 웹하드도 API만으로 자사 건을 처리할 수 있다.
+// 권한은 웹하드 관리자와 같고(자사 건만), 원장·감사 기록에는 'api:<제휴사>'로 남는다.
+export const apiActor = partnerId => 'api:' + partnerId;
+export function actorOf(state, actorId) {
+  const match = /^api:(.+)$/.exec(String(actorId ?? ''));
+  if (!match) return account(state, actorId);
+  const partner = partnerOf(state, match[1]);
+  return partner ? { id: String(actorId), role: 'partner', partnerId: partner.id, name: `${partner.name} API`, status: 'active', api: true } : undefined;
+}
+export const actorName = (state, actorId) => actorOf(state, actorId)?.name ?? String(actorId ?? '');
 export function log(state, actorId, action, target, detail = '', date = new Date().toISOString()) {
   state.audit.unshift({ id: 'L-' + (state.audit.length + 1), actor: actorId, action, target, detail, date });
 }
@@ -698,7 +710,7 @@ export function requestConfirmAll(state, userId) {
   return list.map(partner => requestConfirm(state, userId, partner.id, unconfirmedFor(state, userId, partner.id)));
 }
 const confirmationOf = (state, actorId, id) => {
-  const actor = account(state, actorId);
+  const actor = actorOf(state, actorId);
   const item = (state.confirmations ?? []).find(entry => entry.id === id);
   if (!item || !actor || !(actor.role === 'admin' || (actor.role === 'partner' && actor.partnerId === item.partner))) fail('확정 요청을 찾을 수 없습니다.', 404);
   return { actor, item };
@@ -771,7 +783,7 @@ export function rejectConfirm(state, actorId, id, reason = '') {
 // 웹하드의 전환 취소: 아직 확정하지 않은 미확정 포인트만 취소할 수 있다.
 // 거래번호(transferId)는 웹하드마다 따로 매기므로 항상 제휴사와 함께 찾는다. 웹하드 관리자는 자사, 최고 관리자는 partnerId로 지정한다.
 export function cancelTransfer(state, actorId, transferId, reason = '', partnerId = '') {
-  const actor = account(state, actorId);
+  const actor = actorOf(state, actorId);
   if (actor?.role !== 'partner' && actor?.role !== 'admin') fail('권한이 없습니다.', 403);
   const matches = state.transactions.filter(row => row.type === 'exchange' && row.transferId === String(transferId));
   let scope = actor.role === 'partner' ? actor.partnerId : String(partnerId ?? '');
@@ -1049,6 +1061,8 @@ export function markStatementPaid(state, adminId, id, { amount, memo = '' } = {}
   Object.assign(item, { status: 'paid', paidAt: new Date().toISOString(), paidBy: adminId, paidAmount: amount, ...(memo ? { memo } : {}) });
   const partner = partnerOf(state, item.partner);
   notify(state, 'partner:' + item.partner, `${item.from} ~ ${item.to} 정산금 ${amount.toLocaleString('ko-KR')}원 입금이 확인되었습니다.`, 'app/partner/statements');
+  // 웹하드 회계 시스템이 입금 확인을 자동으로 맞출 수 있게 발행·조정·취소와 같이 웹훅으로도 알린다.
+  queueWebhook(state, item.partner, 'settlement.paid', { statementId: item.id, from: item.from, to: item.to, amount: item.points, paidAmount: amount, paidAt: item.paidAt });
   log(state, adminId, '정산 입금 확인', partner?.name ?? item.partner, `${item.from}~${item.to} · ${amount.toLocaleString('ko-KR')}원${amount !== item.points ? ` (정산 ${item.points.toLocaleString('ko-KR')}원 · ${memo})` : ''}`);
   return item;
 }
@@ -1066,7 +1080,7 @@ export function cancelStatement(state, adminId, id, reason) {
   return item;
 }
 const partnerStatement = (state, actorId, id) => {
-  const actor = account(state, actorId);
+  const actor = actorOf(state, actorId); // 웹하드 담당자 또는 API 키로 인증한 웹하드 서버
   const item = (state.statements ?? []).find(entry => entry.id === id);
   if (!item || actor?.role !== 'partner' || actor.partnerId !== item.partner) fail('정산서를 찾을 수 없습니다.', 404);
   if (!['issued', 'paid'].includes(item.status)) fail('취소된 정산서입니다.');
@@ -1077,7 +1091,7 @@ export function ackStatement(state, actorId, id) {
   item.ack = { at: new Date().toISOString(), by: actorId };
   delete item.dispute;
   log(state, actorId, '정산서 확인', item.id, `${item.from}~${item.to} · ${item.points.toLocaleString('ko-KR')}원`);
-  notify(state, 'admin', `${partnerOf(state, item.partner)?.name ?? ''} ${actor.name}님이 ${item.from}~${item.to} 정산서를 확인했습니다.`, 'app/admin/statements');
+  notify(state, 'admin', actor.api ? `${actor.name}로 ${item.from}~${item.to} 정산서를 확인했습니다.` : `${partnerOf(state, item.partner)?.name ?? ''} ${actor.name}님이 ${item.from}~${item.to} 정산서를 확인했습니다.`, 'app/admin/statements');
   return item;
 }
 export function disputeStatement(state, actorId, id, message) {
@@ -1244,7 +1258,16 @@ export const payoutQueue = state => state.transactions.filter(row => row.type ==
 export function payoutRequest(state, row) {
   const bank = account(state, row.userId)?.bank;
   if (!bank?.verified) return null;
-  return { transferId: row.id, bank: bank.bank, bankCode: bankCodes[bank.bank] ?? '', accountNumber: bank.number, holder: bank.holder, amount: row.points - (row.fee ?? 0), memo: '스마일포인트' };
+  return { transferId: payoutTransferId(row), bank: bank.bank, bankCode: bankCodes[bank.bank] ?? '', accountNumber: bank.number, holder: bank.holder, amount: row.points - (row.fee ?? 0), memo: '스마일포인트' };
+}
+// 지급대행사에 보내는 거래번호. 처음에는 출금 거래번호 그대로 쓰고, 지급대행사가 '실패'로 확정한 이체를 다시 보낼 때만
+// 뒤에 -R2, -R3…을 붙인다 (같은 번호를 다시 보내면 지급대행사가 이전 실패 결과를 그대로 돌려주거나 중복으로 거절하기 때문).
+export const payoutTransferId = row => row.payout?.transferId ?? row.id;
+// 결과 통지·조회에 온 거래번호로 출금을 찾는다. current: 지금 진행 중인 시도의 번호인지 (이전 시도의 늦은 통지 구분).
+export function payoutByTransfer(state, transferId) {
+  const id = String(transferId ?? '');
+  const row = state.transactions.find(item => item.type === 'withdrawal' && (item.id === id || item.id === id.replace(/-R\d+$/, '')));
+  return row ? { row, current: payoutTransferId(row) === id } : null;
 }
 const payoutRow = (state, id) => state.transactions.find(item => item.id === id && item.type === 'withdrawal' && item.status === 'processing' && item.payout) ?? fail('이체 중인 출금을 찾을 수 없습니다.', 404);
 // 지급대행사가 요청을 접수함 (최종 결과는 웹훅 또는 상태 조회로 받는다)
@@ -1339,9 +1362,11 @@ export function retryPayout(state, adminId, id, check = null) {
     return { ...row, retryOutcome: 'in_progress' };
   }
   negativeGuard(state, row);
-  Object.assign(row.payout, { status: 'queued', requestedAt: new Date().toISOString() });
+  // 지급대행사에 '실패'로 남은 이체는 새 번호로 다시 보낸다. 지급대행사에 기록이 없으면(none) 같은 번호로 보내 멱등 키가 이중 송금을 막게 한다.
+  const renew = check?.state === 'failed';
+  Object.assign(row.payout, { status: 'queued', requestedAt: new Date().toISOString(), ...(renew ? { transferId: `${row.id}-R${(row.payout.attempts ?? 1) + 1}` } : {}) });
   delete row.payout.error;
-  log(state, adminId, '이체 재시도', row.id, `${account(state, row.userId)?.name ?? ''}${check ? ' · 지급대행사 조회: 미송금 확인' : ''}`);
+  log(state, adminId, '이체 재시도', row.id, `${account(state, row.userId)?.name ?? ''}${check ? ` · 지급대행사 조회: ${renew ? '실패 확인 → 새 거래번호 ' + row.payout.transferId : '미송금 확인'}` : ''}`);
   return { ...row, retryOutcome: 'requeued' };
 }
 // 이체가 실패한 출금을 반려하고 포인트를 돌려준다.
@@ -1500,7 +1525,7 @@ function needsReview(state, row) {
   return reasons.join(' · ');
 }
 export function update(state, actorId, id, status, reason = '') {
-  const viewer = account(state, actorId);
+  const viewer = actorOf(state, actorId);
   const row = state.transactions.find(item => item.id === id);
   if (!canUpdate(row, viewer, status)) fail('이 거래는 해당 상태로 변경할 수 없습니다.');
   if (status === 'rejected' && !String(reason).trim()) fail('반려 사유를 입력해 주세요.');
@@ -1549,7 +1574,7 @@ export function bulkUpdate(state, actorId, ids, status, reason = '') {
 // 완료된 교환 회수: 제휴사 쪽 판매 취소·부정 적립 등으로 포인트를 되돌린다. 원장은 지우지 않고 '교환 회수' 차감 기록을 남긴다.
 // 최고 관리자는 언제든, 웹하드 관리자는 자사 교환을 완료 후 30일 안에 회수할 수 있다. 이미 쓴 포인트라면 잔액이 마이너스가 될 수 있다.
 export function reverseExchange(state, actorId, id, reason) {
-  const actor = account(state, actorId);
+  const actor = actorOf(state, actorId);
   const row = state.transactions.find(item => item.id === id && item.type === 'exchange');
   if (!row || !actor || !(actor.role === 'admin' || (actor.role === 'partner' && actor.partnerId === row.partner))) fail('교환 건을 찾을 수 없습니다.', 404);
   if (row.status !== 'complete') fail('완료된 교환만 회수할 수 있습니다.');
@@ -1592,7 +1617,7 @@ export function setMemberStatus(state, adminId, userId, status) {
   target.status = status;
   log(state, adminId, status === 'active' ? '이용 정지 해제' : '이용 정지', userId, target.name);
 }
-export function updatePartner(state, adminId, partnerId, { divisor, min, active, dailyLimit, reviewOver, creditLimit, ip, flow, demoAutoApprove, settleCycle, settleDue, signedRequests }) {
+export function updatePartner(state, adminId, partnerId, { divisor, min, active, dailyLimit, reviewOver, creditLimit, ip, flow, demoAutoApprove, settleCycle, settleDue, signedRequests, webhook, adapter, instantReply }) {
   admin(state, adminId);
   const partner = partnerOf(state, partnerId) ?? fail('제휴사를 찾을 수 없습니다.');
   divisor = int(Number(divisor)); min = int(Number(min));
@@ -1608,6 +1633,22 @@ export function updatePartner(state, adminId, partnerId, { divisor, min, active,
   if (['push', 'pull'].includes(flow)) partner.flow = flow;
   if (demoAutoApprove !== undefined) partner.demoAutoApprove = !!demoAutoApprove;
   if (signedRequests !== undefined) partner.signedRequests = !!signedRequests; // API 요청 서명 필수 (서명 키 = 웹훅 서명 키)
+  // 웹훅 응답으로 바로 승인·거절 받기: 웹하드가 사용 요청 웹훅에 결과를 바로 돌려주는 방식으로 연동할 때만 켠다.
+  if (instantReply !== undefined && !!instantReply !== !!partner.instantReply) {
+    partner.instantReply = !!instantReply;
+    log(state, adminId, '웹훅 즉시 응답', partner.name, partner.instantReply ? '켬' : '끔');
+  }
+  // 연동 규격(webhard.mjs 어댑터): 표준 규격이 아닌 업체만 바꾼다. 서버에 있는 어댑터인지는 server.mjs가 확인한다.
+  if (adapter !== undefined && String(adapter || 'standard') !== (partner.adapter ?? 'standard')) {
+    if (!/^[a-z0-9][a-z0-9_-]{1,29}$/.test(String(adapter || 'standard'))) fail('연동 규격을 확인해 주세요.');
+    partner.adapter = String(adapter || 'standard');
+    log(state, adminId, '연동 규격 변경', partner.name, partner.adapter);
+  }
+  // 웹훅 주소: 웹하드 담당자가 대시보드에 로그인하지 않는 업체는 운영팀이 받아서 등록한다. 빈 값이면 지운다.
+  if (webhook !== undefined && String(webhook ?? '').trim() !== (partner.webhook ?? '')) {
+    partner.webhook = String(webhook ?? '').trim() ? webhookUrl(webhook) : '';
+    log(state, adminId, '웹훅 변경', partner.name, partner.webhook || '(삭제)');
+  }
   if (settleCycle !== undefined) {
     if (!settleCycles[settleCycle]) fail('정산 주기를 선택해 주세요.');
     if (settleCycle !== (partner.settleCycle ?? 'monthly') && (state.statements ?? []).some(item => item.partner === partnerId && item.status === 'issued')) fail('입금 전 정산서가 있으면 정산 주기를 바꿀 수 없습니다. 입금 확인 또는 취소 후 바꿔 주세요.');
@@ -1632,20 +1673,28 @@ export const ipAllowed = (partner, address) => {
   const plain = String(address ?? '').toLowerCase().replace(/^::ffff:/, '');
   return !list.length || list.includes(plain);
 };
+// 공급사 상품 코드(SKU): 쿠폰 공급사 커넥터가 발행을 요청할 때 쓰는 코드. 비우면 미연결(운영 모드에서 판매되지 않음).
+const skuOf = value => {
+  if (value === undefined || value === null) return undefined;
+  const sku = String(value).trim();
+  if (sku && !/^[\w.:\/-]{1,128}$/.test(sku)) fail('공급사 상품 코드는 영문·숫자·_.:/- 128자 이내로 입력해 주세요.');
+  return sku;
+};
 const supplyOf = (value, cost) => {
   if (value === undefined || value === '' || value === null) return undefined;
   const supply = int(Number(value));
   if (!(supply >= 0 && supply <= cost)) fail('공급가는 0 이상, 판매 포인트 이하로 입력해 주세요.');
   return supply;
 };
-export function updateProduct(state, adminId, productId, { cost, stock, active, supplyPrice }) {
+export function updateProduct(state, adminId, productId, { cost, stock, active, supplyPrice, sku }) {
   admin(state, adminId);
   const product = state.products.find(item => item.id === productId) ?? fail('상품을 찾을 수 없습니다.');
   cost = int(cost); stock = int(stock);
   if (!(cost >= 100 && cost <= 10000000) || !(stock >= 0 && stock <= 1000000)) fail('판매 포인트와 재고를 확인해 주세요.');
   const supply = supplyOf(supplyPrice, cost) ?? Math.min(product.supplyPrice ?? defaultSupply(cost), cost);
-  Object.assign(product, { cost, stock, active: !!active, supplyPrice: supply });
-  log(state, adminId, '상품 수정', product.name, `${cost.toLocaleString('ko-KR')} P · 공급가 ${supply.toLocaleString('ko-KR')}원 · 재고 ${stock} · ${active ? '판매' : '중지'}`);
+  const code = skuOf(sku);
+  Object.assign(product, { cost, stock, active: !!active, supplyPrice: supply, ...(code !== undefined ? { sku: code } : {}) });
+  log(state, adminId, '상품 수정', product.name, `${cost.toLocaleString('ko-KR')} P · 공급가 ${supply.toLocaleString('ko-KR')}원 · 재고 ${stock} · ${active ? '판매' : '중지'}${code !== undefined ? ` · 공급사 코드 ${code || '없음'}` : ''}`);
 }
 export function updateSettings(state, adminId, input) {
   admin(state, adminId);
@@ -1700,7 +1749,7 @@ export function addAnnouncement(state, adminId, { title, body, pinned }) {
   admin(state, adminId);
   title = String(title ?? '').trim(); body = String(body ?? '').trim();
   if (!title || title.length > 60 || !body || body.length > 500) fail('제목(60자)과 내용(500자)을 입력해 주세요.');
-  const item = { id: 'n' + Date.now().toString(36), title, body, pinned: !!pinned, visible: true, date: kstDay() };
+  const item = { id: timeId('n', state.announcements), title, body, pinned: !!pinned, visible: true, date: kstDay() };
   state.announcements.unshift(item);
   log(state, adminId, '공지 등록', item.id, title);
   return item;
@@ -1745,17 +1794,32 @@ export function regenerateKey(state, actorId) {
   log(state, actorId, 'API 키 재발급', partner.name, '이전 API 키·웹훅 서명 키 즉시 폐기');
   return partner.apiKey;
 }
-export function setWebhook(state, actorId, url) {
-  const viewer = account(state, actorId);
-  const partner = viewer?.role === 'partner' ? partnerOf(state, viewer.partnerId) : fail('웹하드 관리자만 변경할 수 있습니다.');
+// 웹훅 주소 검증: https, 계정 정보 없음, 내부망·로컬 주소 금지. 정리된 주소를 돌려준다.
+export function webhookUrl(url) {
   let parsed;
   if (String(url ?? '').length > 300) fail('웹훅 주소는 300자 이내로 입력해 주세요.');
   try { parsed = new URL(String(url ?? '').trim()); } catch { fail('올바른 URL을 입력해 주세요.'); }
   if (parsed.protocol !== 'https:') fail('웹훅 주소는 https:// 로 시작해야 합니다.');
   if (parsed.username || parsed.password) fail('웹훅 주소에 계정 정보를 넣을 수 없습니다.');
   if (isPrivateHost(parsed.hostname)) fail('내부망·로컬 주소는 웹훅으로 등록할 수 없습니다.');
-  partner.webhook = parsed.href;
-  log(state, actorId, '웹훅 변경', partner.name, parsed.href);
+  return parsed.href;
+}
+export function setWebhook(state, actorId, url) {
+  const viewer = account(state, actorId);
+  const partner = viewer?.role === 'partner' ? partnerOf(state, viewer.partnerId) : fail('웹하드 관리자만 변경할 수 있습니다.');
+  partner.webhook = webhookUrl(url);
+  log(state, actorId, '웹훅 변경', partner.name, partner.webhook);
+}
+// 최고 관리자의 API 키 발급: 웹하드 담당자가 대시보드에 로그인하지 않는 업체에 운영팀이 키를 전달할 때 쓴다.
+// 이전 API 키·웹훅 서명 키는 즉시 폐기되고, 새 키는 이 응답에서 한 번만 볼 수 있다 (화면 데이터에는 가려진 값만 들어간다).
+export function issuePartnerKey(state, adminId, partnerId) {
+  admin(state, adminId);
+  const partner = partnerOf(state, partnerId) ?? fail('제휴사를 찾을 수 없습니다.');
+  partner.apiKey = newApiKey();
+  partner.webhookSecret = newWebhookSecret();
+  log(state, adminId, 'API 키 발급', partner.name, '최고 관리자 발급 · 이전 API 키·웹훅 서명 키 즉시 폐기');
+  notify(state, 'partner:' + partner.id, '운영팀이 API 키와 웹훅 서명 키를 새로 발급했습니다. 이전 키는 더 이상 쓸 수 없습니다.', 'app/partner/integration');
+  return { partnerId: partner.id, name: partner.name, key: partner.apiKey, secret: partner.webhookSecret };
 }
 
 // ───────── 통계 ─────────
@@ -1801,7 +1865,7 @@ export function createStaff(state, adminId, { role, partnerId, name, email, pass
   if (byEmail(state, email)) fail('이미 사용 중인 이메일입니다.');
   const pw = String(password ?? '');
   if (pw.length < 8 || !/[a-z]/i.test(pw) || !/\d/.test(pw)) fail('초기 비밀번호는 영문과 숫자를 포함해 8자 이상이어야 합니다.');
-  const created = { id: (role === 'admin' ? 'a' : 'p') + Date.now().toString(36), role, ...(role === 'partner' ? { partnerId } : {}), name, email, phone: '', provider: 'email', status: 'active', createdAt: new Date().toISOString(), password: security.hash(pw), avatar: Math.floor(Math.random() * animals.length), photo: '' };
+  const created = { id: timeId(role === 'admin' ? 'a' : 'p', state.accounts), role, ...(role === 'partner' ? { partnerId } : {}), name, email, phone: '', provider: 'email', status: 'active', createdAt: new Date().toISOString(), password: security.hash(pw), avatar: Math.floor(Math.random() * animals.length), photo: '' };
   state.accounts.push(created);
   log(state, adminId, '운영진 계정 생성', email, `${role === 'admin' ? '최고 관리자' : partnerOf(state, partnerId).name + ' 담당자'} · ${name}`);
   return created;
@@ -1836,21 +1900,21 @@ export function createPartner(state, adminId, { name, type, divisor, min, approv
   if (state.partners.some(p => p.name === name)) fail('이미 등록된 제휴사입니다.');
   if (!(divisor >= 1 && divisor <= 20) || !(min >= divisor) || min % divisor) fail('교환 비율과 최소 금액(비율의 배수)을 확인해 주세요.');
   const colors = ['green', 'blue', 'peach', 'violet'];
-  const id = 'w' + Date.now().toString(36);
+  const id = timeId('w', state.partners);
   const partner = { id, name, initials: name[0], color: colors[state.partners.length % colors.length], type: String(type || '판매 적립').slice(0, 20), divisor, min, approval: String(approval || '평균 1일').slice(0, 20), active: false,
     apiKey: newApiKey(), webhookSecret: newWebhookSecret(), webhook: '', ip: '', dailyLimit: 1000000, reviewOver: 100000, creditLimit: 0, flow: 'push', demoAutoApprove: false, settleCycle: 'monthly', settleDue: 10 };
   state.partners.push(partner);
   log(state, adminId, '제휴사 등록', name, `${divisor}:1 · 최소 ${min} · 등록 직후 일시 중지 상태`);
   return partner;
 }
-export function createProduct(state, adminId, { name, brand, category, cost, stock, supplyPrice }) {
+export function createProduct(state, adminId, { name, brand, category, cost, stock, supplyPrice, sku }) {
   admin(state, adminId);
   name = String(name ?? '').trim(); brand = String(brand ?? '').trim();
   cost = int(Number(cost)); stock = int(Number(stock));
   if (!name || name.length > 40 || !brand || brand.length > 20) fail('상품명(40자)과 브랜드(20자)를 입력해 주세요.');
   if (!['카페', '외식', '편의점', '디저트', '문화', '상품권'].includes(category)) fail('분류를 선택해 주세요.');
   if (!(cost >= 100) || !(stock >= 0)) fail('판매 포인트와 재고를 확인해 주세요.');
-  const product = { id: 'g' + Date.now().toString(36), name, brand, category, cost, stock, active: true, supplyPrice: supplyOf(supplyPrice, cost) ?? defaultSupply(cost) };
+  const product = { id: timeId('g', state.products), name, brand, category, cost, stock, active: true, supplyPrice: supplyOf(supplyPrice, cost) ?? defaultSupply(cost), sku: skuOf(sku) ?? '' };
   state.products.push(product);
   log(state, adminId, '상품 등록', name, `${cost.toLocaleString('ko-KR')} P · 공급가 ${product.supplyPrice.toLocaleString('ko-KR')}원 · 재고 ${stock}`);
   return product;
@@ -1871,7 +1935,7 @@ export function publicStats(state) {
   };
 }
 // 방문자·회원·다른 제휴사에게는 화면에 필요한 정보만 보낸다. 심사 기준·한도·정산 조건 같은 내부 정책은 최고 관리자와 해당 제휴사 담당자만 본다.
-const publicPartner = ({ apiKey, webhookSecret, webhook, ip, dailyLimit, reviewOver, creditLimit, signedRequests, demoAutoApprove, settleCycle, settleDue, ...rest }) => rest;
+const publicPartner = ({ apiKey, webhookSecret, webhook, ip, dailyLimit, reviewOver, creditLimit, signedRequests, demoAutoApprove, settleCycle, settleDue, adapter, instantReply, ...rest }) => rest;
 // 최고 관리자 화면에도 API 키 전체는 내려보내지 않는다 (앞부분만 표시).
 const adminPartner = ({ apiKey, webhookSecret, ...rest }) => ({ ...rest, apiKeyHint: String(apiKey ?? '').slice(0, 12) });
 export const maskName = name => {
@@ -1921,7 +1985,16 @@ function settingsFor(state, viewer) {
   return Object.fromEntries(Object.entries(all).filter(([key]) => !staffSettingKeys.has(key) || (viewer.role === 'partner' && key === 'requireStaffTotp') || (viewer.role === 'user' && key === 'payoutAutoLimit')));
 }
 // 쿠폰 공급가(마진)는 최고 관리자에게만 보낸다.
-const publicProduct = ({ supplyPrice, ...rest }) => rest;
+const publicProduct = ({ supplyPrice, sku, ...rest }) => rest; // 공급가·공급사 상품 코드는 최고 관리자에게만 보낸다
+// 운영 모드에서 판매할 수 있는 상품 → 공급사 상품 코드. 관리자 화면에서 넣은 코드가 우선이고, 없으면 .env(VOUCHER_PRODUCT_MAP) 값을 쓴다.
+export function supplierSkus(state, fallback = {}) {
+  const map = Object.create(null);
+  for (const product of state.products ?? []) {
+    const sku = product.sku || (Object.hasOwn(fallback, product.id) ? fallback[product.id] : '');
+    if (sku) map[product.id] = sku;
+  }
+  return map;
+}
 
 // 서버가 브라우저로 보내는 데이터. 역할에 따라 볼 수 있는 범위만 담는다.
 // options.demo가 false(운영 모드)면 2단계 인증을 켜지 않은 웹하드 관리자에게 API 키·웹훅 서명 키를 보내지 않는다.
@@ -2220,7 +2293,7 @@ export function createEvent(state, adminId, { partner, rate, until, title, first
   if (!(rate >= 1 && rate <= 50)) fail('추가 적립률은 1~50% 사이로 입력해 주세요.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(until)) || until < kstDay()) fail('종료일을 오늘 이후로 선택해 주세요.');
   title = String(title ?? '').trim() || `${partnerOf(state, partner).name} 교환 ${rate}% 추가 적립`;
-  const event = { id: 'e' + Date.now().toString(36), partner, rate, from: kstDay(), until, title: title.slice(0, 40), firstOnly: !!firstOnly, active: true };
+  const event = { id: timeId('e', state.events), partner, rate, from: kstDay(), until, title: title.slice(0, 40), firstOnly: !!firstOnly, active: true };
   (state.events ??= []).unshift(event);
   log(state, adminId, '이벤트 등록', event.title, `${rate}% · ~${until}${firstOnly ? ' · 첫 교환만' : ''}`);
   return event;

@@ -1,12 +1,13 @@
 {
   "name": "smilepoint",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs",
-    "test": "node --test --test-concurrency=1"
+    "test": "node --test --test-concurrency=1",
+    "sim": "node tools/integration-sim.mjs"
   },
   "engines": {
     "node": ">=22"

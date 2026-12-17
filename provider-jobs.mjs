@@ -30,8 +30,11 @@ export function providerConfig(env, demo) {
   }
   if (options.voucher && options.voucher === options.alimtalk) throw new Error('채널마다 다른 연결 키가 필요합니다.');
   if (options.voucher) {
-    const map = JSON.parse(env.VOUCHER_PRODUCT_MAP || '{}');
-    if (!map || Array.isArray(map) || typeof map !== 'object' || !Object.keys(map).length) throw new Error('계약 상품 코드를 지정해 주세요.');
+    // 상품별 공급사 코드는 최고 관리자 > 상품 관리에서 넣는다. VOUCHER_PRODUCT_MAP은 화면에서 코드를 넣지 않은 상품에 쓰는 보조 값이라 비워 둘 수 있다.
+    let map;
+    try { map = JSON.parse(env.VOUCHER_PRODUCT_MAP || '{}'); }
+    catch { throw new Error('VOUCHER_PRODUCT_MAP은 {"상품ID":"공급사 상품 코드"} 형식의 JSON이어야 합니다.'); }
+    if (!map || Array.isArray(map) || typeof map !== 'object') throw new Error('VOUCHER_PRODUCT_MAP은 {"상품ID":"공급사 상품 코드"} 형식의 JSON이어야 합니다.');
     for (const [product, sku] of Object.entries(map)) {
       if (typeof sku !== 'string' || !sku.trim() || sku.length > 128) throw new Error('공급사 상품 코드를 확인해 주세요.');
       options.skus[product] = sku.trim();

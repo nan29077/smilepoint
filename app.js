@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612110120';
-import { statementDetail } from './views/settle.js?v=r2612110120';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612110120';
-import { legalBody } from './views/legal.js?v=r2612110120';
-import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612110120';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612110120';
-import { notificationList, shopLocked } from './views/user.js?v=r2612110120';
+import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612171043';
+import { statementDetail } from './views/settle.js?v=r2612171043';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612171043';
+import { legalBody } from './views/legal.js?v=r2612171043';
+import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612171043';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612171043';
+import { notificationList, shopLocked } from './views/user.js?v=r2612171043';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -657,8 +657,16 @@ async function onAction(event) {
     case 'member-status':
       if (value === 'suspended' && !(await askConfirm('이 회원의 이용을 정지할까요? 정지하면 바로 로그아웃되고, 해제할 때까지 로그인·교환·출금·구매를 할 수 없습니다.', '이용 정지', 'danger'))) break;
       await act('setMemberStatus', { userId: id, status: value }); refresh(value === 'active' ? '이용 정지를 해제했습니다.' : '이용을 정지했습니다.'); break;
-    case 'partner-edit': dialog(`${escape(state.partners.find(p => p.id === id).name)} 정책 수정`, partnerForm(state.partners.find(p => p.id === id), state.server?.demo !== false), 'narrow'); break;
+    case 'partner-edit': dialog(`${escape(state.partners.find(p => p.id === id).name)} 정책 수정`, partnerForm(state.partners.find(p => p.id === id), state.server?.demo !== false, state.server ?? {}), 'narrow'); break;
     case 'product-edit': dialog(escape(state.products.find(p => p.id === id).name), productForm(state.products.find(p => p.id === id)), 'narrow'); break;
+    case 'partner-key': {
+      const target = state.partners.find(p => p.id === id);
+      if (!(await askConfirm(`${target.name}의 API 키와 웹훅 서명 키를 새로 발급할까요? 이전 키는 바로 폐기되어, 이미 연동 중이라면 웹하드 서버에 새 키를 넣을 때까지 연동이 멈춥니다.`, '새 키 발급', 'danger'))) break;
+      const issued = await act('issuePartnerKey', { partnerId: id });
+      render(true);
+      dialog(`${escape(target.name)} 새 키`, issuedKey(issued), 'narrow');
+      break;
+    }
     case 'announce-toggle': await act('toggleAnnouncement', { id }); refresh('공지 노출 상태를 바꿨습니다.'); break;
     case 'regen-key':
       dialog('API 키 재발급', `<p>재발급하면 <b>기존 키는 즉시 폐기</b>되어 연동 서버에서 오류가 날 수 있습니다. 계속할까요?</p><div class="dialog-actions"><button class="btn danger" type="button" data-action="regen-confirm">재발급</button><button class="btn outline" type="button" data-action="close">취소</button></div>`, 'narrow');
@@ -878,8 +886,8 @@ async function submitForm(form, kind) {
       case 'notify': await act('updateProfile', { notify: { email: checked('email'), sms: checked('sms'), alimtalk: checked('alimtalk'), marketing: checked('marketing') } }); dirty = false; notify('알림 설정을 저장했습니다.'); break;
       case 'password': await act('changePassword', { before: data.before, after: data.after }); form.reset(); dirty = false; notify('비밀번호를 변경했습니다.'); break;
       case 'adjust': await act('adjust', { userId: form.dataset.id, amount, reason: data.reason }); refresh('포인트를 조정했습니다.'); break;
-      case 'partner': await act('updatePartner', { partnerId: form.dataset.id, divisor: Number(data.divisor), min: Number(data.min), dailyLimit: Number(data.dailyLimit), reviewOver: Number(data.reviewOver), creditLimit: Number(data.creditLimit ?? 0), ip: data.ip ?? '', active: checked('active'), signedRequests: checked('signedRequests'), flow: data.flow, settleCycle: data.settleCycle, settleDue: data.settleDue, ...(form.elements.demoAutoApprove ? { demoAutoApprove: checked('demoAutoApprove') } : {}) }); refresh('제휴사 정책을 저장했습니다.'); break;
-      case 'product-edit': await act('updateProduct', { productId: form.dataset.id, cost: Number(data.cost), stock: Number(data.stock), supplyPrice: data.supplyPrice, active: checked('active') }); refresh('상품을 저장했습니다.'); break;
+      case 'partner': await act('updatePartner', { partnerId: form.dataset.id, divisor: Number(data.divisor), min: Number(data.min), dailyLimit: Number(data.dailyLimit), reviewOver: Number(data.reviewOver), creditLimit: Number(data.creditLimit ?? 0), ip: data.ip ?? '', active: checked('active'), signedRequests: checked('signedRequests'), flow: data.flow, settleCycle: data.settleCycle, settleDue: data.settleDue, webhook: data.webhook ?? '', instantReply: checked('instantReply'), ...(form.elements.adapter ? { adapter: data.adapter } : {}), ...(form.elements.demoAutoApprove ? { demoAutoApprove: checked('demoAutoApprove') } : {}) }); refresh('제휴사 정책을 저장했습니다.'); break;
+      case 'product-edit': await act('updateProduct', { productId: form.dataset.id, cost: Number(data.cost), stock: Number(data.stock), supplyPrice: data.supplyPrice, sku: data.sku ?? '', active: checked('active') }); refresh('상품을 저장했습니다.'); break;
       case 'settings': await act('updateSettings', { ...Object.fromEntries(Object.entries(data).filter(([key]) => !/^(biz|legal)-/.test(key))),
         business: Object.fromEntries(Object.keys(S.businessFields).map(key => [key, data['biz-' + key] ?? ''])), legal: { effective: data['legal-effective'] ?? '', final: checked('legal-final') }, maintenance: checked('maintenance'), gradeFeeDiscount: checked('gradeFeeDiscount'), chargeEnabled: checked('chargeEnabled'), ...(form.elements.rewardCashout ? { rewardCashout: checked('rewardCashout') } : {}), ...(form.elements.requireStaffTotp ? { requireStaffTotp: checked('requireStaffTotp') } : {}) }); refresh('운영 설정을 저장했습니다.'); break;
       case 'announce': await act('addAnnouncement', { title: data.title, body: data.body, pinned: checked('pinned') }); refresh('공지를 등록했습니다.'); break;

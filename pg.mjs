@@ -51,6 +51,7 @@ export function createPg(env) {
     },
     async get(paymentKey) {
       const r = await call('/v1/payments/' + encodeURIComponent(paymentKey));
+      if (r.status === 404) return { state: 'none' }; // PG에 없는 결제 키 (꾸며 낸 웹훅 등)
       if (!r.ok) throw new Error(`PG 결제 조회 실패 (HTTP ${r.status})`);
       return view(r.data);
     },

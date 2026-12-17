@@ -186,7 +186,8 @@ async function call(op, payload = {}, cookie = '') {
   return { status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] ?? cookie };
 }
 before(async () => { child = await start(); base = `http://127.0.0.1:${child.port}`; });
-after(async () => { if (child) { child.removeAllListeners('exit'); child.kill(); } rmSync(dir, { recursive: true, force: true }); });
+// 서버는 종료 신호를 받으면 저장하고 끝나므로, 끝난 뒤에 임시 폴더를 지운다.
+after(async () => { if (child) await new Promise(resolve => { child.removeAllListeners('exit'); child.once('exit', resolve); child.kill(); }); rmSync(dir, { recursive: true, force: true }); });
 
 test('서버: 본문이 너무 큰 요청은 연결을 끊지 않고 413으로 답한다', async () => {
   const response = await fetch(base + '/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SmilePoint': '1' }, body: JSON.stringify({ op: 'login', payload: { email: 'a@b.kr', password: 'x'.repeat(1200000) } }) });

@@ -51,9 +51,10 @@ function httpProvider(env) {
       const response = await fetch(base + '/transfers', { method: 'POST', body, signal: AbortSignal.timeout(timeout), headers: { ...headers(body), 'Idempotency-Key': request.transferId } });
       return result(response, await response.json().catch(() => ({})), true);
     },
-    // 이체 결과 조회 (웹훅이 오지 않을 때 사용)
+    // 이체 결과 조회 (웹훅이 오지 않을 때 사용). 404는 지급대행사에 그 거래번호의 이체가 없다는 뜻(none)으로 본다 — 요청이 도착하지 않은 경우.
     async status({ transferId }) {
       const response = await fetch(`${base}/transfers/${encodeURIComponent(transferId)}`, { signal: AbortSignal.timeout(timeout), headers: headers('') });
+      if (response.status === 404) return { state: 'none', ref: '', error: '' };
       return result(response, await response.json().catch(() => ({})));
     },
     // 결과 통지 서명 검증: X-Payout-Signature: sha256=HMAC(PAYOUT_WEBHOOK_SECRET, 본문)
