@@ -696,6 +696,15 @@ async function main() {
   r = await betaApi('POST', `/exchanges/${ex2}/reject`, { reason: '웹하드 포인트 부족' });
   check('승인 API로 교환 거절 (담당자 계정 없이) → 적립 없음', r.status === 200 && r.data.data?.status === 'rejected' && (await bal(m2, m2Id)).available === m2Before + 4000, r);
 
+  // 한 요청에서 웹훅 여러 건이 생기는 경우(일괄 승인): 만든 순서대로 도착해야 한다
+  world.hookMode.delete('beta.sim.test');
+  const burst = [];
+  for (const amount of [2000, 4000, 10000]) { r = await m2.call('exchange', { partnerId: partners.beta.id, amount }); burst.push(r.result?.id ?? r.error); }
+  await until(() => burst.every(id => hooksFor('beta.sim.test', 'exchange.requested').some(h => h.body.data.exchangeId === id)));
+  r = await admin.call('bulkReview', { ids: burst, status: 'complete' });
+  const arrived = await until(() => { const list = hooksFor('beta.sim.test', 'exchange.completed').filter(h => burst.includes(h.body.data.exchangeId)); return list.length === 3 ? list : null; });
+  check('일괄 승인으로 한꺼번에 생긴 웹훅이 만든 순서대로 도착한다', r.status === 200 && arrived && arrived.map(h => h.body.data.exchangeId).join() === burst.join(), { status: r.status, error: r.error, order: arrived?.map(h => h.body.data.exchangeId), burst });
+
   begin('12. 재시작 · 정산서 발행과 입금 통지');
   const balanceBefore = { m1: await bal(m1, m1Id), m2: await bal(m2, m2Id) };
   await stopServer(serverProc);
@@ -754,6 +763,15 @@ async function main() {
     const { state } = await admin.state();
     const audit = JSON.stringify(state.audit);
     check('감사 기록: 키 발급·웹훅 변경·연동 규격 변경·즉시 응답 설정', ['API 키 발급', '웹훅 변경', '연동 규격 변경', '웹훅 즉시 응답'].every(text => audit.includes(text)), state.audit.map(item => item.action));
+    // 웹훅 순서: 한 번에 도착한(재시도가 아닌) 웹훅은 먼저 생긴 이벤트부터 와야 한다
+    const disorder = [];
+    for (const host of ['alpha.sim.test', 'beta.sim.test']) {
+      const seen = new Map();
+      for (const hook of world.hooks.filter(h => h.host === host)) seen.set(hook.body.id, (seen.get(hook.body.id) ?? 0) + 1);
+      const firstTry = world.hooks.filter(h => h.host === host && seen.get(h.body.id) === 1 && h.body.createdAt);
+      for (let i = 1; i < firstTry.length; i++) if (firstTry[i].body.createdAt < firstTry[i - 1].body.createdAt) disorder.push(`${host} ${firstTry[i - 1].body.event} → ${firstTry[i].body.event}`);
+    }
+    check('웹훅은 먼저 생긴 이벤트부터 도착한다 (본문에 createdAt 포함)', !disorder.length && world.hooks.every(h => !h.body.event || h.body.createdAt), disorder.slice(0, 5));
     check('서버 로그에 처리되지 않은 오류가 없다', !/\[처리되지 않은 오류\]|\[치명적 오류\]|TypeError|ReferenceError|at file:\/\//.test(serverLog), serverLog.split('\n').filter(line => /Error|오류/.test(line)).slice(0, 10));
   }
   return { admin, m1, m1Id, m2, m2Id, partners, alphaApi, betaApi, linkedProduct, unlinkedProduct, adminSecret, bal };

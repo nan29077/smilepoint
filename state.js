@@ -418,7 +418,8 @@ export function balances(state, userId) {
         if (row.type === 'withdrawal') totals.withdrawalReserved += amount;
         if (row.type === 'coupon') totals.couponReserved += amount;
       }
-      if (row.type === 'coupon') { chargeUsed += row.paid?.charge ?? 0; bonusUsed += row.paid?.bonus ?? 0; }
+      // 쿠폰 구매·관리자 차감·교환 회수는 어느 포인트에서 빠졌는지(paid)를 기록해 둔다.
+      if (row.paid) { chargeUsed += row.paid.charge ?? 0; bonusUsed += row.paid.bonus ?? 0; }
     }
   }
   totals.charged = Math.max(0, chargeIn - chargeUsed);
@@ -428,6 +429,15 @@ export function balances(state, userId) {
   return totals;
 }
 // 출금·선물 가능 포인트가 부족할 때 어떤 포인트 때문인지 알려 주는 문구
+// 차감(관리자 차감·교환 회수)이 어느 포인트에서 빠지는지: 일반(출금 가능) 포인트 → 혜택 → 충전 순서.
+// 기록하지 않으면 차감 뒤에도 충전 포인트가 그대로 남은 것으로 계산돼, 나중에 들어온 출금 가능 포인트까지 출금이 막힌다.
+export function deductionSplit(bal, amount) {
+  const cash = Math.max(0, bal.available - bal.charged - bal.bonus);
+  const point = Math.min(amount, cash);
+  const bonus = Math.min(amount - point, bal.bonus);
+  const charge = Math.min(amount - point - bonus, bal.charged);
+  return { charge, bonus, point: amount - charge - bonus }; // 잔액보다 큰 회수는 일반 포인트에서 마이너스로 남는다
+}
 export function cashoutBlockReason(bal, what = '출금') {
   const parts = [];
   if (bal.charged) parts.push(`충전 포인트 ${bal.charged.toLocaleString('ko-KR')} P`);
@@ -477,6 +487,8 @@ export function queueTransactionAlert(state, row, event) {
 }
 export const NOTIFY_KEEP = 200;
 export function notify(state, to, text, link = '', date = new Date().toISOString()) {
+  // 탈퇴한 회원의 알림함은 비웠고 다시 볼 사람도 없으므로 쌓지 않는다 (탈퇴 뒤 처리된 쿠폰 환불 등).
+  if ((state.accounts ?? []).find(item => item.id === to)?.status === 'deleted') return;
   state.notifications.unshift({ id: 'N-' + (state.notifSeq = (state.notifSeq ?? state.notifications.length) + 1) + '-' + Date.parse(date).toString(36), to, text, link, date, read: false });
   // 받는 사람(회원·제휴사·운영팀)별로 최근 NOTIFY_KEEP건만 보관한다. 오래된 알림부터 지운다.
   let kept = 0;
@@ -657,7 +669,20 @@ export function transferIn(state, partnerId, input = {}) {
 }
 // 웹하드 거래번호 기준 요약 (확정 요청으로 나뉜 경우 합쳐서 보여 준다)
 export function transferView(state, partnerId, transferId) {
-  const rows = state.transactions.filter(row => row.type === 'exchange' && row.partner === partnerId && row.transferId === transferId);
+  return summarizeTransfer(transferId, state.transactions.filter(row => row.type === 'exchange' && row.partner === partnerId && row.transferId === transferId));
+}
+// 제휴사의 전환 전체 요약을 원장 한 번만 훑어 만든다 (거래번호마다 원장을 다시 훑으면 건수가 늘수록 제곱으로 느려져 서버가 멈춘다).
+// 최근에 받은 전환부터 돌려준다.
+export function transferViews(state, partnerId) {
+  const groups = new Map();
+  for (const row of state.transactions) {
+    if (row.type !== 'exchange' || row.partner !== partnerId || !row.transferId) continue;
+    const list = groups.get(row.transferId);
+    if (list) list.push(row); else groups.set(row.transferId, [row]);
+  }
+  return [...groups].map(([transferId, rows]) => summarizeTransfer(transferId, rows));
+}
+function summarizeTransfer(transferId, rows) {
   if (!rows.length) return null;
   const sum = status => rows.filter(row => row.status === status).reduce((s, row) => s + row.points, 0);
   const first = rows.reduce((a, b) => (a.date <= b.date ? a : b));
@@ -928,11 +953,24 @@ export function periodOf(cycle, day) {
   if (cycle === 'semimonthly') return d <= 15 ? { from: `${y}-${pad2(m)}-01`, to: `${y}-${pad2(m)}-15` } : { from: `${y}-${pad2(m)}-16`, to: `${y}-${pad2(m)}-${pad2(last)}` };
   return { from: `${y}-${pad2(m)}-01`, to: `${y}-${pad2(m)}-${pad2(last)}` };
 }
-export function statementRows(state, partnerId, from, to) {
-  return state.transactions.filter(row => row.type === 'exchange' && row.partner === partnerId && row.status === 'complete' && !row.reversed && kstDay(row.updated ?? row.date) >= from && kstDay(row.updated ?? row.date) <= to);
+// 각 교환은 정산서 한 장에만 들어간다: 발행할 때 그 정산서 번호(row.settled)를 기록하고, 정산서를 취소하면 지운다.
+// (정산 주기를 바꾸면 새 주기의 기간이 이미 발행한 기간과 겹칠 수 있다. 날짜만으로 고르면 같은 교환을 두 번 청구하게 된다.)
+const settledIn = (state, row) => row.settled && (state.statements ?? []).some(item => item.id === row.settled && item.status !== 'canceled') ? row.settled : null;
+// statementId: 그 정산서에 들어간 교환 + 아직 어느 정산서에도 들어가지 않은 교환. 생략하면 그 기간(from)으로 발행된 정산서를 찾아 쓴다. null이면 미청구 교환만.
+export function statementRows(state, partnerId, from, to, statementId) {
+  if (statementId === undefined) statementId = activeStatement(state, partnerId, from)?.id ?? null;
+  return state.transactions.filter(row => {
+    if (row.type !== 'exchange' || row.partner !== partnerId || row.status !== 'complete' || row.reversed) return false;
+    const billed = settledIn(state, row);
+    if (billed) return billed === statementId;
+    const day = kstDay(row.updated ?? row.date);
+    return day >= from && day <= to;
+  });
 }
-export function statementTotals(state, partnerId, from, to) {
-  const rows = statementRows(state, partnerId, from, to);
+// 정산서에 실제로 들어간 교환 (회수된 건 제외)
+const billedRows = (state, item) => state.transactions.filter(row => row.settled === item.id && row.type === 'exchange' && row.status === 'complete' && !row.reversed);
+export function statementTotals(state, partnerId, from, to, statementId) {
+  const rows = statementRows(state, partnerId, from, to, statementId);
   return { count: rows.length, points: rows.reduce((s, r) => s + r.points, 0), source: rows.reduce((s, r) => s + r.source, 0) };
 }
 const activeStatement = (state, partnerId, from) => (state.statements ?? []).find(item => item.partner === partnerId && item.from === from && item.status !== 'canceled');
@@ -944,14 +982,24 @@ export function statementPeriods(state, partnerId, count = 8) {
   const today = kstDay();
   const list = [];
   let period = periodOf(cycle, today);
+  const changed = (record, live) => !!record && ((record.gross ?? record.points) !== live.points || record.count !== live.count);
   for (let i = 0; i < count; i++) {
-    const live = statementTotals(state, partnerId, period.from, period.to);
     const record = activeStatement(state, partnerId, period.from) ?? null;
-    const current = period.to >= today;
-    if (current || live.count || record) list.push({ ...period, cycle, current, live, record, changed: !!record && ((record.gross ?? record.points) !== live.points || record.count !== live.count) });
+    const range = record ? { from: record.from, to: record.to } : period; // 주기를 바꾸기 전에 발행한 정산서는 그 정산서의 기간으로 보여 준다
+    const live = statementTotals(state, partnerId, range.from, range.to);
+    const current = range.to >= today;
+    if (current || live.count || record) list.push({ ...range, cycle: record?.cycle ?? cycle, current, live, record, changed: changed(record, live) });
     period = periodOf(cycle, dayAdd(period.from, -1));
   }
-  return list;
+  // 정산 주기를 바꾸면 이전 주기로 발행한 정산서의 시작일이 새 주기와 맞지 않아 목록에서 빠진다.
+  // 입금 전 정산서는 기간과 관계없이, 입금 끝난 정산서는 목록 기간 안이면 함께 보여 준다 (입금 확인·이의 제기를 계속할 수 있게).
+  const oldest = list.at(-1)?.from ?? today;
+  for (const record of (state.statements ?? []).filter(item => item.partner === partnerId && item.status !== 'canceled')) {
+    if (list.some(item => item.record === record) || (record.status !== 'issued' && record.to < oldest)) continue;
+    const live = statementTotals(state, partnerId, record.from, record.to);
+    list.push({ from: record.from, to: record.to, cycle: record.cycle ?? cycle, current: false, live, record, changed: changed(record, live) });
+  }
+  return list.sort((a, b) => b.from.localeCompare(a.from) || b.to.localeCompare(a.to));
 }
 // 받을 돈: 발행했지만 입금 전 + 기간이 끝났지만 아직 발행 전 + 진행 중인 기간 누적
 export function receivables(state, partnerId) {
@@ -980,7 +1028,8 @@ export function issueStatement(state, adminId, partnerId, from) {
   if (period.from !== from) fail('정산 주기와 맞지 않는 기간입니다. 화면을 새로 고친 뒤 다시 시도해 주세요.');
   if (period.to >= kstDay()) fail('정산 기간이 끝난 뒤에 발행할 수 있습니다.');
   if (activeStatement(state, partnerId, from)) fail('이미 발행한 정산서가 있습니다.');
-  const totals = statementTotals(state, partnerId, period.from, period.to);
+  const rows = statementRows(state, partnerId, period.from, period.to, null); // 다른 정산서에 들어가지 않은 교환만
+  const totals = { count: rows.length, points: rows.reduce((s, r) => s + r.points, 0), source: rows.reduce((s, r) => s + r.source, 0) };
   if (!totals.count) fail('이 기간에 정산할 거래가 없습니다.');
   state.statements ??= [];
   const base = `ST-${partnerId}-${period.from.replaceAll('-', '')}`;
@@ -992,8 +1041,9 @@ export function issueStatement(state, adminId, partnerId, from) {
   const deductions = applyAdjust(state, partnerId, id, totals.points);
   const deduct = deductions.reduce((sum, item) => sum + item.points, 0);
   const points = totals.points - deduct;
-  const record = { id, partner: partnerId, cycle, ...period, ...totals, gross: totals.points, deduct, points, ...(deduct ? { deductions: deductions.map(item => ({ exchangeId: item.exchangeId, statementId: item.statementId, points: item.points })) } : {}), status: 'issued', issuedAt: now, issuedBy: adminId, due };
+  const record = { id, partner: partnerId, cycle, ...period, ...totals, gross: totals.points, deduct, points, ...(deduct ? { deductions: deductions.map(item => ({ exchangeId: item.exchangeId, statementId: item.statementId, points: item.points })) } : {}), status: 'issued', issuedAt: now, issuedBy: adminId, due, tagged: true };
   state.statements.unshift(record);
+  for (const row of rows) row.settled = id;
   const note = deduct ? ` (승인 ${totals.points.toLocaleString('ko-KR')}원 − 회수 차감 ${deduct.toLocaleString('ko-KR')}원)` : '';
   notify(state, 'partner:' + partnerId, `${period.from} ~ ${period.to} 정산서가 발행되었습니다. 정산 금액 ${points.toLocaleString('ko-KR')}원${note} · 입금 기한 ${due}`, 'app/partner/statements');
   queueWebhook(state, partnerId, 'settlement.issued', { statementId: id, from: period.from, to: period.to, count: totals.count, amount: points, gross: totals.points, deduct, source: totals.source, due });
@@ -1020,7 +1070,8 @@ function applyAdjust(state, partnerId, statementId, room) {
 // 교환 회수 시 호출: 입금 전 정산서는 금액을 다시 계산하고, 입금 끝난 정산서라면 다음 정산서에서 차감하도록 기록한다.
 function settleReversal(state, row, actorId) {
   const day = kstDay(row.updated ?? row.date);
-  const item = (state.statements ?? []).find(entry => entry.partner === row.partner && entry.status !== 'canceled' && entry.from <= day && day <= entry.to);
+  const billed = settledIn(state, row);
+  const item = billed ? statementOf(state, billed) : (state.statements ?? []).find(entry => entry.partner === row.partner && entry.status !== 'canceled' && !entry.tagged && entry.from <= day && day <= entry.to);
   if (!item) return null;
   state.settleAdjust ??= [];
   const name = partnerOf(state, row.partner)?.name ?? row.partner;
@@ -1028,7 +1079,8 @@ function settleReversal(state, row, actorId) {
   const amount = row.points.toLocaleString('ko-KR');
   if (item.status === 'issued') {
     const before = item.points;
-    const totals = statementTotals(state, row.partner, item.from, item.to);
+    const own = item.tagged ? billedRows(state, item) : statementRows(state, row.partner, item.from, item.to, item.id);
+    const totals = { count: own.length, points: own.reduce((s, r) => s + r.points, 0), source: own.reduce((s, r) => s + r.source, 0) };
     let deduct = item.deduct ?? 0;
     if (deduct > totals.points) {
       // 차감할 금액이 새 정산 금액보다 크면 넘치는 만큼 다음 정산서로 돌려보낸다.
@@ -1074,6 +1126,7 @@ export function cancelStatement(state, adminId, id, reason) {
   if (!reason) fail('취소 사유를 입력해 주세요.');
   Object.assign(item, { status: 'canceled', canceledAt: new Date().toISOString(), canceledBy: adminId, reason });
   for (const entry of state.settleAdjust ?? []) if (entry.applied === item.id) delete entry.applied; // 차감했던 조정은 다음 정산서로 돌아간다
+  for (const row of state.transactions) if (row.settled === item.id) delete row.settled; // 들어 있던 교환은 다시 청구할 수 있게 된다
   notify(state, 'partner:' + item.partner, `${item.from} ~ ${item.to} 정산서가 취소되었습니다. 사유: ${reason}`, 'app/partner/statements');
   queueWebhook(state, item.partner, 'settlement.canceled', { statementId: item.id, reason });
   log(state, adminId, '정산서 취소', partnerOf(state, item.partner)?.name ?? item.partner, `${item.from}~${item.to} · ${reason}`);
@@ -1582,12 +1635,15 @@ export function reverseExchange(state, actorId, id, reason) {
   if (actor.role === 'partner' && Date.now() - new Date(row.updated ?? row.date) > 30 * day) fail('완료 후 30일이 지난 교환은 운영팀에 회수를 요청해 주세요.');
   reason = clip(reason, 100);
   if (!reason) fail('회수 사유를 입력해 주세요.');
+  const before = balances(state, row.userId);
   row.reversed = { at: new Date().toISOString(), by: actorId, reason };
-  record(state, { userId: row.userId, type: 'reversal', points: row.points, status: 'complete', ref: row.id, partner: row.partner, memo: reason, handler: actorId });
+  // 회수는 원래 교환으로 받은 일반 포인트에서 먼저 뺀다 (이미 써서 모자라면 혜택·충전 포인트, 그래도 모자라면 마이너스).
+  record(state, { userId: row.userId, type: 'reversal', points: row.points, status: 'complete', ref: row.id, partner: row.partner, memo: reason, handler: actorId, paid: deductionSplit(before, row.points) });
   notify(state, row.userId, `${partnerOf(state, row.partner)?.name} 교환 ${row.points.toLocaleString('ko-KR')} P가 회수되었습니다. 사유: ${reason}`, 'app/user/activity');
   log(state, actorId, '교환 회수', row.id, `${account(state, row.userId)?.name} · ${row.points.toLocaleString('ko-KR')} P · ${reason}`);
-  settleReversal(state, row, actorId);
+  // 웹하드에는 회수 통지가 먼저, 그로 인한 정산서 조정 통지가 뒤에 가도록 이 순서로 쌓는다.
   if (actor.role === 'admin') queueWebhook(state, row.partner, 'exchange.reversed', { exchangeId: row.id, member: row.member ?? null, amount: row.source, points: row.points, reason });
+  settleReversal(state, row, actorId);
   // 회수로 잔액이 마이너스가 됐는데 진행 중인 출금이 있으면 운영팀이 바로 알 수 있게 한다.
   const left = balances(state, row.userId).available;
   const open = state.transactions.filter(item => item.userId === row.userId && item.type === 'withdrawal' && ['pending', 'processing'].includes(item.status));
@@ -1604,8 +1660,9 @@ export function adjust(state, adminId, userId, amount, reason) {
   if (!String(reason ?? '').trim()) fail('조정 사유를 입력해 주세요.');
   if (account(state, userId)?.role !== 'user') fail('회원을 찾을 수 없습니다.');
   if (account(state, userId).status === 'deleted') fail('탈퇴한 회원의 포인트는 조정할 수 없습니다.');
-  if (amount < 0 && balances(state, userId).available + amount < 0) fail('차감 후 잔액이 0보다 작아집니다.');
-  const row = record(state, { userId, type: 'adjust', points: amount, status: 'complete', memo: String(reason).trim().slice(0, 60), handler: adminId });
+  const before = balances(state, userId);
+  if (amount < 0 && before.available + amount < 0) fail('차감 후 잔액이 0보다 작아집니다.');
+  const row = record(state, { userId, type: 'adjust', points: amount, status: 'complete', memo: String(reason).trim().slice(0, 60), handler: adminId, ...(amount < 0 ? { paid: deductionSplit(before, -amount) } : {}) });
   notify(state, userId, `관리자 포인트 ${amount > 0 ? '지급' : '차감'}: ${Math.abs(amount).toLocaleString('ko-KR')} P (${row.memo})`, 'app/user/activity');
   log(state, adminId, '포인트 조정', userId, `${amount > 0 ? '+' : ''}${amount.toLocaleString('ko-KR')} P · ${row.memo}`);
   return row;
@@ -1964,7 +2021,7 @@ const hideCode = row => row.type === 'coupon' && row.coupon && !row.coupon.revea
 // 화면에 필요한 것만 남긴다 — 자동 승인 여부, 이체 단계·입금 시각, 결제 승인 확인 중 여부, 쿠폰 발행·취소 진행 상태.
 export function memberRow(row) {
   if (!row || typeof row !== 'object' || !row.type) return row;
-  const { supply, alert, handler, payout, pg, fulfillment, ...rest } = hideCode(row);
+  const { supply, alert, handler, payout, pg, fulfillment, settled, ...rest } = hideCode(row);
   if (handler === 'auto') rest.handler = 'auto';
   if (payout) rest.payout = { status: payout.status, ...(payout.method ? { method: payout.method } : {}), ...(payout.paidAt ? { paidAt: payout.paidAt } : {}) };
   if (pg) rest.pg = pg.paymentKey ? { paymentKey: 'set' } : {};
@@ -2255,6 +2312,43 @@ export function cancelCoupon(state, actorId, id, reason = '') {
   return row;
 }
 
+// 공급사 결과가 오지 않는 쿠폰 주문(커넥터 장애·연결 해제·공급사 주문 누락·만료된 번호 등)을, 운영팀이 공급사 관리 화면에서 직접 확인한 결과로 마감한다.
+// outcome: issued(발행 확인 → 번호·유효기간 입력, 회원에게 전달) | refund(미발행·취소 확인 → 포인트 환불). 나중에 커넥터가 다른 결과를 보내면 409로 거절된다.
+export function resolveCoupon(state, adminId, id, { outcome, code, expires, note } = {}) {
+  admin(state, adminId);
+  const row = state.transactions.find(item => item.id === id && item.type === 'coupon' && item.status === 'pending' && item.fulfillment) ?? fail('공급사 결과를 기다리는 쿠폰 주문을 찾을 수 없습니다.', 404);
+  const f = row.fulfillment;
+  const memo = clip(note, 100);
+  if (memo.length < 2) fail('확인 근거를 입력해 주세요. (예: 공급사 관리 화면에서 12/2 발행 확인)');
+  const now = new Date().toISOString();
+  const product = state.products.find(item => item.id === row.product);
+  if (outcome === 'issued') {
+    code = String(code ?? '').trim();
+    const until = Date.parse(String(expires ?? '').length === 10 ? expires + 'T23:59:59+09:00' : expires);
+    if (!/^[A-Za-z0-9-]{4,128}$/.test(code)) fail('쿠폰 번호를 영문·숫자·- 4~128자로 입력해 주세요.');
+    if (!(until > Date.now())) fail('유효기간이 지나지 않은 날짜를 입력해 주세요. 이미 만료된 번호라면 환불로 처리해 주세요.');
+    Object.assign(row.coupon, { code, expires: new Date(until).toISOString() });
+    f.results[f.operation] = f.operation === 'cancel' ? 'not_canceled' : 'issued';
+    if (f.operation === 'cancel') f.results.issue ??= 'issued';
+    row.status = 'complete';
+    queueTransactionAlert(state, row, 'voucher_issued');
+    notify(state, row.userId, `${product?.name ?? '쿠폰'} 쿠폰·상품권이 발행되었습니다. 쿠폰함에서 번호를 확인해 주세요.`, 'app/user/coupons');
+  } else if (outcome === 'refund') {
+    f.results[f.operation] = f.operation === 'cancel' ? 'canceled' : 'not_issued';
+    row.coupon.code = '';
+    row.status = 'canceled';
+    if (product) product.stock++;
+    queueTransactionAlert(state, row, 'voucher_refunded');
+    notify(state, row.userId, `${product?.name ?? '쿠폰'} 주문이 발행되지 않아 ${row.points.toLocaleString('ko-KR')} P를 돌려드렸습니다.`, 'app/user/coupons');
+  } else fail('확인 결과를 선택해 주세요.');
+  row.updated = now;
+  f.manual = { by: adminId, at: now, outcome, note: memo };
+  delete f.review;
+  delete f.staleNotice;
+  log(state, adminId, '쿠폰 결과 직접 확인', row.id, `${product?.name ?? ''} · ${row.points.toLocaleString('ko-KR')} P · ${outcome === 'issued' ? '발행 확인 → 번호 전달' : '미발행 확인 → 환불'} · ${memo}`);
+  return { id: row.id, status: row.status };
+}
+
 // ───────── 정산 대사 ─────────
 // 제휴사가 자기 장부의 일자별 합계를 확인(입력)하면 우리 원장과 비교한다.
 export function settlementOurs(state, partnerId, date) {
@@ -2382,6 +2476,16 @@ export function normalize(state, demo = true) {
   state.settings = { ...feeDefaults, ...chargeDefaults, ...state.settings };
   state.confirmations ??= [];
   state.statements ??= [];
+  // 이전 버전 정산서: 기간 안의 교환에 정산서 번호를 기록한다 (먼저 발행한 정산서부터, 이미 기록된 교환은 건너뜀).
+  for (const item of [...state.statements].reverse()) {
+    if (item.tagged || item.status === 'canceled') continue;
+    for (const row of state.transactions ?? []) {
+      if (row.type !== 'exchange' || row.partner !== item.partner || row.status !== 'complete' || row.settled) continue;
+      const day = kstDay(row.updated ?? row.date);
+      if (day >= item.from && day <= item.to) row.settled = item.id;
+    }
+    item.tagged = true;
+  }
   state.memos ??= [];
   for (const product of state.products ?? []) product.supplyPrice ??= defaultSupply(product.cost);
   state.events ??= [];

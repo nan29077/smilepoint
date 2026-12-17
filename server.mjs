@@ -182,6 +182,21 @@ if (db.settings.payoutMode === 'api' && !payout) {
   db.settings.payoutMode = 'manual';
   console.warn('[지급대행] PAYOUT_API_URL / PAYOUT_API_KEY가 없어 출금 지급 방식을 수동으로 되돌렸습니다.');
 }
+if (!payout) {
+  // 지급대행 연결이 없으면 이체를 보내고 결과를 받을 곳이 없다. 진행 중이던 출금이 '이체 요청 대기'에 영영 남지 않게 관리자가 처리할 수 있는 상태로 바꾼다.
+  //  - 아직 보내지 않은 건(queued) → 이체 실패(미송금 확인): 수동 지급 완료 또는 반려
+  //  - 보냈지만 결과를 모르는 건(sent) → 지급 결과 확인 중: 지급대행사 관리 화면·통장으로 확인한 결과를 기록
+  let moved = 0;
+  for (const row of db.transactions) {
+    if (row.type !== 'withdrawal' || row.status !== 'processing' || !row.payout) continue;
+    if (row.payout.status === 'queued') { Object.assign(row.payout, { status: 'failed', confirmedUnpaid: true, failedAt: new Date().toISOString(), error: '지급대행 연결 해제로 보내지 않음 · 수동 지급 또는 반려' }); moved++; }
+    else if (row.payout.status === 'sent' || row.payout.status === 'sending') { row.payout.status = 'checking'; moved++; }
+  }
+  if (moved) {
+    S.notify(db, 'admin', `지급대행 연결이 없어 진행 중이던 출금 ${moved}건을 운영팀 처리로 넘겼습니다. 출금 심사·지급에서 수동 지급·반려 또는 결과 확인을 해 주세요.`, 'app/admin/payouts');
+    console.warn(`[지급대행] 연결이 없어 진행 중이던 출금 ${moved}건을 수동 처리로 넘겼습니다.`);
+  }
+}
 function initialAdminPassword() {
   if (env.ADMIN_PASSWORD && env.ADMIN_PASSWORD !== testPassword) return env.ADMIN_PASSWORD;
   const generated = 'Sp' + randomBytes(9).toString('base64url') + '7';
@@ -559,8 +574,7 @@ async function handlePartnerApi(request, response, url) {
         const status = url.searchParams.get('status');
         const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 100));
         const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
-        const ids = [...new Set(db.transactions.filter(row => row.type === 'exchange' && row.partner === partner.id && row.transferId).map(row => row.transferId))];
-        const list = ids.map(id => S.transferView(db, partner.id, id)).filter(item => !status || item.status === status);
+        const list = S.transferViews(db, partner.id).filter(item => !status || item.status === status);
         return finish(200, { data: list.slice(offset, offset + limit), total: list.length, next: offset + limit < list.length ? offset + limit : null });
       }
       if (request.method === 'GET' && parts.length === 4) {
@@ -672,7 +686,10 @@ async function deliverWebhooks() {
   if (delivering || !webhookDelivery) return;
   delivering = true;
   try {
-    const due = (db.webhooks ?? []).filter(item => item.status === 'queued' || (item.status === 'retry' && item.next <= Date.now())).slice(0, 10).map(item => item.id);
+    // 먼저 생긴 이벤트부터 보낸다 (대기열은 최신순으로 쌓인다). 최신순으로 보내면 '사용 요청'보다 '승인 결과'가 먼저 도착하거나,
+    // 새 이벤트가 계속 생길 때 오래된 재시도가 밀려 나지 않는다.
+    const due = [...(db.webhooks ?? [])].reverse().filter(item => item.status === 'queued' || (item.status === 'retry' && item.next <= Date.now()))
+      .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 10).map(item => item.id); // 같은 시각이면 먼저 쌓인 것부터 (안정 정렬)
     for (const id of due) {
       const pick = () => (db.webhooks ?? []).find(item => item.id === id); // 전송 중 db가 바뀌어도 현재 기록에 결과를 적는다
       const hook = pick();
@@ -681,7 +698,8 @@ async function deliverWebhooks() {
       if (!partner) { Object.assign(hook, { status: 'skipped', error: '제휴사 없음' }); continue; }
       // 보낼 요청은 그 웹하드의 연동 어댑터가 만든다 (기본: 표준 규격 웹훅). 표준 본문·서명 헤더를 넘겨주고, 업체 규격이면 어댑터가 바꾼다.
       const adapter = adapterFor(partner);
-      const body = JSON.stringify({ id: hook.id, event: hook.event, data: hook.data, sentAt: new Date().toISOString() });
+      // createdAt: 이벤트가 생긴 시각 (재시도로 늦게 도착해도 수신 측이 순서를 맞출 수 있게) · sentAt: 이번 전송 시각
+      const body = JSON.stringify({ id: hook.id, event: hook.event, data: hook.data, createdAt: hook.date, sentAt: new Date().toISOString() });
       // 서명: 웹훅 서명 키로 "타임스탬프.본문"을 HMAC — 수신 측은 시각이 5분 이내인지와 서명을 함께 확인해 재전송 공격을 막는다.
       const timestamp = String(Math.floor(Date.now() / 1000));
       const secret = partner.webhookSecret || partner.apiKey;

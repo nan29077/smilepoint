@@ -126,12 +126,15 @@ test('충전 취소: 회원 잔액이 충전 금액보다 적으면 잔액이 �
   const state = fresh();
   const member = join(state, 'charger@example.com', '충전회원');
   const charge = S.completeCharge(state, S.startCharge(state, member.id, 10000, 'card').id, { provider: '모의 PG' });
-  S.adjust(state, 'a1', member.id, -7000, '오류 정정'); // 사용 가능 3,000 P (충전 잔액 표시는 10,000 P)
-  assert.throws(() => S.cancelCharge(state, 'a1', charge.id, '회원 요청'), /잔액이 마이너스/);
+  // 충전 포인트만 있는 회원에게서 7,000 P를 차감하면 충전 포인트에서 빠진다 (8차: 차감이 어느 포인트에서 빠졌는지 기록)
+  S.adjust(state, 'a1', member.id, -7000, '오류 정정');
+  assert.deepEqual([S.balances(state, member.id).available, S.balances(state, member.id).charged], [3000, 3000]);
+  assert.throws(() => S.cancelCharge(state, 'a1', charge.id, '회원 요청'), /이미 사용한 충전 포인트/);
   assert.equal(charge.status, 'complete');
+  // 차감을 되돌리는 지급은 일반 포인트로 들어오므로, 충전 10,000 P 전액 취소는 여전히 막는다 (빠진 7,000 P는 충전분이었기 때문)
   S.adjust(state, 'a1', member.id, 7000, '정정 취소');
-  assert.equal(S.cancelCharge(state, 'a1', charge.id, '회원 요청').status, 'canceled');
-  assert.equal(S.balances(state, member.id).available, 0);
+  assert.throws(() => S.cancelCharge(state, 'a1', charge.id, '회원 요청'), /이미 사용한 충전 포인트/);
+  assert.equal(S.balances(state, member.id).available, 10000);
 });
 
 test('포인트 조정: 탈퇴한 회원은 조정할 수 없다', () => {

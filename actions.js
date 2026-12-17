@@ -121,6 +121,8 @@ export const ops = {
   refundPayout: admin((s, a, p) => S.refundPayout(s, a.id, p.id, p.reason)),
   completePayout: admin((s, a, p) => S.completePayoutManually(s, a.id, p.id)),
   resolvePayout: admin((s, a, p) => S.resolvePayout(s, a.id, p.id, p.outcome, p.note)),
+  // 공급사 결과가 오지 않는 쿠폰 주문을 운영팀이 확인한 결과로 마감 (발행 번호 전달 또는 환불)
+  resolveCoupon: admin((s, a, p) => S.resolveCoupon(s, a.id, String(p.id ?? ''), p)),
   // PG로 결제한 충전은 서버가 PG 취소까지 확인한 뒤 회원에게 알린다 (quiet).
   cancelCharge: admin((s, a, p, o) => S.cancelCharge(s, a.id, p.id, p.reason, { quiet: !!(o.pgCancel && s.transactions.find(r => r.id === p.id)?.pg?.paymentKey) })),
   adjust: admin((s, a, p) => S.adjust(s, a.id, p.userId, p.amount, p.reason)),

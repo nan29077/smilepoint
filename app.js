@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612171043';
-import { statementDetail } from './views/settle.js?v=r2612171043';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612171043';
-import { legalBody } from './views/legal.js?v=r2612171043';
-import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612171043';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612171043';
-import { notificationList, shopLocked } from './views/user.js?v=r2612171043';
+import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612172009';
+import { statementDetail } from './views/settle.js?v=r2612172009';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612172009';
+import { legalBody } from './views/legal.js?v=r2612172009';
+import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612172009';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612172009';
+import { notificationList, shopLocked } from './views/user.js?v=r2612172009';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -402,6 +402,8 @@ function transactionDialog(id) {
   const checkingPayout = viewer.role === 'admin' && row.type === 'withdrawal' && row.status === 'processing' && row.payout?.status === 'checking';
   const couponCancel = viewer.role === 'admin' && row.type === 'coupon' && row.status === 'complete' && !row.coupon?.used && !row.fulfillment?.results.cancel;
   const issueWaiting = viewer.role === 'admin' && row.type === 'coupon' && row.status === 'pending' && row.fulfillment?.operation === 'issue';
+  // 공급사 결과가 오지 않는 쿠폰 주문: 공급사 관리 화면에서 확인한 결과로 직접 마감
+  const couponWaiting = viewer.role === 'admin' && row.type === 'coupon' && row.status === 'pending' && row.fulfillment;
   const reversible = row.type === 'exchange' && row.status === 'complete' && !row.reversed && (viewer.role === 'admin' || (viewer.role === 'partner' && Date.now() - new Date(row.updated ?? row.date) <= 30 * 86400000));
   const cancelable = row.type === 'exchange' && row.status === 'held' && row.transferId && (viewer.role === 'admin' || viewer.role === 'partner');
   const chargeCancel = viewer.role === 'admin' && row.type === 'charge' && row.status === 'complete';
@@ -413,10 +415,10 @@ function transactionDialog(id) {
     ${printable ? `<div class="print-only receipt-foot"><p>위 거래가 스마일 포인트에서 처리되었음을 확인합니다.</p><p>${escape(config.company ?? config.name ?? '스마일 포인트')} · 발급 ${new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</p></div><div class="dialog-actions no-print"><button class="btn outline sm" type="button" data-action="print">${icon('file', 16)}거래 확인증 인쇄</button></div>` : ''}
     ${viewer.role === 'admin' && row.type === 'withdrawal' && row.status === 'pending' ? `<div class="dialog-actions" data-payout-box><button class="btn outline sm" type="button" data-action="payout-account" data-id="${row.id}">${icon('eye', 16)}지급 계좌번호 확인</button><small class="muted">열람 기록이 감사 기록에 남습니다.</small></div>` : ''}
     ${reversible ? `<details class="danger-zone"><summary>교환 회수</summary><p class="muted small">판매 취소·부정 적립 등으로 이 교환의 스마일 포인트 ${format(row.points)} P를 회원에게서 회수합니다. 이미 사용했다면 잔액이 마이너스가 될 수 있습니다.</p><label for="reverse-reason" class="small-label">회수 사유 <small class="muted">(회원에게 안내됩니다)</small></label><input id="reverse-reason" maxlength="100" placeholder="예: 판매 취소로 웹하드 포인트 환원"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="reverse" data-id="${row.id}">회수하기</button></div></details>` : ''}
-    ${failedPayout ? `<p class="muted small">지급대행사에서 이 거래번호(<b>${row.id}</b>)의 이체 여부를 먼저 확인하세요. 재시도는 같은 거래번호로 요청합니다.</p><label for="reject-reason" class="small-label">반려 사유 <small class="muted">(반려 시 필수 · 포인트가 복원됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 계좌 정보 오류로 이체 불가">
+    ${failedPayout ? `<p class="muted small">지급대행사에서 이 거래번호(<b>${escape(row.payout.transferId ?? row.id)}</b>)의 이체 여부를 먼저 확인하세요. 재시도하면 지급대행사에 다시 조회한 뒤, 기록이 없으면 같은 거래번호로, 실패로 남아 있으면 새 거래번호(뒤에 -R숫자)로 보냅니다.</p><label for="reject-reason" class="small-label">반려 사유 <small class="muted">(반려 시 필수 · 포인트가 복원됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 계좌 정보 오류로 이체 불가">
       <div class="dialog-actions"><button class="btn primary" type="button" data-action="payout-retry" data-id="${row.id}">이체 재시도</button><button class="btn outline" type="button" data-action="payout-manual" data-id="${row.id}">수동 지급 완료</button><button class="btn danger" type="button" data-action="payout-refund" data-id="${row.id}">반려·포인트 복원</button></div>` : ''}
     ${checkingPayout ? `<div class="danger-zone open"><p class="small"><b>지급대행사 응답이 없어 송금 여부를 알 수 없는 출금입니다.</b>${row.payout.checkReason ? ` <span class="muted">(${escape(row.payout.checkReason)})</span>` : ''} 자동으로 다시 보내지 않았습니다.</p>
-      <p class="muted small">① <b>조회 후 처리</b>: 지급대행사에 이 거래번호(<b>${row.id}</b>)를 조회해 송금됐으면 완료, 처리 중이면 대기, 미송금이면 같은 거래번호로 다시 요청합니다.</p>
+      <p class="muted small">① <b>조회 후 처리</b>: 지급대행사에 이 거래번호(<b>${escape(row.payout.transferId ?? row.id)}</b>)를 조회해 송금됐으면 완료, 처리 중이면 대기, 미송금이면 다시 요청합니다.</p>
       <div class="dialog-actions"><button class="btn primary" type="button" data-action="payout-retry" data-id="${row.id}">조회 후 처리</button></div>
       <p class="muted small">② 조회가 계속 안 되면 지급대행사 관리 화면·통장 내역에서 직접 확인한 뒤 결과를 기록하세요. 기록은 감사 기록에 남습니다.</p>
       <label for="resolve-note" class="small-label">확인 근거 <small class="muted">(필수)</small></label><input id="resolve-note" maxlength="100" placeholder="예: 지급대행사 관리 화면에서 12/2 미송금 확인">
@@ -426,6 +428,10 @@ function transactionDialog(id) {
     ${chargeClose ? `<div class="danger-zone open"><p class="small">결제를 마치지 않은 충전입니다. 결제창을 닫았다면 이 대기 건을 닫아 오늘 충전 한도를 되돌릴 수 있어요. (그대로 두면 1시간 뒤 자동으로 닫힙니다)</p><div class="dialog-actions"><button class="btn outline sm" type="button" data-action="charge-close" data-id="${row.id}">결제 대기 닫기</button></div></div>` : ''}
     ${chargeCancel ? `<details class="danger-zone"><summary>충전 취소</summary><p class="muted small">사용하지 않은 충전 포인트만 취소할 수 있습니다. ${row.pg?.paymentKey && state.server?.pg ? `${escape(state.server.pg.provider)} 결제도 함께 자동 취소됩니다. PG가 거절하면 충전 취소도 되돌립니다.` : '카드 결제 취소는 PG 관리자 화면에서 함께 진행하세요.'}</p><label for="charge-reason" class="small-label">취소 사유</label><input id="charge-reason" maxlength="100" placeholder="예: 회원 요청 결제 취소"><div class="dialog-actions"><button class="btn danger sm" type="button" data-action="charge-cancel" data-id="${row.id}">충전 취소</button></div></details>` : ''}
     ${issueWaiting ? `<div class="danger-zone open"><p class="small"><b>공급사 발행 결과를 기다리는 주문입니다.</b> 결과가 오지 않으면 공급사에 취소를 요청하세요. 이미 발행됐다면 공급사가 취소하거나, 취소가 거절되면 발행 번호를 회원에게 전달합니다. 미발행이면 포인트를 환불합니다.</p><label for="reject-reason" class="small-label">취소 사유 <small class="muted">(회원에게 안내됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 공급사 발행 지연"><div class="dialog-actions"><button class="btn danger" type="button" data-action="coupon-cancel-confirm" data-id="${row.id}">공급사에 취소 요청</button></div></div>` : ''}
+    ${couponWaiting ? `<details class="danger-zone"><summary>공급사 결과 직접 기록</summary><p class="muted small">공급사 ${row.fulfillment.operation === 'cancel' ? '취소' : '발행'} 결과가 오지 않을 때(커넥터 장애·주문 누락 등) 공급사 관리 화면에서 확인한 결과로 마감합니다. 기록은 감사 기록에 남고, 나중에 다른 결과가 오면 거절됩니다.</p>
+      <label for="coupon-note" class="small-label">확인 근거 <small class="muted">(필수)</small></label><input id="coupon-note" maxlength="100" placeholder="예: 공급사 관리 화면에서 12/2 미발행 확인">
+      <div class="field-grid"><div><label for="coupon-code" class="small-label">발행된 쿠폰 번호</label><input id="coupon-code" maxlength="128" placeholder="발행 확인 시 입력"></div><div><label for="coupon-expires" class="small-label">유효기간</label><input id="coupon-expires" type="date"></div></div>
+      <div class="dialog-actions"><button class="btn outline" type="button" data-action="coupon-resolve" data-id="${row.id}" data-value="issued">발행 확인 → 번호 전달</button><button class="btn danger" type="button" data-action="coupon-resolve" data-id="${row.id}" data-value="refund">미발행 확인 → 환불</button></div></details>` : ''}
     ${couponCancel ? `<label for="reject-reason" class="small-label">취소 사유 <small class="muted">(회원에게 안내됩니다)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 공급사 품절로 발행 불가"><div class="dialog-actions"><button class="btn danger" type="button" data-action="coupon-cancel-confirm" data-id="${row.id}">주문 취소·환불</button></div>` : ''}
     ${options.some(([s]) => s === 'rejected') ? `<label for="reject-reason" class="small-label">반려 사유 <small class="muted">(반려 시 필수)</small></label><input id="reject-reason" maxlength="100" placeholder="예: 판매 포인트 정산 보류">` : ''}
     <div class="dialog-actions">${options.map(([status, label]) => `<button class="btn ${status === 'complete' ? 'primary' : status === 'rejected' ? 'danger' : 'outline'}" type="button" data-action="status" data-id="${row.id}" data-value="${status}">${label}</button>`).join('')}
@@ -601,6 +607,15 @@ async function onAction(event) {
       await act('resolvePayout', { id, outcome: value, note });
       refresh(value === 'paid' ? '송금 확인으로 지급 완료 처리했습니다. 회원에게 알림을 보냈어요.' : '미송금으로 기록했습니다. 이제 재시도·수동 지급·반려 중에서 처리할 수 있어요.');
       if (value === 'unpaid') transactionDialog(id);
+      break;
+    }
+    case 'coupon-resolve': {
+      const note = document.getElementById('coupon-note')?.value ?? '';
+      const code = document.getElementById('coupon-code')?.value ?? '';
+      const expires = document.getElementById('coupon-expires')?.value ?? '';
+      if (!(await askConfirm(value === 'issued' ? '공급사에서 발행된 것을 확인했나요? 입력한 번호를 회원에게 전달하고 주문을 완료합니다.' : '공급사에서 발행되지 않은(또는 취소된) 것을 확인했나요? 포인트를 회원에게 돌려줍니다.', value === 'issued' ? '번호 전달' : '환불', value === 'issued' ? 'primary' : 'danger'))) break;
+      await act('resolveCoupon', { id, outcome: value, code, expires, note });
+      refresh(value === 'issued' ? '발행 확인으로 주문을 완료하고 회원에게 번호를 전달했습니다.' : '미발행으로 확인해 포인트를 환불했습니다.');
       break;
     }
     case 'payout-manual':

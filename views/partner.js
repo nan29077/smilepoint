@@ -1,8 +1,8 @@
 import { escape, format, icon } from '../catalog.js';
 import { account, feePercent, kstDay, linkRequests, monthly, series, settleCycles, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612171043';
-import { statementsPage } from './settle.js?v=r2612171043';
-import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612171043';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612172009';
+import { statementsPage } from './settle.js?v=r2612172009';
+import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612172009';
 
 export const partnerMenu = [
   ['업무', [['overview', 'home', '자사 개요'], ['confirms', 'check', '포인트 확정 요청'], ['requests', 'exchange', '회원 연결·교환'], ['activity', 'file', '거래 내역'], ['members', 'users', '회원 현황']]],
@@ -140,7 +140,7 @@ function integration(state, me, partner, ui) {
       <li><b class="post">POST</b><code>/api/v1/statements/{id}/confirm</code><small>정산서 확인 · 금액에 이의가 있으면 <code>/dispute</code>에 본문 <code>{"message":"내용"}</code></small></li>
       <li><b class="get">GET</b><code>/api/v1/settlements?date=YYYY-MM-DD</code><small>일자별 대사 자료</small></li>
       <li><b class="post">POST</b><code>/api/v1/settlements/{YYYY-MM-DD}</code><small>자사 합계 제출 <code>{"count":0,"amount":0}</code> → 일치/불일치</small></li></ul>
-      <p class="muted small">웹훅 이벤트: <code>points.confirm_requested</code> <code>points.confirm_approved</code> <code>points.confirm_rejected</code> <code>member.link_requested</code> <code>member.linked</code> <code>member.unlinked</code> <code>exchange.requested</code> <code>exchange.canceled</code> <code>exchange.completed</code> <code>exchange.rejected</code> <code>exchange.reversed</code> <code>settlement.issued</code> <code>settlement.adjusted</code> <code>settlement.paid</code> <code>settlement.canceled</code> <code>ping</code> · 실패하면 30초·2분·10분·30분 뒤 다시 보내 모두 5번 시도 · 못 받은 이벤트는 조회 API로 확인</p>
+      <p class="muted small">웹훅 이벤트: <code>points.confirm_requested</code> <code>points.confirm_approved</code> <code>points.confirm_rejected</code> <code>member.link_requested</code> <code>member.linked</code> <code>member.unlinked</code> <code>exchange.requested</code> <code>exchange.canceled</code> <code>exchange.completed</code> <code>exchange.rejected</code> <code>exchange.reversed</code> <code>settlement.issued</code> <code>settlement.adjusted</code> <code>settlement.paid</code> <code>settlement.canceled</code> <code>ping</code> · 본문 <code>{id, event, data, createdAt, sentAt}</code> · 먼저 생긴 이벤트부터 전송, 재시도로 늦게 올 수 있으니 <code>id</code>로 중복을 거르고 <code>createdAt</code>으로 순서 판단 · 실패하면 30초·2분·10분·30분 뒤 다시 보내 모두 5번 시도 · 못 받은 이벤트는 조회 API로 확인</p>
       <p class="muted small"><b>웹훅 응답으로 바로 승인·거절${partner.instantReply ? ' (사용 중)' : ' (선택 · 운영팀에 요청)'}</b>: <code>points.confirm_requested</code>·<code>exchange.requested</code> 웹훅에 <code>{"result":"approved"}</code> 또는 <code>{"result":"rejected","reason":"사유"}</code>로 답하면 승인 API를 따로 호출하지 않아도 됩니다. 켜지 않은 상태에서는 응답 본문을 보지 않고 2xx 여부만 확인합니다.</p>
       <p class="muted small"><b>요청 서명${partner.signedRequests ? ' (필수로 설정됨)' : ' (선택)'}</b>: <code>X-SmilePoint-Timestamp</code>(유닉스 초)와 <code>X-SmilePoint-Signature: sha256=HMAC(서명 키, 타임스탬프.메서드.경로?쿼리.본문)</code>을 함께 보내면 키가 유출돼도 요청을 위조할 수 없습니다. 같은 서명은 한 번만 받으므로(<code>409 replayed_request</code>) 재시도할 때는 타임스탬프를 새로 만들어 다시 서명하세요. 같은 <code>transferId</code>를 다른 회원·금액으로 다시 보내면 <code>409 transfer_conflict</code>로 거절합니다.</p>
       <pre class="code-sample">curl -H "X-Api-Key: ${ui.reveal ? partner.apiKey : 'sp_live_…'}" \\

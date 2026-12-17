@@ -1,13 +1,14 @@
 {
   "name": "smilepoint",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs",
     "test": "node --test --test-concurrency=1",
-    "sim": "node tools/integration-sim.mjs"
+    "sim": "node tools/integration-sim.mjs",
+    "fuzz": "node tools/fuzz.mjs"
   },
   "engines": {
     "node": ">=22"
