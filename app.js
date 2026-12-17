@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612172229';
-import { statementDetail } from './views/settle.js?v=r2612172229';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612172229';
-import { legalBody } from './views/legal.js?v=r2612172229';
-import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612172229';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612172229';
-import { notificationList, shopLocked } from './views/user.js?v=r2612172229';
+import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612172306';
+import { statementDetail } from './views/settle.js?v=r2612172306';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612172306';
+import { legalBody } from './views/legal.js?v=r2612172306';
+import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612172306';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612172306';
+import { notificationList, shopLocked } from './views/user.js?v=r2612172306';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -607,6 +607,11 @@ async function onAction(event) {
       await act('resolvePayout', { id, outcome: value, note });
       refresh(value === 'paid' ? '송금 확인으로 지급 완료 처리했습니다. 회원에게 알림을 보냈어요.' : '미송금으로 기록했습니다. 이제 재시도·수동 지급·반려 중에서 처리할 수 있어요.');
       if (value === 'unpaid') transactionDialog(id);
+      break;
+    }
+    case 'backup-now': {
+      const result = await act('backupNow', {});
+      refresh(`외부 백업을 올렸습니다 (${Math.max(1, Math.round(result.bytes / 1024)).toLocaleString('ko-KR')}KB).`);
       break;
     }
     case 'ledger-check': {

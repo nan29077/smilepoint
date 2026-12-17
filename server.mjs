@@ -19,6 +19,7 @@ import { providerConfig, pendingJobs, finishJob, staleVoucherJobs } from './prov
 import { createPayoutProvider } from './payout.mjs';
 import { createPg } from './pg.mjs';
 import { adapterFor, adapterList, adapters, checkCommands, DECIDABLE, loadAdapters } from './webhard.mjs';
+import { createRemoteBackup } from './backup-remote.mjs';
 import * as S from './state.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -232,6 +233,36 @@ function dailyBackup() {
   } catch (error) { console.error('[백업] 실패:', error.message); }
 }
 const persist = () => { db.session = null; dailyBackup(); writeAtomic(dbFile, db); };
+// 외부 백업 (backup-remote.mjs): 하루 한 번 백업을 서버 밖 저장소(S3 호환)에 암호화해 한 부 더 올린다.
+// 설정이 일부만 있거나 형식이 틀리면 시작하지 않는다. 실패하면 한 시간 뒤 다시 시도하고, 그날 처음 실패할 때 운영팀에 알린다.
+const remoteBackup = createRemoteBackup(env);
+let uploading = null;
+function uploadBackup({ force = false } = {}) {
+  if (!remoteBackup) return Promise.resolve(null);
+  if (uploading) return uploading;
+  const day = S.kstDay();
+  const last = db.backupRemote;
+  if (!force && last?.day === day && (last.ok || Date.now() - Date.parse(last.at) < 3600000)) return Promise.resolve(last);
+  uploading = (async () => {
+    // 정해진 시각 업로드는 그날 백업 파일(그날 첫 저장 직전 상태)을, [지금 백업 올리기]는 현재 데이터를 올린다.
+    const daily = join(backupDir, `db-${day}.json`);
+    const text = readFileSync(!force && existsSync(daily) ? daily : dbFile, 'utf8');
+    const at = new Date().toISOString();
+    try {
+      const sent = await remoteBackup.upload(day, text);
+      db.backupRemote = { day, at, ok: true, key: sent.key, bytes: sent.bytes, lastOk: at };
+      console.log(`[외부 백업] ${remoteBackup.name}/${sent.key} (${(sent.bytes / 1024).toFixed(0)}KB${remoteBackup.encrypted ? ', 암호화' : ''})`);
+    } catch (error) {
+      const first = !(last?.day === day && last.ok === false);
+      db.backupRemote = { day, at, ok: false, error: String(error.message).slice(0, 200), lastOk: last?.lastOk ?? null };
+      console.error('[외부 백업] 실패:', error.message);
+      if (first) S.notify(db, 'admin', `외부 백업을 올리지 못했습니다 (${String(error.message).slice(0, 80)}). 한 시간 뒤 다시 시도합니다. 외부 연동 화면에서 확인해 주세요.`, 'app/admin/integrations');
+    }
+    persist();
+    return db.backupRemote;
+  })().finally(() => { uploading = null; });
+  return uploading;
+}
 const persistSessions = () => writeAtomic(sessionFile, sessions);
 // 원장 점검: 시작할 때와 하루 한 번(한국 시간 날짜가 바뀌면) 실행해, 문제가 새로 생기면 운영팀에 알린다.
 function dailyLedgerCheck() {
@@ -242,7 +273,7 @@ function dailyLedgerCheck() {
   } catch (error) { console.error('[원장 점검] 실행 오류:', error.message); }
 }
 dailyLedgerCheck();
-setInterval(() => { const before = db.ledgerCheck?.at; dailyLedgerCheck(); if (db.ledgerCheck?.at !== before) persist(); }, 3600000).unref();
+setInterval(() => { const before = db.ledgerCheck?.at; dailyLedgerCheck(); if (db.ledgerCheck?.at !== before) persist(); uploadBackup().catch(() => {}); }, 3600000).unref();
 persist();
 if (revokeAtBoot.size) persistSessions();
 
@@ -1145,7 +1176,8 @@ function health(full = false) {
   const base = { ok: true, mode: 'server', demo, version: 2, oauth: Object.fromEntries(Object.keys(oauth).map(key => [key, !!oauth[key]])), mail: !!env.MAIL_WEBHOOK_URL, emailVerify: emailVerifyOn(), bankVerify: !!env.BANK_VERIFY_URL,
     coupon: couponLive, couponProducts: couponLive ? Object.keys(S.supplierSkus(db, connectors.skus)) : [], alimtalk: !!connectors.alimtalk, pg: pg ? { provider: pg.name, mode: pg.mode, modeLabel: pg.modeLabel } : null };
   if (!full) return base;
-  return { ...base, webhooks: webhookDelivery, payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, kakaoUnlink: !!env.KAKAO_ADMIN_KEY, warnings: configWarnings, publicUrl, adapters: adapterList(), time: new Date().toISOString() };
+  return { ...base, webhooks: webhookDelivery, payout: { provider: payout?.name ?? '', live: !!payout?.live, mock: !!payout?.mock, webhook: !!payout?.webhook }, kakaoUnlink: !!env.KAKAO_ADMIN_KEY, warnings: configWarnings, publicUrl, adapters: adapterList(),
+    backup: { keepDays: backupKeep, remote: remoteBackup?.name ?? '', encrypted: !!remoteBackup?.encrypted, status: db.backupRemote ?? null }, time: new Date().toISOString() };
 }
 const sessionOps = { changePassword: 1, resetPassword: 1, setStaffStatus: 1, setMemberStatus: 1, resetWithToken: 1, deleteAccount: 1 };
 // 로그인한 상태에서 비밀번호·인증 코드를 다시 확인하는 기능: 계정별로 10분에 10번까지만 틀릴 수 있다 (훔친 세션으로 비밀번호·OTP를 맞혀 보는 시도 차단).
@@ -1215,11 +1247,14 @@ async function handleApi(request, response, url) {
       try { payoutCheck = await payout.status({ transferId: target ? S.payoutTransferId(target) : String(payload.id ?? '') }); }
       catch (error) { payoutCheck = { state: 'unknown', error: error.message }; }
     }
+    // [지금 백업 올리기]: 외부 저장소에 올린 결과를 기능에 넘겨 감사 기록에 남긴다 (2단계 인증을 켠 최고 관리자만)
+    let backupRun;
+    if (op === 'backupNow' && viewer?.role === 'admin' && (demo || viewer.totp?.enabled || db.settings?.requireStaffTotp === false)) backupRun = remoteBackup ? await uploadBackup({ force: true }) : null;
     const socialBefore = op === 'deleteAccount' && viewer?.social ? { ...viewer.social } : null; // 탈퇴하면 지워지므로 미리 보관
     db.session = null;
     backup = JSON.stringify(db); // 처리 중 오류가 나면 이 시점으로 되돌린다 (백업~저장 사이에 await가 없어 다른 요청과 섞이지 않음)
     let result;
-    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, coupon: couponLive, couponSkus: S.supplierSkus(db, connectors.skus), emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg }); }
+    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, backupRun, coupon: couponLive, couponSkus: S.supplierSkus(db, connectors.skus), emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg }); }
     catch (error) {
       if (op === 'login') for (const key of loginKeys) failed(key, key.startsWith('login-email') ? 15 * 60000 : 10 * 60000);
       if (codeOps.includes(op)) failed(`code:${who}`);
@@ -1388,6 +1423,10 @@ server.listen(port, host, () => {
   if (!demo && couponLive && !Object.keys(S.supplierSkus(db, connectors.skus)).length) console.warn('[연동 점검] 쿠폰 공급사: 공급사 상품 코드가 연결된 상품이 없습니다. 최고 관리자 > 상품 관리에서 상품마다 공급사 상품 코드를 넣어 주세요.');
   if (customAdapters.length) console.log(`  웹하드 연동 어댑터: 표준 + ${customAdapters.join(', ')}`);
   for (const partner of db.partners) if (partner.adapter && !adapters[partner.adapter]) console.warn(`[연동 점검] ${partner.name}: 연동 규격 '${partner.adapter}' 어댑터 파일이 없어 표준 규격으로 동작합니다.`);
+  console.log(`  백업: 서버 안 ${backupKeep}일 보관${remoteBackup ? ` · 외부 ${remoteBackup.name}${remoteBackup.encrypted ? ' (암호화)' : ' (암호화 안 함)'}` : ' · 외부 백업 미설정'}`);
+  if (remoteBackup && !remoteBackup.encrypted) configWarnings.push('외부 백업: BACKUP_ENCRYPTION_KEY가 없어 개인정보가 든 백업을 암호화하지 않고 올립니다. 키를 넣어 주세요.');
+  if (!demo && !remoteBackup) configWarnings.push('외부 백업이 설정되지 않았습니다. 서버 디스크가 고장 나면 백업도 함께 잃습니다. BACKUP_S3_* 설정을 넣어 주세요 (.env.example 참고).');
+  uploadBackup().catch(() => {});
   for (const text of configWarnings) console.warn('[연동 점검] ' + text);
 });
 // 종료 신호(배포·재시작)를 받으면 새 요청을 받지 않고, 처리 중인 요청을 마친 뒤 저장하고 끝낸다.

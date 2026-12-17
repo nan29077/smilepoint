@@ -1,10 +1,10 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, actorName, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612172229';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612172229';
-import { slides } from './site.js?v=r2612172229';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612172229';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612172229';
+import { statementsPage } from './settle.js?v=r2612172306';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612172306';
+import { slides } from './site.js?v=r2612172306';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612172306';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612172306';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -94,6 +94,7 @@ function overview(state, me) {
     openTickets && ['help', `답변 대기 문의 ${openTickets}건`, '#app/admin/support', 'pending'],
     lowStock.length && ['alert', `재고 부족 상품 ${lowStock.length}개 (${lowStock.slice(0, 2).map(p => escape(p.name)).join(', ')}${lowStock.length > 2 ? ' 외' : ''})`, '#app/admin/products', 'rejected'],
     state.settings.maintenance && ['settings', '점검 모드가 켜져 있습니다.', '#app/admin/settings', 'rejected'],
+    state.server?.backup?.status && state.server.backup.status.ok === false && ['alert', `외부 백업 실패 (${state.server.backup.status.error ?? ''}) · 외부 연동에서 확인해 주세요.`, '#app/admin/integrations', 'rejected'],
     state.ledgerCheck?.count && ['alert', `원장 점검에서 확인이 필요한 항목 ${state.ledgerCheck.count}건 · 외부 연동에서 확인해 주세요.`, '#app/admin/integrations', 'rejected'],
     state.server?.warnings?.length && ['alert', `연동 설정 점검 ${state.server.warnings.length}건 · 외부 연동에서 확인해 주세요.`, '#app/admin/integrations', 'rejected'],
     failedHooks && ['send', `전송에 실패한 웹하드 웹훅 ${failedHooks}건 (최근 24시간) · 웹하드 서버 상태 확인 필요`, '#app/admin/integrations', 'rejected'],
@@ -428,7 +429,15 @@ function integrations(state) {
     ${!check ? '<p class="muted">아직 실행 기록이 없습니다.</p>' : check.count
       ? `<p class="warn-text">${icon('alert', 14)} ${showTime(check.at)} 점검 · 확인 필요 <b>${check.count}건</b>${check.count > check.problems.length ? ` (앞 ${check.problems.length}건 표시)` : ''}</p><div class="table-scroll"><table><thead><tr><th>항목</th><th>대상</th><th>내용</th></tr></thead><tbody>${check.problems.map(item => `<tr><td>${escape(item.title)}</td><td>${/^SP-/.test(item.ref) ? action(escape(item.ref), 'transaction', `data-id="${escape(item.ref)}"`, 'link-btn') : `<code>${escape(item.ref)}</code>`}</td><td class="small">${escape(item.detail)}</td></tr>`).join('')}</tbody></table></div>`
       : `<p>${pill('이상 없음', 'complete')} <span class="muted small">${showTime(check.at)} 점검</span></p>`}</section>`;
-  return `${ledger}${warnings.length ? `<section class="panel"><h2>설정 점검</h2><ul class="check-list">${warnings.map(text => `<li>${icon('alert', 16)}<span>${escape(text)}</span></li>`).join('')}</ul></section>` : ''}<section class="panel"><h2>외부 연동 상태</h2><ul class="integration-list">${rows.map(([glyph, name, copy, badge]) => `<li><span class="feature-icon tone-1">${icon(glyph, 20)}</span><div><strong>${name}</strong><small>${copy}</small></div>${badge}</li>`).join('')}</ul></section>
+  const bk = server.backup;
+  const bs = bk?.status;
+  const backupPanel = live ? `<section class="panel"><div class="panel-head"><h2>백업</h2>${bk?.remote ? action('지금 백업 올리기', 'backup-now', '', 'btn outline sm', 'download') : ''}</div>
+    <p class="muted small">서버 안에 하루 한 번 ${bk?.keepDays ?? 14}일치를 남깁니다.${bk?.remote ? ` 같은 백업을 외부 저장소 <code>${escape(bk.remote)}</code>에도 ${bk.encrypted ? '암호화해' : '<b>암호화하지 않고</b>'} 올립니다.` : ' 외부 저장소는 설정되지 않았습니다 (서버 디스크가 고장 나면 백업도 함께 잃습니다).'}</p>
+    ${!bk?.remote ? `<p class="small">설정 방법: 서버 <code>.env</code>에 <code>BACKUP_S3_ENDPOINT · BACKUP_S3_BUCKET · BACKUP_S3_ACCESS_KEY · BACKUP_S3_SECRET_KEY · BACKUP_ENCRYPTION_KEY</code>를 넣고 다시 시작합니다 (README '백업과 복구').</p>`
+      : !bs ? '<p class="muted">아직 올린 기록이 없습니다.</p>'
+      : bs.ok ? `<p>${pill('정상', 'complete')} <span class="small">${showTime(bs.at)} · <code>${escape(bs.key)}</code> · ${Math.max(1, Math.round(bs.bytes / 1024)).toLocaleString('ko-KR')}KB</span></p>`
+      : `<p class="warn-text">${icon('alert', 14)} ${showTime(bs.at)} 실패: ${escape(bs.error ?? '')} · 마지막 성공 ${bs.lastOk ? showTime(bs.lastOk) : '없음'} · 한 시간 뒤 다시 시도합니다.</p>`}</section>` : '';
+  return `${ledger}${backupPanel}${warnings.length ? `<section class="panel"><h2>설정 점검</h2><ul class="check-list">${warnings.map(text => `<li>${icon('alert', 16)}<span>${escape(text)}</span></li>`).join('')}</ul></section>` : ''}<section class="panel"><h2>외부 연동 상태</h2><ul class="integration-list">${rows.map(([glyph, name, copy, badge]) => `<li><span class="feature-icon tone-1">${icon(glyph, 20)}</span><div><strong>${name}</strong><small>${copy}</small></div>${badge}</li>`).join('')}</ul></section>
     ${panel('제휴사 API 상태', `<div class="table-scroll"><table><thead><tr><th>제휴사</th><th>상태</th><th>API 키</th><th>웹훅</th><th>연동 규격</th><th>최근 API 호출</th></tr></thead><tbody>${state.partners.map(p => { const last = lastCall(p.id); return `<tr><td><strong>${escape(p.name)}</strong></td><td>${pill(p.active ? '운영' : '중지', p.active ? 'complete' : 'canceled')}</td><td><code>${escape(p.apiKeyHint ?? (p.apiKey ?? '').slice(0, 12))}…</code></td><td>${p.webhook ? `<code>${escape(p.webhook.replace(/^https:\/\//, '').slice(0, 34))}</code>` : '—'}</td><td>${escape((server.adapters ?? []).find(item => item.id === (p.adapter ?? 'standard'))?.label ?? (p.adapter && p.adapter !== 'standard' ? p.adapter + ' (파일 없음 · 표준으로 동작)' : '표준 규격'))}</td><td>${last ? showTime(last.date) + ' · ' + last.status : '—'}</td></tr>`; }).join('')}</tbody></table></div>`)}
     ${(() => {
       const hooks = (state.webhooks ?? []).slice(0, 15);

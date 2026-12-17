@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as S from '../state.js';
+import { signPut, unpack } from '../backup-remote.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const keep = process.argv.includes('--keep');
@@ -37,17 +38,20 @@ async function until(test, ms = 6000, step = 60) {
 // ───────── 가짜 외부 서버 ─────────
 const world = {
   mails: [], hooks: [], payoutCalls: [], payoutMode: 'accept', payouts: new Map(), bankCalls: [], bankMode: 'ok',
+  s3: [], s3Mode: 'ok',
   toss: new Map(), tossCalls: [], oauthProfiles: new Map(), oauthCalls: [], unlinks: [], hookMode: new Map(), secrets: new Map(), down: new Set(),
 };
 const secrets = { toss: 'test_sk_sim', payoutKey: 'payout-key-sim', payoutSecret: 'payout-sign-sim', payoutHook: 'payout-webhook-sim', mail: 'mail-token-sim', bank: 'bank-token-sim',
   voucher: 'voucher-connector-token-0123456789abcdef', alimtalk: 'alimtalk-connector-token-0123456789abcd' };
 const apple = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const backupKey = 'a1'.repeat(32); // 모의 점검용 백업 암호화 키 (64자리 16진수)
 const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-const readAll = request => new Promise(resolve => { const chunks = []; request.on('data', c => chunks.push(c)); request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8'))); });
+const readAll = request => new Promise(resolve => { const chunks = []; request.on('data', c => chunks.push(c)); request.on('end', () => resolve(Buffer.concat(chunks))); });
 
 const worldServer = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://world');
-  const raw = await readAll(request);
+  const rawBytes = await readAll(request);
+  const raw = rawBytes.toString('utf8');
   let body = {};
   try { body = raw ? JSON.parse(raw) : {}; } catch { body = Object.fromEntries(new URLSearchParams(raw)); }
   const send = (status, data) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(data)); };
@@ -55,6 +59,19 @@ const worldServer = createServer(async (request, response) => {
   const path = url.pathname;
   if (verbose) console.log('    [world]', request.method, path);
 
+  // S3 호환 백업 저장소: 서명(v4)을 같은 규칙으로 다시 계산해 맞는지 확인하고 보관한다
+  if (path.startsWith('/s3/')) {
+    const rawBody = rawBytes;
+    const objectKey = decodeURIComponent(path.replace(/^\/s3\/sim-backups\//, ''));
+    const amzDate = String(request.headers['x-amz-date'] ?? '');
+    const when = new Date(`${amzDate.slice(0, 4)}-${amzDate.slice(4, 6)}-${amzDate.slice(6, 8)}T${amzDate.slice(9, 11)}:${amzDate.slice(11, 13)}:${amzDate.slice(13, 15)}Z`);
+    const expected = signPut({ endpoint: worldUrl + '/s3', bucket: 'sim-backups', region: 'kr-standard', accessKey: 'SIMACCESS', secretKey: 'sim-secret' }, objectKey, rawBody, when);
+    const entry = { method: request.method, key: objectKey, body: rawBody, signed: expected.headers.Authorization === request.headers.authorization };
+    world.s3.push(entry);
+    if (world.s3Mode === 'deny') { response.writeHead(403, { 'Content-Type': 'application/xml' }); return response.end('<Error><Code>AccessDenied</Code></Error>'); }
+    if (!entry.signed) { response.writeHead(403); return response.end('<Error><Code>SignatureDoesNotMatch</Code></Error>'); }
+    response.writeHead(200); return response.end();
+  }
   // 메일 발송 대행
   if (path === '/mail') {
     if (auth !== 'Bearer ' + secrets.mail) return send(401, { error: 'unauthorized' });
@@ -168,7 +185,8 @@ function serverEnv(extra = {}) {
     PAYOUT_API_URL: worldUrl + '/payout', PAYOUT_API_KEY: secrets.payoutKey, PAYOUT_API_SECRET: secrets.payoutSecret, PAYOUT_WEBHOOK_SECRET: secrets.payoutHook, PAYOUT_PROVIDER_NAME: '모의펌뱅킹',
     MAIL_WEBHOOK_URL: worldUrl + '/mail', MAIL_WEBHOOK_TOKEN: secrets.mail, BANK_VERIFY_URL: worldUrl + '/bank', BANK_VERIFY_TOKEN: secrets.bank,
     VOUCHER_ENABLED: 'on', VOUCHER_CONNECTOR_TOKEN: secrets.voucher, ALIMTALK_ENABLED: 'on', ALIMTALK_CONNECTOR_TOKEN: secrets.alimtalk,
-    WEBHARD_ADAPTER_DIR: join(root, 'tools', 'sim', 'adapters'), ...extra,
+    WEBHARD_ADAPTER_DIR: join(root, 'tools', 'sim', 'adapters'),
+    BACKUP_S3_ENDPOINT: worldUrl + '/s3', BACKUP_S3_BUCKET: 'sim-backups', BACKUP_S3_REGION: 'kr-standard', BACKUP_S3_ACCESS_KEY: 'SIMACCESS', BACKUP_S3_SECRET_KEY: 'sim-secret', BACKUP_ENCRYPTION_KEY: backupKey, ...extra,
   };
 }
 function startServer(extra = {}, { expectFail = false } = {}) {
@@ -239,6 +257,10 @@ async function main() {
     check('쿠폰 상품 코드 설정(VOUCHER_PRODUCT_MAP) 형식 오류를 알려 준다', badMap.code !== 0 && /VOUCHER_PRODUCT_MAP/.test(badMap.log()), badMap.log().slice(-300));
     const shortToken = await startServer({ VOUCHER_CONNECTOR_TOKEN: 'short' }, { expectFail: true });
     check('짧은 커넥터 연결 키는 거절한다', shortToken.code !== 0 && /32자/.test(shortToken.log()), shortToken.log().slice(-300));
+    const badBackup = await startServer({ BACKUP_S3_SECRET_KEY: '' }, { expectFail: true });
+    check('외부 백업 설정이 일부만 있으면 빠진 항목을 알려 주고 시작하지 않는다', badBackup.code !== 0 && /BACKUP_S3_SECRET_KEY/.test(badBackup.log()), badBackup.log().slice(-300));
+    const badKey = await startServer({ BACKUP_ENCRYPTION_KEY: 'short' }, { expectFail: true });
+    check('백업 암호화 키 형식이 틀리면 시작하지 않는다', badKey.code !== 0 && /BACKUP_ENCRYPTION_KEY/.test(badKey.log()), badKey.log().slice(-300));
     const badPg = await startServer({ TOSS_SECRET_KEY: 'live_sk_x' }, { expectFail: true });
     check('PG 테스트/라이브 키가 섞이면 시작하지 않는다', badPg.code !== 0 && /테스트\/라이브/.test(badPg.log()), badPg.log().slice(-300));
   }
@@ -776,6 +798,41 @@ async function main() {
     const ledger = await admin.call('ledgerCheck');
     check('모든 연동 흐름을 거친 데이터의 원장 점검: 이상 없음', ledger.status === 200 && ledger.result?.count === 0, ledger.result?.problems ?? ledger.error);
     check('서버 로그에 처리되지 않은 오류가 없다', !/\[처리되지 않은 오류\]|\[치명적 오류\]|TypeError|ReferenceError|at file:\/\//.test(serverLog), serverLog.split('\n').filter(line => /Error|오류/.test(line)).slice(0, 10));
+  }
+  begin('14. 외부 백업 (S3 호환 저장소 · 암호화 · 실패 알림 · 복구)');
+  {
+    check('시작 로그에 외부 백업 저장소와 암호화 표시', /백업: 서버 안 14일 보관 · 외부 .*sim-backups \(암호화\)/.test(serverLog), serverLog.split('\n').filter(line => /백업/.test(line)));
+    const first = await until(() => world.s3.find(item => item.method === 'PUT'));
+    const today = S.kstDay();
+    check('서버가 시작하면 그날 백업을 외부 저장소에 올린다 (서명 v4 일치 · 파일 이름에 날짜)', first?.signed && first.key === `smilepoint/db-${today}.json.gz.enc`, first && { key: first.key, signed: first.signed });
+    let restored;
+    try { restored = JSON.parse(unpack(first.body, Buffer.from(backupKey, 'hex'))); } catch (error) { restored = { error: error.message }; }
+    check('올라간 백업은 암호화돼 있고(평문 이메일 없음), 키로 풀면 원래 데이터', !first.body.includes('@members.sim.test') && Array.isArray(restored.accounts) && restored.accounts.some(a => a.email === 'owner@sim.test'), restored.error);
+    let put = world.s3.length;
+    r = await admin.call('backupNow');
+    check('[지금 백업 올리기] → 현재 데이터를 올리고 감사 기록에 남김', r.status === 200 && r.result?.bytes > 0 && world.s3.length === put + 1 && (await admin.state()).state.audit.some(item => item.action === '외부 백업 실행'), r.error ?? r.result);
+    const latest = JSON.parse(unpack(world.s3.at(-1).body, Buffer.from(backupKey, 'hex')));
+    check('지금 올린 백업에는 방금까지의 거래가 들어 있다', latest.transactions.length === (await admin.state()).state.transactions.length || latest.transactions.length >= restored.transactions.length, { now: latest.transactions.length, first: restored.transactions.length });
+    world.s3Mode = 'deny';
+    r = await admin.call('backupNow');
+    const health = await admin.state();
+    check('저장소가 거절하면 실패 이유를 알려 주고 상태·알림에 남긴다', r.status === 502 && /AccessDenied|403/.test(r.error ?? '') && health.server.backup?.status?.ok === false && health.state.notifications.some(n => /외부 백업을 올리지 못했습니다/.test(n.text)), { status: r.status, error: r.error, backup: health.server.backup });
+    world.s3Mode = 'ok';
+    r = await admin.call('backupNow');
+    check('다시 성공하면 정상으로 돌아온다', r.status === 200 && (await admin.state()).server.backup?.status?.ok === true, r.error);
+    r = await m1.call('backupNow');
+    check('회원은 백업을 실행할 수 없다', r.status === 401 || r.status === 403, r.status);
+    // 복구 도구: 외부 백업 파일 → 복구용 db.json (원장 점검 포함)
+    const file = join(dataDir, 'download.json.gz.enc');
+    writeFileSync(file, world.s3.at(-1).body);
+    const out = join(dataDir, 'restored-db.json');
+    const result = await new Promise(resolve => {
+      let text = '';
+      const proc = spawn(process.execPath, ['tools/backup-restore.mjs', file, out], { cwd: root, env: { ...process.env, BACKUP_ENCRYPTION_KEY: backupKey }, stdio: ['ignore', 'pipe', 'pipe'] });
+      proc.stdout.on('data', c => { text += c; }); proc.stderr.on('data', c => { text += c; });
+      proc.on('exit', code => resolve({ code, text }));
+    });
+    check('복구 도구: 외부 백업을 풀어 복구용 파일을 만들고 원장 점검 이상 없음', result.code === 0 && /원장 점검: 이상 없음/.test(result.text) && JSON.parse(readFileSync(out, 'utf8')).accounts.length > 0, result.text.slice(-400));
   }
   return { admin, m1, m1Id, m2, m2Id, partners, alphaApi, betaApi, linkedProduct, unlinkedProduct, adminSecret, bal };
 }

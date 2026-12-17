@@ -1647,6 +1647,7 @@ export function reverseExchange(state, actorId, id, reason) {
   if (actor.role === 'admin') queueWebhook(state, row.partner, 'exchange.reversed', { exchangeId: row.id, member: row.member ?? null, amount: row.source, points: row.points, reason });
   settleReversal(state, row, actorId);
   clawEventBonus(state, row, actorId);
+  clawReferralBonus(state, row, actorId);
   // 회수로 잔액이 마이너스가 됐는데 진행 중인 출금이 있으면 운영팀이 바로 알 수 있게 한다.
   const left = balances(state, row.userId).available;
   const open = state.transactions.filter(item => item.userId === row.userId && item.type === 'withdrawal' && ['pending', 'processing'].includes(item.status));
@@ -2120,7 +2121,8 @@ export const exchangedTotal = (state, userId) => state.transactions.filter(item 
 // 이번 달(한국 시간) 추천인에게 지급된 추천 보너스 건수
 export function referralsThisMonth(state, referrerId, now = new Date()) {
   const month = kstDay(now).slice(0, 7);
-  return state.transactions.filter(item => item.userId === referrerId && item.type === 'reward' && (item.bonus === 'referral' || /추천 보너스/.test(item.memo ?? '')) && kstDay(item.date).slice(0, 7) === month).length;
+  // 피추천인의 교환이 회수돼 되돌린 보너스(clawed)는 한도에 세지 않는다
+  return state.transactions.filter(item => item.userId === referrerId && item.type === 'reward' && !item.clawed && (item.bonus === 'referral' || /추천 보너스/.test(item.memo ?? '')) && kstDay(item.date).slice(0, 7) === month).length;
 }
 function afterExchange(state, row, owner) {
   if (!owner) return;
@@ -2142,7 +2144,8 @@ function afterExchange(state, row, owner) {
           owner.referralPaid = 'capped';
           notify(state, referrer.id, `${owner.name}님이 교환을 완료했지만 이번 달 추천 보너스 한도(${cap}명)를 넘어 보너스가 지급되지 않았습니다.`, 'app/user/gift');
         } else {
-          record(state, { userId: referrer.id, type: 'reward', points: state.settings.referralBonus, status: 'complete', memo: `${owner.name}님 추천 보너스 (교환 완료)`, bonus: 'referral' });
+          // referee: 보너스를 받게 한 피추천인 — 그 회원의 교환이 모두 회수되면 보너스도 되돌린다
+          record(state, { userId: referrer.id, type: 'reward', points: state.settings.referralBonus, status: 'complete', memo: `${owner.name}님 추천 보너스 (교환 완료)`, bonus: 'referral', referee: owner.id });
           notify(state, referrer.id, `${owner.name}님이 교환을 완료해 추천 보너스 ${state.settings.referralBonus} P가 적립되었습니다.`, 'app/user/activity');
         }
       }
@@ -2181,6 +2184,24 @@ function clawEventBonus(state, row, actorId) {
     record(state, { userId: reward.userId, type: 'reversal', points: amount, status: 'complete', ref: reward.id, partner: row.partner, memo: `${reward.memo} 추가 적립 회수 (${row.id} 회수)`, handler: actorId, paid: deductionSplit(balances(state, reward.userId), amount, true) });
     notify(state, reward.userId, `교환 회수로 ${reward.memo} 추가 적립 ${amount.toLocaleString('ko-KR')} P도 함께 회수되었습니다.`, 'app/user/activity');
   }
+}
+// 추천 보너스는 '피추천인이 교환을 완료했다'는 조건으로 지급한다. 회수로 그 조건이 깨지면
+// (완료된 교환이 하나도 남지 않거나, 교환 누적이 보너스 기준 금액 아래로 내려가면) 추천인의 보너스를 되돌리고,
+// 피추천인이 나중에 다시 정상 교환을 완료하면 다시 지급할 수 있게 한다. (피추천인을 기록하지 않은 예전 보너스는 대상이 아니다)
+function clawReferralBonus(state, row, actorId) {
+  const owner = account(state, row.userId);
+  if (!owner?.referredBy || owner.referralPaid !== true) return;
+  const need = Math.max(0, state.settings.bonusMinExchange ?? 0);
+  const stillQualified = state.transactions.some(item => item.userId === owner.id && item.type === 'exchange' && item.status === 'complete' && !item.reversed) && exchangedTotal(state, owner.id) >= need;
+  if (stillQualified) return;
+  const reward = state.transactions.find(item => item.type === 'reward' && item.bonus === 'referral' && item.referee === owner.id && item.status === 'complete' && !item.clawed);
+  if (!reward) return;
+  owner.referralPaid = false;
+  reward.clawed = true;
+  const referrer = account(state, reward.userId);
+  if (!referrer || referrer.status === 'deleted') return; // 탈퇴한 추천인의 포인트는 이미 소멸했다
+  record(state, { userId: reward.userId, type: 'reversal', points: reward.points, status: 'complete', ref: reward.id, memo: `추천 보너스 회수 (${owner.name}님 교환 회수)`, handler: actorId, paid: deductionSplit(balances(state, reward.userId), reward.points, true) });
+  notify(state, reward.userId, `${owner.name}님의 교환이 회수되어 추천 보너스 ${reward.points.toLocaleString('ko-KR')} P가 회수되었습니다. ${owner.name}님이 다시 교환을 완료하면 다시 지급됩니다.`, 'app/user/activity');
 }
 export const activeEvents = state => (state.events ?? []).filter(item => item.active && (!item.until || kstDay() <= item.until));
 
@@ -2395,6 +2416,13 @@ export function ledgerCheck(state) {
       if (row.paid && (row.paid.charge + row.paid.bonus + row.paid.point !== row.points || Object.values(row.paid).some(value => value < 0))) bad('coupon_paid', '쿠폰 결제 구성 합계 불일치', row.id, row.paid);
     }
     if (row.type === 'exchange' && row.status === 'confirming' && !pendingConfirms.has(row.confirmId)) bad('confirm_orphan', '승인 대기 전환인데 대기 중인 확정 요청 없음', row.id);
+    if (row.type === 'reward' && row.bonus === 'referral' && row.referee) {
+      const clawed = clawedBy.get(row.id) ?? 0;
+      const referrer = state.accounts.find(item => item.id === row.userId);
+      if (clawed > row.points) bad('referral_claw', '추천 보너스보다 많이 회수', row.id, { points: row.points, clawed });
+      if (row.clawed && clawed !== row.points && referrer?.status !== 'deleted') bad('referral_claw', '회수 표시된 추천 보너스가 덜 회수됨', row.id, { points: row.points, clawed });
+      if (!row.clawed && clawed) bad('referral_claw', '회수 표시 없이 추천 보너스가 회수됨', row.id);
+    }
     if (row.type === 'reward' && row.event && row.refs) {
       const clawed = clawedBy.get(row.id) ?? 0;
       if (clawed > row.points) bad('event_claw', '이벤트 추가 적립보다 많이 회수', row.id, { points: row.points, clawed });
@@ -2454,6 +2482,15 @@ export function runLedgerCheck(state, actorId = 'system') {
   if (problems.length && problems.length !== previous) notify(state, 'admin', `원장 점검에서 확인이 필요한 항목 ${problems.length}건이 나왔습니다. 외부 연동 화면의 원장 점검에서 확인해 주세요.`, 'app/admin/integrations');
   if (actorId !== 'system') log(state, actorId, '원장 점검', problems.length ? `확인 필요 ${problems.length}건` : '이상 없음', '');
   return state.ledgerCheck;
+}
+
+// [지금 백업 올리기] 결과를 감사 기록에 남긴다. 업로드는 서버(server.mjs)가 먼저 하고 결과를 넘겨준다.
+export function recordBackupRun(state, adminId, run) {
+  admin(state, adminId);
+  if (!run) fail('외부 백업 저장소가 설정되지 않았습니다. 서버의 .env에 BACKUP_S3_* 설정을 넣어 주세요.', 503);
+  log(state, adminId, '외부 백업 실행', run.ok ? '성공' : '실패', run.ok ? `${run.key} · ${Math.round(run.bytes / 1024)}KB` : run.error ?? '');
+  if (!run.ok) fail(`외부 백업에 실패했습니다: ${run.error}`, 502, { keep: true });
+  return { ok: true, key: run.key, bytes: run.bytes, at: run.at };
 }
 
 // ───────── 정산 대사 ─────────

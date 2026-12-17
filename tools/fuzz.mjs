@@ -140,7 +140,8 @@ export function runFuzz(seed = 1, steps = 3000, { log = () => {} } = {}) {
     [1, 'deleteAccount', () => { const m = pick(users()); if (m && m.id !== 'u1') call(m.id, 'deleteAccount', { confirm: '탈퇴', password: m.id.startsWith('u') && /^u\d$/.test(m.id) ? 'smile1234' : 'abcd1234' }); }],
     [2, 'signup', () => {
       const n = state.accounts.length;
-      const r = call(null, 'signup', { name: '새회원' + n, email: `fz${n}@example.com`, password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true });
+      const referrer = chance(0.7) ? pick(users()) : null; // 추천인 코드로 가입 → 첫 교환 완료 시 추천 보너스
+      const r = call(null, 'signup', { name: '새회원' + n, email: `fz${n}@example.com`, password: 'abcd1234', confirm: 'abcd1234', terms: true, privacy: true, age: true, ...(referrer ? { referral: referrer.referral } : {}) });
       const id = r?.id ?? state.session?.accountId;
       state.session = null;
       if (id && chance(0.8)) {
@@ -268,6 +269,15 @@ export function runFuzz(seed = 1, steps = 3000, { log = () => {} } = {}) {
       if (state.notifications.some(n => n.to === account.id)) bad('탈퇴 회원에게 알림이 쌓임', account.id);
       if (open.length) bad('탈퇴 회원에게 진행 중인 거래가 남음', { id: account.id, rows: open.map(t => `${t.id}:${t.type}:${t.status}`) });
       if (account.email.includes('@example.com') || account.bank) bad('탈퇴 회원 개인정보가 남음', account.id);
+    }
+    // 추천 보너스: 피추천인이 조건(완료 교환 + 누적 기준)을 잃으면 보너스가 남아 있으면 안 되고, 조건을 갖췄는데 회수돼 있으면 안 된다
+    const need = Math.max(0, state.settings.bonusMinExchange ?? 0);
+    for (const reward of state.transactions.filter(t => t.type === 'reward' && t.bonus === 'referral' && t.referee)) {
+      const owner = state.accounts.find(a => a.id === reward.referee);
+      const qualified = state.transactions.some(t => t.userId === owner.id && t.type === 'exchange' && t.status === 'complete' && !t.reversed) && S.exchangedTotal(state, owner.id) >= need;
+      if (!reward.clawed && !qualified) bad('조건을 잃은 피추천인의 추천 보너스가 남음', { reward: reward.id, referee: owner.id });
+      const live = state.transactions.filter(t => t.type === 'reward' && t.bonus === 'referral' && t.referee === owner.id && !t.clawed).length;
+      if (live > 1) bad('한 피추천인에게 추천 보너스가 두 번 지급됨', { referee: owner.id, live });
     }
     // 이벤트 추가 적립: 되돌린 합계가 적립액을 넘지 않고, 근거 교환이 모두 회수되면 전액 되돌린다
     for (const reward of state.transactions.filter(t => t.type === 'reward' && t.event && t.refs)) {

@@ -125,6 +125,8 @@ export const ops = {
   resolveCoupon: admin((s, a, p) => S.resolveCoupon(s, a.id, String(p.id ?? ''), p)),
   // 원장 점검 (잔액·확정·출금·정산서 등이 서로 맞는지) — 결과는 외부 연동 화면에 표시
   ledgerCheck: admin((s, a) => S.runLedgerCheck(s, a.id)),
+  // 외부 백업 바로 올리기 (업로드는 서버가 하고 결과만 기록)
+  backupNow: admin((s, a, _, o) => S.recordBackupRun(s, a.id, o.backupRun ?? null)),
   // PG로 결제한 충전은 서버가 PG 취소까지 확인한 뒤 회원에게 알린다 (quiet).
   cancelCharge: admin((s, a, p, o) => S.cancelCharge(s, a.id, p.id, p.reason, { quiet: !!(o.pgCancel && s.transactions.find(r => r.id === p.id)?.pg?.paymentKey) })),
   adjust: admin((s, a, p) => S.adjust(s, a.id, p.userId, p.amount, p.reason)),
