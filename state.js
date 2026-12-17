@@ -431,10 +431,12 @@ export function balances(state, userId) {
 // 출금·선물 가능 포인트가 부족할 때 어떤 포인트 때문인지 알려 주는 문구
 // 차감(관리자 차감·교환 회수)이 어느 포인트에서 빠지는지: 일반(출금 가능) 포인트 → 혜택 → 충전 순서.
 // 기록하지 않으면 차감 뒤에도 충전 포인트가 그대로 남은 것으로 계산돼, 나중에 들어온 출금 가능 포인트까지 출금이 막힌다.
-export function deductionSplit(bal, amount) {
+export function deductionSplit(bal, amount, bonusFirst = false) {
   const cash = Math.max(0, bal.available - bal.charged - bal.bonus);
-  const point = Math.min(amount, cash);
-  const bonus = Math.min(amount - point, bal.bonus);
+  // bonusFirst: 이벤트 추가 적립을 되돌릴 때처럼 혜택 포인트를 먼저 뺀다
+  const early = bonusFirst ? Math.min(amount, bal.bonus) : 0;
+  const point = Math.min(amount - early, cash);
+  const bonus = early + Math.min(amount - early - point, bal.bonus - early);
   const charge = Math.min(amount - point - bonus, bal.charged);
   return { charge, bonus, point: amount - charge - bonus }; // 잔액보다 큰 회수는 일반 포인트에서 마이너스로 남는다
 }
@@ -1644,6 +1646,7 @@ export function reverseExchange(state, actorId, id, reason) {
   // 웹하드에는 회수 통지가 먼저, 그로 인한 정산서 조정 통지가 뒤에 가도록 이 순서로 쌓는다.
   if (actor.role === 'admin') queueWebhook(state, row.partner, 'exchange.reversed', { exchangeId: row.id, member: row.member ?? null, amount: row.source, points: row.points, reason });
   settleReversal(state, row, actorId);
+  clawEventBonus(state, row, actorId);
   // 회수로 잔액이 마이너스가 됐는데 진행 중인 출금이 있으면 운영팀이 바로 알 수 있게 한다.
   const left = balances(state, row.userId).available;
   const open = state.transactions.filter(item => item.userId === row.userId && item.type === 'withdrawal' && ['pending', 'processing'].includes(item.status));
@@ -2159,9 +2162,24 @@ function afterExchange(state, row, owner) {
     }
     const bonus = Math.floor(row.points * event.rate / 100);
     if (bonus > 0) {
-      record(state, { userId: row.userId, type: 'reward', points: bonus, status: 'complete', memo: event.title, event: event.id });
+      // refs: 이 추가 적립의 근거가 된 교환 — 교환이 회수되면 그만큼 추가 적립도 회수한다
+      record(state, { userId: row.userId, type: 'reward', points: bonus, status: 'complete', memo: event.title, event: event.id, rate: event.rate, refs: [...ids] });
       notify(state, row.userId, `${event.title}: ${bonus.toLocaleString('ko-KR')} P가 추가 적립되었습니다.`, 'app/user/activity');
     }
+  }
+}
+// 회수된 교환으로 받은 이벤트 추가 적립을 되돌린다. 확정 요청 여러 건을 묶어 받은 추가 적립은 회수된 교환 몫만큼,
+// 근거 교환이 모두 회수되면 남은 전액을 되돌린다. (근거를 기록하지 않은 예전 적립은 대상이 아니다)
+function clawEventBonus(state, row, actorId) {
+  for (const reward of state.transactions.filter(item => item.type === 'reward' && item.event && item.refs?.includes(row.id) && item.status === 'complete')) {
+    const clawed = state.transactions.filter(item => item.type === 'reversal' && item.ref === reward.id).reduce((sum, item) => sum + item.points, 0);
+    const remaining = reward.points - clawed;
+    if (remaining <= 0) continue;
+    const allReversed = reward.refs.every(id => state.transactions.find(item => item.id === id)?.reversed);
+    const amount = allReversed ? remaining : Math.min(remaining, Math.floor(row.points * (reward.rate ?? 0) / 100));
+    if (amount <= 0) continue;
+    record(state, { userId: reward.userId, type: 'reversal', points: amount, status: 'complete', ref: reward.id, partner: row.partner, memo: `${reward.memo} 추가 적립 회수 (${row.id} 회수)`, handler: actorId, paid: deductionSplit(balances(state, reward.userId), amount, true) });
+    notify(state, reward.userId, `교환 회수로 ${reward.memo} 추가 적립 ${amount.toLocaleString('ko-KR')} P도 함께 회수되었습니다.`, 'app/user/activity');
   }
 }
 export const activeEvents = state => (state.events ?? []).filter(item => item.active && (!item.until || kstDay() <= item.until));
@@ -2347,6 +2365,95 @@ export function resolveCoupon(state, adminId, id, { outcome, code, expires, note
   delete f.staleNotice;
   log(state, adminId, '쿠폰 결과 직접 확인', row.id, `${product?.name ?? ''} · ${row.points.toLocaleString('ko-KR')} P · ${outcome === 'issued' ? '발행 확인 → 번호 전달' : '미발행 확인 → 환불'} · ${memo}`);
   return { id: row.id, status: row.status };
+}
+
+// ───────── 원장 점검 ─────────
+// 운영 데이터가 업무 규칙대로 맞물려 있는지 확인한다 (무작위 업무 시뮬레이션 tools/fuzz.mjs와 같은 검사).
+// 서버가 하루 한 번 실행해 문제가 있으면 운영팀에 알리고, 최고 관리자가 외부 연동 화면에서 직접 실행할 수도 있다.
+// 돌려주는 값: [{ code, title, ref, detail }] — 비어 있으면 정상
+export function ledgerCheck(state) {
+  const problems = [];
+  const bad = (code, title, ref, detail = '') => { if (problems.length < 200) problems.push({ code, title, ref: String(ref ?? ''), detail: typeof detail === 'string' ? detail : JSON.stringify(detail).slice(0, 200) }); };
+  const byId = new Map();
+  const clawedBy = new Map();
+  for (const row of state.transactions) {
+    if (byId.has(row.id)) bad('duplicate_id', '거래번호 중복', row.id);
+    byId.set(row.id, row);
+    if (row.type === 'reversal' && row.ref) clawedBy.set(row.ref, (clawedBy.get(row.ref) ?? 0) + row.points);
+  }
+  const pendingConfirms = new Set(state.confirmations.filter(item => item.status === 'pending').map(item => item.id));
+  for (const row of state.transactions) {
+    if (!Number.isSafeInteger(row.points) || (row.type !== 'adjust' && row.points <= 0)) bad('bad_points', '포인트 값 이상', row.id, { type: row.type, points: row.points });
+    if (row.type === 'withdrawal') {
+      if (row.status === 'processing' && !row.payout) bad('payout_missing', '이체 중인데 지급 정보 없음', row.id);
+      if (row.status === 'complete' && row.payout && row.payout.status !== 'paid') bad('payout_status', '출금 완료인데 지급 상태가 다름', row.id, row.payout.status);
+      if (row.status === 'processing' && row.payout?.status === 'paid') bad('payout_status', '입금 완료인데 출금이 이체 중', row.id);
+      if (!(row.fee >= 0 && row.fee < row.points)) bad('fee', '출금 수수료 이상', row.id, { fee: row.fee, points: row.points });
+    }
+    if (row.type === 'coupon') {
+      if (row.status === 'complete' && row.fulfillment && !row.coupon?.code) bad('coupon_code', '발행 완료 쿠폰에 번호 없음', row.id);
+      if (row.paid && (row.paid.charge + row.paid.bonus + row.paid.point !== row.points || Object.values(row.paid).some(value => value < 0))) bad('coupon_paid', '쿠폰 결제 구성 합계 불일치', row.id, row.paid);
+    }
+    if (row.type === 'exchange' && row.status === 'confirming' && !pendingConfirms.has(row.confirmId)) bad('confirm_orphan', '승인 대기 전환인데 대기 중인 확정 요청 없음', row.id);
+    if (row.type === 'reward' && row.event && row.refs) {
+      const clawed = clawedBy.get(row.id) ?? 0;
+      if (clawed > row.points) bad('event_claw', '이벤트 추가 적립보다 많이 회수', row.id, { points: row.points, clawed });
+      if (row.refs.every(id => byId.get(id)?.reversed) && clawed !== row.points) bad('event_claw', '근거 교환이 모두 회수됐는데 추가 적립이 남음', row.id, { points: row.points, clawed });
+    }
+  }
+  const reversedUsers = new Set(state.transactions.filter(row => row.type === 'reversal').map(row => row.userId));
+  for (const member of state.accounts.filter(item => item.role === 'user')) {
+    const b = balances(state, member.id);
+    if (Object.values(b).some(value => !Number.isFinite(value))) { bad('balance', '잔액 계산 오류', member.id); continue; }
+    if (b.available < 0 && !reversedUsers.has(member.id)) bad('balance', '회수 없이 잔액 마이너스', member.id, b.available);
+    if (b.withdrawable < 0 || b.withdrawable > Math.max(0, b.available)) bad('balance', '출금 가능 포인트가 잔액 범위를 벗어남', member.id, b);
+    if (member.status === 'deleted') {
+      const open = state.transactions.filter(row => row.userId === member.id && ['pending', 'processing', 'held', 'confirming'].includes(row.status) && !(row.type === 'reward' && row.hold) && !(row.type === 'coupon' && row.fulfillment?.operation === 'cancel'));
+      if (open.length) bad('deleted_open', '탈퇴 회원에게 진행 중인 거래가 남음', member.id, open.map(row => row.id).join(', '));
+      if (member.bank || member.phone || member.password) bad('deleted_private', '탈퇴 회원 개인정보가 남음', member.id);
+    }
+  }
+  for (const item of state.confirmations) {
+    const rows = item.rows.map(id => byId.get(id));
+    const expect = { pending: 'confirming', approved: 'complete' }[item.status];
+    if (!expect) continue;
+    if (rows.reduce((sum, row) => sum + (row?.points ?? 0), 0) !== item.points) bad('confirm_sum', '확정 요청 금액과 전환 합계 불일치', item.id);
+    if (rows.some(row => row?.status !== expect)) bad('confirm_status', '확정 요청 상태와 전환 상태 불일치', item.id, rows.map(row => row?.status ?? '없음').join(','));
+  }
+  for (const product of state.products) if (product.stock < 0) bad('stock', '재고 마이너스', product.id, product.stock);
+  const active = (state.statements ?? []).filter(item => item.status !== 'canceled');
+  const activeIds = new Set(active.map(item => item.id));
+  const billed = new Map();
+  for (const row of state.transactions) if (row.settled) { const list = billed.get(row.settled); if (list) list.push(row); else billed.set(row.settled, [row]); }
+  for (const item of state.statements ?? []) {
+    if (item.points !== item.gross - (item.deduct ?? 0) || item.points < 0) bad('statement_math', '정산서 금액 계산 불일치', item.id);
+    const rows = billed.get(item.id) ?? [];
+    if (item.status === 'canceled' && rows.length) bad('statement_canceled', '취소된 정산서에 교환이 남아 있음', item.id, rows.length + '건');
+    if (item.status === 'issued' && item.tagged) {
+      const own = rows.filter(row => row.status === 'complete' && !row.reversed);
+      if (own.reduce((sum, row) => sum + row.points, 0) !== item.gross || own.length !== item.count) bad('statement_rows', '발행 정산서와 들어간 교환 합계 불일치', item.id);
+    }
+  }
+  for (const row of state.transactions) {
+    if (row.type !== 'exchange' || row.status !== 'complete' || row.reversed) continue;
+    if (row.settled && !activeIds.has(row.settled)) bad('statement_ref', '없는 정산서를 가리키는 교환', row.id, row.settled);
+    if (!row.settled) {
+      const day = kstDay(row.updated ?? row.date);
+      const covering = active.find(item => item.partner === row.partner && item.tagged && item.from <= day && day <= item.to);
+      if (covering) bad('statement_missing', '발행된 정산 기간의 교환이 정산서에 없음', row.id, covering.id);
+    }
+  }
+  for (const item of state.settleAdjust ?? []) if (!(item.points > 0)) bad('settle_adjust', '정산 조정 금액 이상', item.id ?? item.exchangeId);
+  return problems;
+}
+// 원장 점검을 실행하고 결과를 남긴다 (화면·알림용). 결과가 바뀔 때만 운영팀에 알린다.
+export function runLedgerCheck(state, actorId = 'system') {
+  const problems = ledgerCheck(state);
+  const previous = state.ledgerCheck?.problems?.length ?? 0;
+  state.ledgerCheck = { at: new Date().toISOString(), by: actorId, problems: problems.slice(0, 50), count: problems.length };
+  if (problems.length && problems.length !== previous) notify(state, 'admin', `원장 점검에서 확인이 필요한 항목 ${problems.length}건이 나왔습니다. 외부 연동 화면의 원장 점검에서 확인해 주세요.`, 'app/admin/integrations');
+  if (actorId !== 'system') log(state, actorId, '원장 점검', problems.length ? `확인 필요 ${problems.length}건` : '이상 없음', '');
+  return state.ledgerCheck;
 }
 
 // ───────── 정산 대사 ─────────

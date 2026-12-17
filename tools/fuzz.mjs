@@ -193,6 +193,22 @@ export function runFuzz(seed = 1, steps = 3000, { log = () => {} } = {}) {
           code: 'CODE-' + job.id, expires: new Date(Date.now() + (chance(0.95) ? 30 : -1) * 86400000).toISOString() }));
       }
     }],
+    // ── 9차 추가: 이전 방식 교환·일괄 처리·연결·이벤트·정산서 확인·계좌 승인·운영진 정지
+    [5, 'exchange', () => { const m = pick(users()); const partnerId = pick(Object.keys(m.links ?? {}).filter(id => m.links[id].verified)); if (partnerId) call(m.id, 'exchange', { partnerId, amount: pick([1000, 2000, 5000, 10000, 33000]) }); }],
+    [3, 'bulkReview', () => { const list = rows(t => t.status === 'pending' && ['exchange', 'withdrawal'].includes(t.type)).slice(0, 4); if (list.length) call(pick(['a1', manager(list[0].partner ?? 'green')?.id ?? 'a1']), 'bulkReview', { ids: list.map(t => t.id), status: pick(['complete', 'rejected']), reason: '일괄 처리' }); }],
+    [2, 'approveConfirms', () => { const list = state.confirmations.filter(c => c.status === 'pending').slice(0, 3); if (list.length) call(chance(0.5) ? 'a1' : manager(list[0].partner)?.id ?? 'a1', 'approveConfirms', { ids: list.map(c => c.id) }); }],
+    [1, 'resendConfirm', () => { const item = pick(state.confirmations.filter(c => c.status === 'pending')); if (item) call('a1', 'resendConfirm', { id: item.id }); }],
+    [2, 'partnerTransfer', () => { const partnerId = pick(exchangePartners()); const m = linkedUser(partnerId); const mgr = manager(partnerId); if (!m || !mgr) return; const points = amountOf(1000, 30000); const transferId = `M${++transferSeq}`; call(mgr.id, 'partnerTransfer', { transferId, member: m.links[partnerId].loginId, source: points, points }); transferTotals.set(`${partnerId}:${transferId}`, { points, source: points, member: m.links[partnerId].loginId }); }],
+    [2, 'linkPartner', () => { const m = pick(users()); const partnerId = pick(exchangePartners()); if (m.links?.[partnerId]?.verified) return; const sent = call(m.id, 'linkPartner', { partnerId, loginId: 'lk' + m.id + partnerId }); if (chance(0.8)) call(m.id, 'confirmLink', { partnerId, code: chance(0.9) ? sent.code : '000000' }); }],
+    [1, 'unlinkPartner', () => { const m = pick(users()); const partnerId = pick(Object.keys(m.links ?? {})); if (partnerId) call(m.id, 'unlinkPartner', { partnerId }); }],
+    [1, 'createEvent', () => call('a1', 'createEvent', { partner: pick(exchangePartners()), rate: pick([5, 10, 30]), until: S.dayAdd(S.kstDay(), pick([1, 7, 30])), firstOnly: chance(0.3) })],
+    [1, 'setEventActive', () => { const e = pick(state.events ?? []); if (e) call('a1', 'setEventActive', { id: e.id, active: chance(0.5) }); }],
+    [1, 'ackStatement', () => { const item = pick(state.statements.filter(x => x.status !== 'canceled')); const mgr = item && manager(item.partner); if (mgr) call(mgr.id, chance(0.7) ? 'ackStatement' : 'disputeStatement', { id: item.id, message: '금액 확인 요청' }); }],
+    [1, 'approveBank', () => { const m = pick(users().filter(a => a.bankRequest)); if (m) call('a1', chance(0.6) ? 'approveBank' : 'adjust', { userId: m.id, amount: 1000, reason: '확인' }); }],
+    [1, 'cancelBankRequest', () => { const m = pick(users().filter(a => a.bankRequest)); if (m) call(m.id, 'cancelBankRequest', {}); }],
+    [1, 'setStaffStatus', () => { const mgr = pick(state.accounts.filter(a => a.role === 'partner')); if (mgr) call('a1', 'setStaffStatus', { id: mgr.id, status: pick(['active', 'active', 'suspended']) }); }],
+    [1, 'openTicket', () => { const m = pick(users()); const row = pick(rows(t => t.userId === m.id)); call(m.id, 'openTicket', { category: pick(['교환', '출금', '기타']), transaction: row?.id ?? '', message: '확인 부탁드립니다' }); }],
+    [1, 'replyTicket', () => { const t = pick(state.tickets.filter(x => !x.reply)); if (t) call('a1', 'replyTicket', { id: t.id, reply: '확인했습니다' }); }],
     [2, 'resolveCoupon', () => {
       const row = pick(rows(t => t.type === 'coupon' && t.status === 'pending' && t.fulfillment));
       if (row) call('a1', 'resolveCoupon', { id: row.id, outcome: pick(['issued', 'refund']), code: 'MANUAL-' + row.id, expires: new Date(Date.now() + (chance(0.9) ? 20 : -2) * 86400000).toISOString().slice(0, 10), note: chance(0.9) ? '공급사 화면 확인' : '' });
@@ -253,6 +269,14 @@ export function runFuzz(seed = 1, steps = 3000, { log = () => {} } = {}) {
       if (open.length) bad('탈퇴 회원에게 진행 중인 거래가 남음', { id: account.id, rows: open.map(t => `${t.id}:${t.type}:${t.status}`) });
       if (account.email.includes('@example.com') || account.bank) bad('탈퇴 회원 개인정보가 남음', account.id);
     }
+    // 이벤트 추가 적립: 되돌린 합계가 적립액을 넘지 않고, 근거 교환이 모두 회수되면 전액 되돌린다
+    for (const reward of state.transactions.filter(t => t.type === 'reward' && t.event && t.refs)) {
+      const clawed = state.transactions.filter(t => t.type === 'reversal' && t.ref === reward.id).reduce((sum, t) => sum + t.points, 0);
+      if (clawed > reward.points) bad('추가 적립보다 많이 회수', { reward: reward.id, clawed });
+      if (reward.refs.every(id => state.transactions.find(t => t.id === id)?.reversed) && clawed !== reward.points) bad('근거 교환이 모두 회수됐는데 추가 적립이 남음', { reward: reward.id, points: reward.points, clawed });
+      const expected = Math.floor(reward.refs.reduce((sum, id) => sum + (state.transactions.find(t => t.id === id)?.points ?? 0), 0) * reward.rate / 100);
+      if (expected !== reward.points) bad('추가 적립액이 근거 교환 × 적립률과 다름', { reward: reward.id, points: reward.points, expected });
+    }
     for (const item of state.confirmations) {
       const linked = item.rows.map(id => state.transactions.find(t => t.id === id));
       const sum = linked.reduce((s, t) => s + (t?.points ?? 0), 0);
@@ -293,6 +317,8 @@ export function runFuzz(seed = 1, steps = 3000, { log = () => {} } = {}) {
       if (row.settled && !active.some(s => s.id === row.settled)) bad('없는 정산서를 가리키는 교환', { id: row.id, settled: row.settled });
     }
     for (const adj of state.settleAdjust ?? []) if (!(adj.points > 0)) bad('정산 조정 금액 이상', adj);
+    // 운영 서버의 원장 점검(state.js ledgerCheck)도 같은 상태에서 문제를 잡지 않아야 한다 (잘못 잡으면 운영팀에 거짓 알림이 감)
+    for (const item of S.ledgerCheck(state)) bad('원장 점검: ' + item.title, item);
     if (problems.length) failures.push({ step, op, problems });
     return problems.length === 0;
   }

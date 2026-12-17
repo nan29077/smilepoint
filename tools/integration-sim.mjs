@@ -772,6 +772,9 @@ async function main() {
       for (let i = 1; i < firstTry.length; i++) if (firstTry[i].body.createdAt < firstTry[i - 1].body.createdAt) disorder.push(`${host} ${firstTry[i - 1].body.event} → ${firstTry[i].body.event}`);
     }
     check('웹훅은 먼저 생긴 이벤트부터 도착한다 (본문에 createdAt 포함)', !disorder.length && world.hooks.every(h => !h.body.event || h.body.createdAt), disorder.slice(0, 5));
+    check('서버가 시작할 때 원장 점검을 실행해 결과를 남긴다', !!state.ledgerCheck?.at, state.ledgerCheck);
+    const ledger = await admin.call('ledgerCheck');
+    check('모든 연동 흐름을 거친 데이터의 원장 점검: 이상 없음', ledger.status === 200 && ledger.result?.count === 0, ledger.result?.problems ?? ledger.error);
     check('서버 로그에 처리되지 않은 오류가 없다', !/\[처리되지 않은 오류\]|\[치명적 오류\]|TypeError|ReferenceError|at file:\/\//.test(serverLog), serverLog.split('\n').filter(line => /Error|오류/.test(line)).slice(0, 10));
   }
   return { admin, m1, m1Id, m2, m2Id, partners, alphaApi, betaApi, linkedProduct, unlinkedProduct, adminSecret, bal };

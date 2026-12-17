@@ -1,10 +1,10 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, actorName, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612172009';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612172009';
-import { slides } from './site.js?v=r2612172009';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612172009';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612172009';
+import { statementsPage } from './settle.js?v=r2612172229';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612172229';
+import { slides } from './site.js?v=r2612172229';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612172229';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612172229';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -94,6 +94,7 @@ function overview(state, me) {
     openTickets && ['help', `답변 대기 문의 ${openTickets}건`, '#app/admin/support', 'pending'],
     lowStock.length && ['alert', `재고 부족 상품 ${lowStock.length}개 (${lowStock.slice(0, 2).map(p => escape(p.name)).join(', ')}${lowStock.length > 2 ? ' 외' : ''})`, '#app/admin/products', 'rejected'],
     state.settings.maintenance && ['settings', '점검 모드가 켜져 있습니다.', '#app/admin/settings', 'rejected'],
+    state.ledgerCheck?.count && ['alert', `원장 점검에서 확인이 필요한 항목 ${state.ledgerCheck.count}건 · 외부 연동에서 확인해 주세요.`, '#app/admin/integrations', 'rejected'],
     state.server?.warnings?.length && ['alert', `연동 설정 점검 ${state.server.warnings.length}건 · 외부 연동에서 확인해 주세요.`, '#app/admin/integrations', 'rejected'],
     failedHooks && ['send', `전송에 실패한 웹하드 웹훅 ${failedHooks}건 (최근 24시간) · 웹하드 서버 상태 확인 필요`, '#app/admin/integrations', 'rejected'],
     state.server?.mode === 'server' && state.server?.demo === false && !(state.settings.legal?.final && state.settings.business?.company) && ['file', '사업자 정보·약관이 확정되지 않았습니다. 운영 설정에서 입력해 주세요.', '#app/admin/settings', 'rejected'],
@@ -421,7 +422,13 @@ function integrations(state) {
   ];
   const linked = state.products.filter(p => p.sku || server.couponProducts?.includes(p.id)).length;
   const warnings = [...(server.warnings ?? []), ...(server.coupon && linked < state.products.filter(p => p.active).length ? [`쿠폰 공급사: 판매 중인 상품 ${state.products.filter(p => p.active).length}종 가운데 ${linked}종만 공급사 상품 코드가 연결돼 있습니다. 나머지는 구매할 수 없습니다 (상품 관리에서 코드 입력).`] : [])];
-  return `${warnings.length ? `<section class="panel"><h2>설정 점검</h2><ul class="check-list">${warnings.map(text => `<li>${icon('alert', 16)}<span>${escape(text)}</span></li>`).join('')}</ul></section>` : ''}<section class="panel"><h2>외부 연동 상태</h2><ul class="integration-list">${rows.map(([glyph, name, copy, badge]) => `<li><span class="feature-icon tone-1">${icon(glyph, 20)}</span><div><strong>${name}</strong><small>${copy}</small></div>${badge}</li>`).join('')}</ul></section>
+  const check = state.ledgerCheck;
+  const ledger = `<section class="panel"><div class="panel-head"><h2>원장 점검</h2>${action('지금 점검', 'ledger-check', '', 'btn outline sm', 'refresh')}</div>
+    <p class="muted small">회원 잔액·확정 요청·출금과 지급·쿠폰·정산서·이벤트 적립이 서로 맞는지 확인합니다. 서버가 하루 한 번 자동으로 실행하고, 문제가 새로 생기면 알림을 보냅니다.</p>
+    ${!check ? '<p class="muted">아직 실행 기록이 없습니다.</p>' : check.count
+      ? `<p class="warn-text">${icon('alert', 14)} ${showTime(check.at)} 점검 · 확인 필요 <b>${check.count}건</b>${check.count > check.problems.length ? ` (앞 ${check.problems.length}건 표시)` : ''}</p><div class="table-scroll"><table><thead><tr><th>항목</th><th>대상</th><th>내용</th></tr></thead><tbody>${check.problems.map(item => `<tr><td>${escape(item.title)}</td><td>${/^SP-/.test(item.ref) ? action(escape(item.ref), 'transaction', `data-id="${escape(item.ref)}"`, 'link-btn') : `<code>${escape(item.ref)}</code>`}</td><td class="small">${escape(item.detail)}</td></tr>`).join('')}</tbody></table></div>`
+      : `<p>${pill('이상 없음', 'complete')} <span class="muted small">${showTime(check.at)} 점검</span></p>`}</section>`;
+  return `${ledger}${warnings.length ? `<section class="panel"><h2>설정 점검</h2><ul class="check-list">${warnings.map(text => `<li>${icon('alert', 16)}<span>${escape(text)}</span></li>`).join('')}</ul></section>` : ''}<section class="panel"><h2>외부 연동 상태</h2><ul class="integration-list">${rows.map(([glyph, name, copy, badge]) => `<li><span class="feature-icon tone-1">${icon(glyph, 20)}</span><div><strong>${name}</strong><small>${copy}</small></div>${badge}</li>`).join('')}</ul></section>
     ${panel('제휴사 API 상태', `<div class="table-scroll"><table><thead><tr><th>제휴사</th><th>상태</th><th>API 키</th><th>웹훅</th><th>연동 규격</th><th>최근 API 호출</th></tr></thead><tbody>${state.partners.map(p => { const last = lastCall(p.id); return `<tr><td><strong>${escape(p.name)}</strong></td><td>${pill(p.active ? '운영' : '중지', p.active ? 'complete' : 'canceled')}</td><td><code>${escape(p.apiKeyHint ?? (p.apiKey ?? '').slice(0, 12))}…</code></td><td>${p.webhook ? `<code>${escape(p.webhook.replace(/^https:\/\//, '').slice(0, 34))}</code>` : '—'}</td><td>${escape((server.adapters ?? []).find(item => item.id === (p.adapter ?? 'standard'))?.label ?? (p.adapter && p.adapter !== 'standard' ? p.adapter + ' (파일 없음 · 표준으로 동작)' : '표준 규격'))}</td><td>${last ? showTime(last.date) + ' · ' + last.status : '—'}</td></tr>`; }).join('')}</tbody></table></div>`)}
     ${(() => {
       const hooks = (state.webhooks ?? []).slice(0, 15);

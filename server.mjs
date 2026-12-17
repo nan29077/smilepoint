@@ -233,6 +233,16 @@ function dailyBackup() {
 }
 const persist = () => { db.session = null; dailyBackup(); writeAtomic(dbFile, db); };
 const persistSessions = () => writeAtomic(sessionFile, sessions);
+// 원장 점검: 시작할 때와 하루 한 번(한국 시간 날짜가 바뀌면) 실행해, 문제가 새로 생기면 운영팀에 알린다.
+function dailyLedgerCheck() {
+  if (db.ledgerCheck?.at && S.kstDay(db.ledgerCheck.at) === S.kstDay()) return;
+  try {
+    const result = S.runLedgerCheck(db);
+    if (result.count) console.warn(`[원장 점검] 확인이 필요한 항목 ${result.count}건 — 최고 관리자 > 외부 연동 > 원장 점검`);
+  } catch (error) { console.error('[원장 점검] 실행 오류:', error.message); }
+}
+dailyLedgerCheck();
+setInterval(() => { const before = db.ledgerCheck?.at; dailyLedgerCheck(); if (db.ledgerCheck?.at !== before) persist(); }, 3600000).unref();
 persist();
 if (revokeAtBoot.size) persistSessions();
 

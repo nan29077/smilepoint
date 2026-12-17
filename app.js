@@ -1,13 +1,13 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612172009';
-import { statementDetail } from './views/settle.js?v=r2612172009';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612172009';
-import { legalBody } from './views/legal.js?v=r2612172009';
-import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612172009';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612172009';
-import { notificationList, shopLocked } from './views/user.js?v=r2612172009';
+import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612172229';
+import { statementDetail } from './views/settle.js?v=r2612172229';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612172229';
+import { legalBody } from './views/legal.js?v=r2612172229';
+import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612172229';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612172229';
+import { notificationList, shopLocked } from './views/user.js?v=r2612172229';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -607,6 +607,11 @@ async function onAction(event) {
       await act('resolvePayout', { id, outcome: value, note });
       refresh(value === 'paid' ? '송금 확인으로 지급 완료 처리했습니다. 회원에게 알림을 보냈어요.' : '미송금으로 기록했습니다. 이제 재시도·수동 지급·반려 중에서 처리할 수 있어요.');
       if (value === 'unpaid') transactionDialog(id);
+      break;
+    }
+    case 'ledger-check': {
+      const result = await act('ledgerCheck', {});
+      refresh(result.count ? `원장 점검: 확인이 필요한 항목 ${result.count}건` : '원장 점검: 이상 없음');
       break;
     }
     case 'coupon-resolve': {
