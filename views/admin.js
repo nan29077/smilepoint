@@ -1,12 +1,12 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, actorName, balances, businessFields, callAttemptLabels, direction, feePercent, feeRateFor, giftFeeRateFor, grade, memberFee, percent, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612232345';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612232345';
-import { designPanel } from './design.js?v=r2612232345';
-import { appearance, findTheme } from './themes.js?v=r2612232345';
-import { bannerSlides } from './site.js?v=r2612232345';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612232345';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612232345';
+import { statementsPage } from './settle.js?v=r2612240030';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612240030';
+import { designPanel } from './design.js?v=r2612240030';
+import { appearance, findTheme } from './themes.js?v=r2612240030';
+import { bannerSlides } from './site.js?v=r2612240030';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612240030';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612240030';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -43,7 +43,7 @@ function financePanel(state, users, money$) {
   for (const u of users) if (u.status !== 'deleted') { const b = balances(state, u.id); for (const k of Object.keys(totals)) totals[k] += b[k]; }
   const month = kstDay().slice(0, 7);
   const thisMonth = row => row.status === 'complete' && kstDay(row.updated ?? row.date).slice(0, 7) === month;
-  const fee = state.transactions.filter(r => r.type === 'withdrawal' && thisMonth(r)).reduce((s, r) => s + (r.fee ?? 0), 0);
+  const fee = state.transactions.filter(r => (r.type === 'withdrawal' || r.type === 'gift_out') && thisMonth(r)).reduce((s, r) => s + (r.fee ?? 0), 0); // 출금 수수료 + 선물 수수료
   const margin = state.transactions.filter(r => r.type === 'coupon' && thisMonth(r)).reduce((s, r) => s + marginOf(state, r), 0);
   const charged = state.transactions.filter(r => r.type === 'charge' && thisMonth(r)).reduce((s, r) => s + r.points, 0);
   const cell = (label, value, hint, tone = '') => `<div><span>${label}</span><strong class="${tone}">${value}</strong>${hint ? `<small>${hint}</small>` : ''}</div>`;
@@ -147,7 +147,7 @@ function members(state, me, ui) {
       <select data-ui="provider" aria-label="가입 경로"><option value="">전체 가입 경로</option>${['email', 'kakao', 'naver', 'google', 'apple'].map(p => `<option value="${p}" ${ui.provider === p ? 'selected' : ''}>${providerName(p)}</option>`).join('')}</select>
       ${action('CSV', 'csv', 'data-name="회원목록"', 'btn outline sm', 'download')}</div>
     <section class="panel" data-csv>${list.length ? `<div class="table-scroll"><table><thead><tr><th>회원</th><th>가입 경로</th><th>등급</th><th class="numeric">사용 가능</th><th class="numeric">미확정</th><th>계좌</th><th>상태</th><th>가입일</th><th><span class="sr-only">관리</span></th></tr></thead>
-      <tbody>${list.slice(0, limit).map(u => { const b = balances(state, u.id); return `<tr><td><div class="cell-user">${avatar(u, 'sm')}<span><strong>${escape(u.name)}</strong><small>${escape(shownEmail(u))}</small></span></div></td><td>${pill(providerName(u.provider), 'p-' + u.provider)}</td><td>${grade(state, u.id).name}</td><td class="numeric">${format(b.available)}</td><td class="numeric">${format(b.unconfirmed + b.confirming)}</td><td>${u.bankRequest ? pill('인증 대기', 'pending') : u.bank?.verified ? pill('인증', 'complete') : pill('미등록')}</td><td>${memberStatus(u)}</td><td>${showDate(u.createdAt)}</td><td>${action('관리', 'member', `data-id="${u.id}"`, 'text-btn')}</td></tr>`; }).join('')}</tbody></table></div>${moreButton(list.length, Math.min(limit, list.length))}` : blank('조건에 맞는 회원이 없습니다.', 'users')}</section>`;
+      <tbody>${list.slice(0, limit).map(u => { const b = balances(state, u.id); return `<tr><td><div class="cell-user">${avatar(u, 'sm')}<span><strong>${escape(u.name)}</strong><small>${escape(shownEmail(u))}</small></span></div></td><td>${pill(providerName(u.provider), 'p-' + u.provider)}</td><td>${grade(state, u.id).name}${u.fees ? ` <small class="muted" title="개별 수수료 적용 회원">· 개별 수수료</small>` : ''}</td><td class="numeric">${format(b.available)}</td><td class="numeric">${format(b.unconfirmed + b.confirming)}</td><td>${u.bankRequest ? pill('인증 대기', 'pending') : u.bank?.verified ? pill('인증', 'complete') : pill('미등록')}</td><td>${memberStatus(u)}</td><td>${showDate(u.createdAt)}</td><td>${action('관리', 'member', `data-id="${u.id}"`, 'text-btn')}</td></tr>`; }).join('')}</tbody></table></div>${moreButton(list.length, Math.min(limit, list.length))}` : blank('조건에 맞는 회원이 없습니다.', 'users')}</section>`;
 }
 
 export function memberDetail(state, me, id) {
@@ -362,11 +362,11 @@ function report(state) {
     exchange: monthly(of('exchange'), months, r => r.points),
     payout: monthly(of('withdrawal'), months, net),
     coupon: monthly(of('coupon'), months, r => r.points),
-    fee: monthly(of('withdrawal'), months, r => r.fee ?? 0),
+    fee: monthly([...of('withdrawal'), ...of('gift_out')], months, r => r.fee ?? 0), // 출금 수수료 + 선물 수수료
     margin: monthly(of('coupon'), months, r => marginOf(state, r)),
     charge: monthly(of('charge'), months, r => r.points),
   };
-  const feeTotal = total(of('withdrawal'), r => r.fee ?? 0);
+  const feeTotal = total([...of('withdrawal'), ...of('gift_out')], r => r.fee ?? 0);
   const marginTotal = total(of('coupon'), r => marginOf(state, r));
   const issued = total(rows.filter(r => direction(r) === 'in' && r.type !== 'gift_in'), r => Math.abs(r.points)); // 선물은 회원 간 이동이라 제외
   const used = total(rows.filter(r => direction(r) === 'out' && !['gift_out'].includes(r.type)), r => Math.abs(r.points));
@@ -420,7 +420,7 @@ function integrations(state) {
   const server = state.server ?? { mode: 'demo' };
   const live = server.mode === 'server';
   const status = (ok, on = '연동됨', off = '데모') => pill(ok ? on : off, ok ? 'complete' : 'pending');
-  const lastCall = id => (state.apiLogs ?? []).find(item => item.partner === id && item.source === 'partner-api');
+  const lastCall = id => (state.apiLogs ?? []).find(item => item.partner === id && (item.source === 'partner-api' || item.source === 'call'));
   const pay = payoutInfo(state);
   const rows = [
     ['server', '서비스 서버', live ? '서버 API · 파일 DB(data/db.json) · HttpOnly 세션 쿠키 · scrypt 비밀번호' : '브라우저 저장소로 동작 중 (GitHub Pages 등 정적 호스팅)', status(live, '서버 연결', '브라우저 데모')],
@@ -465,7 +465,7 @@ function integrations(state) {
         <div class="dialog-actions">${action('차감 확인 → 적립', 'attempt-resolve', `data-id="${escape(item.id)}" data-key="credit"`, 'btn primary sm')}${action('차감 안 됨 → 닫기', 'attempt-resolve', `data-id="${escape(item.id)}" data-key="void"`, 'btn outline sm')}</div></div>`).join('')}` : ''}
     <div class="table-scroll"><table><thead><tr><th>시각</th><th>제휴사</th><th>회원</th><th>교환 고유키</th><th class="numeric">차감 요청</th><th class="numeric">적립</th><th>결과</th><th>웹하드 통지</th></tr></thead><tbody>${attempts.slice(0, 20).map(item => `<tr><td>${showTime(item.date)}</td><td>${escape(partnerName(item.partner))}</td><td>${escape(account(state, item.userId)?.name ?? '—')}<small>${escape(item.member)}</small></td><td><code>${escape(item.id)}</code></td><td class="numeric">${format(item.source)} P</td><td class="numeric">${format(item.points)} P</td><td>${pill(callAttemptLabels[item.status] ?? item.status, attemptTone[item.status] ?? 'plain')}${item.code ? ` <small class="muted">코드 ${escape(item.code)}</small>` : ''}</td><td><small>${['S', 'Y', 'C'].filter(k => item.notices?.[k]).map(k => ({ S: '매체승인', Y: '교환완료', C: '신청취소' })[k]).join(' · ') || '—'}</small></td></tr>`).join('')}</tbody></table></div></section>` : '';
   return `${attemptPanel}${ledger}${backupPanel}${warnings.length ? `<section class="panel"><h2>설정 점검</h2><ul class="check-list">${warnings.map(text => `<li>${icon('alert', 16)}<span>${escape(text)}</span></li>`).join('')}</ul></section>` : ''}<section class="panel"><h2>외부 연동 상태</h2><ul class="integration-list">${rows.map(([glyph, name, copy, badge]) => `<li><span class="feature-icon tone-1">${icon(glyph, 20)}</span><div><strong>${name}</strong><small>${copy}</small></div>${badge}</li>`).join('')}</ul></section>
-    ${panel('제휴사 API 상태', `<div class="table-scroll"><table><thead><tr><th>제휴사</th><th>상태</th><th>API 키</th><th>웹훅</th><th>연동 규격</th><th>최근 API 호출</th></tr></thead><tbody>${state.partners.map(p => { const last = lastCall(p.id); return `<tr><td><strong>${escape(p.name)}</strong></td><td>${pill(p.active ? '운영' : '중지', p.active ? 'complete' : 'canceled')}</td><td><code>${escape(p.apiKeyHint ?? (p.apiKey ?? '').slice(0, 12))}…</code></td><td>${p.webhook ? `<code>${escape(p.webhook.replace(/^https:\/\//, '').slice(0, 34))}</code>` : '—'}</td><td>${escape((server.adapters ?? []).find(item => item.id === (p.adapter ?? 'standard'))?.label ?? (p.adapter && p.adapter !== 'standard' ? p.adapter + ' (파일 없음 · 표준으로 동작)' : '표준 규격'))}</td><td>${last ? showTime(last.date) + ' · ' + last.status : '—'}</td></tr>`; }).join('')}</tbody></table></div>`)}
+    ${panel('제휴사 API 상태', `<div class="table-scroll"><table><thead><tr><th>제휴사</th><th>상태</th><th>API 키</th><th>웹훅 · 호출 주소</th><th>연동 규격</th><th>최근 호출</th></tr></thead><tbody>${state.partners.map(p => { const last = lastCall(p.id); return `<tr><td><strong>${escape(p.name)}</strong></td><td>${pill(p.active ? '운영' : '중지', p.active ? 'complete' : 'canceled')}</td><td><code>${escape(p.apiKeyHint ?? (p.apiKey ?? '').slice(0, 12))}…</code></td><td>${p.flow === 'call' ? (p.callUrl ? `<code>${escape(p.callUrl.replace(/^https?:\/\//, '').slice(0, 34))}</code> <small class="muted">호출 주소</small>` : '<span class="minus">호출 주소 없음</span>') : p.webhook ? `<code>${escape(p.webhook.replace(/^https:\/\//, '').slice(0, 34))}</code>` : '—'}</td><td>${escape((server.adapters ?? []).find(item => item.id === (p.adapter ?? 'standard'))?.label ?? (p.adapter && p.adapter !== 'standard' ? p.adapter + ' (파일 없음 · 표준으로 동작)' : '표준 규격'))}</td><td>${last ? showTime(last.date) + ' · ' + (last.status || '응답 없음') : '—'}</td></tr>`; }).join('')}</tbody></table></div>`)}
     ${(() => {
       const hooks = (state.webhooks ?? []).slice(0, 15);
       const label = { delivered: '전송 완료', failed: '전송 실패', retry: '재시도 대기', queued: live ? '전송 대기' : '데모: 전송 안 함', skipped: '보내지 않음' };

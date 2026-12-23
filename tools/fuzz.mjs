@@ -27,6 +27,10 @@ export function runFuzz(seed = 1, steps = 3000, { log = () => {} } = {}) {
   let state = S.normalize(S.freshState(), false);
   Object.assign(state.settings, { requireStaffTotp: false, payoutMode: 'api', payoutAutoLimit: 20000, withdrawHoldHours: 0 });
   for (const partner of state.partners) { partner.reviewOver = 150000; partner.dailyLimit = 600000; partner.creditLimit = 0; }
+  // 호출 방식(포인트리 호환 규격) 웹하드 하나: 우리가 웹하드를 부르는 대신, 아래 wh(가짜 웹하드 장부)에 차감·복원을 기록해 양쪽이 맞는지 본다.
+  const CALL = S.createPartner(state, 'a1', { name: '호출디스크', divisor: 2, min: 1000 }).id;
+  S.updatePartner(state, 'a1', CALL, { divisor: 2, min: 1000, active: true, flow: 'call', adapter: 'pointree', callUrl: 'https://wh.example.com/point.php', feeRate: 30, autoApprove: true, dailyLimit: 600000, reviewOver: 150000 });
+  const wh = new Map(); // 교환 고유키 → { source, deducted, restored }
   // 회원마다 확정할 전환을 넉넉히 주기 위해 계좌·연결은 시드 데이터 그대로 쓴다.
   const skus = Object.fromEntries(state.products.map((p, i) => [p.id, i % 4 === 3 ? null : 'SKU-' + p.id]).filter(([, v]) => v));
   const options = { demo: false, coupon: true, couponSkus: skus, emailVerify: false, pg: row => ({ orderId: row.id, amount: row.points }), pgCancel: false };
@@ -122,6 +126,43 @@ export function runFuzz(seed = 1, steps = 3000, { log = () => {} } = {}) {
       const actor = reviewerOf(row.partner);
       if (actor.startsWith('api:')) S.reverseExchange(state, actor, row.id, '판매 취소'); else call(actor, 'reverseExchange', { id: row.id, reason: '판매 취소' });
     }],
+    // ── 호출 방식 웹하드 (회원이 스마일 포인트에서 신청 → 웹하드 차감 → 미확정 적립)
+    [4, 'callLink', () => {
+      const member = pick(users().filter(a => !a.links?.[CALL]?.verified));
+      if (!member) return;
+      const started = S.callLinkStart(state, member.id, CALL, 'wh_' + member.id);
+      S.callLinkFinish(state, member.id, CALL, started.loginId, 5000000);
+      state.webhardBalances[S.ledgerKey(CALL, started.loginId)] = 100000000; // 이 시뮬레이션은 모의 잔액 모드라, 신청이 잔액 부족으로만 끝나지 않게 넉넉히 둔다
+    }],
+    [10, 'callExchange', () => {
+      const member = linkedUser(CALL);
+      if (!member) return;
+      const attempt = S.callExchangeStart(state, member.id, CALL, amountOf(1000, 150000));
+      const fate = rand();
+      if (fate < 0.7) { wh.set(attempt.id, { source: attempt.source, deducted: true }); S.callExchangeFinish(state, attempt.id, { result: 'ok', balance: 1000000 }); }
+      else if (fate < 0.8) S.callExchangeFinish(state, attempt.id, { result: 'refused', code: '04', message: '포인트 부족' });
+      else { wh.set(attempt.id, { source: attempt.source, deducted: chance(0.5) }); S.callExchangeFinish(state, attempt.id, { result: 'unknown', error: 'TIMEOUT' }); } // 응답 없음: 차감됐을 수도, 아닐 수도
+    }],
+    // 서버의 상태 통지 전송을 흉내 낸다: 웹하드 장부에 반영하고 결과를 기록한다 (모르는 교환 고유키면 웹하드가 09로 거절)
+    [12, 'callDeliver', () => {
+      const hook = pick((state.webhooks ?? []).filter(h => h.partner === CALL && h.event.startsWith('transfer.') && ['queued', 'retry'].includes(h.status)));
+      if (!hook) return;
+      hook.attempts = (hook.attempts ?? 0) + 1;
+      if (chance(0.15)) { hook.status = 'retry'; return; } // 일시 장애 → 다음에 다시
+      const entry = wh.get(hook.data.transferId);
+      const ok = !!entry?.deducted;
+      if (ok && hook.event === 'transfer.canceled') entry.restored = true;
+      hook.status = ok ? 'delivered' : 'failed';
+      S.callNoticeDone(state, hook, { ok, final: !ok, code: ok ? '00' : '09' });
+    }],
+    [3, 'resolveCallAttempt', () => {
+      const attempt = pick((state.callAttempts ?? []).filter(item => item.status === 'unknown'));
+      if (!attempt) return;
+      const entry = wh.get(attempt.id);
+      call('a1', 'resolveCallAttempt', { id: attempt.id, outcome: entry?.deducted && !entry.restored ? 'credit' : 'void', note: '웹하드 담당자 확인' }); // 운영팀은 웹하드에 확인한 사실대로 정한다
+    }],
+    [4, 'cancelMyTransfer', () => { const row = pick(rows(t => t.type === 'exchange' && t.call && t.status === 'held')); if (row) call(row.userId, 'cancelMyTransfer', { partnerId: row.partner, transferId: row.transferId }); }],
+    [2, 'setMemberFees', () => call('a1', 'setMemberFees', { userId: anyUser().id, withdraw: pick(['', 0, 2.5, 10]), gift: pick(['', 0, 5]) })],
     // ── 회원
     [8, 'withdraw', () => { const m = pick(users()); const bal = S.balances(state, m.id); call(m.id, 'withdraw', { amount: chance(0.7) ? Math.max(10000, Math.floor(bal.withdrawable * rand())) : amountOf(5000, 600000) }); }],
     [8, 'order', () => call(pick(users()).id, 'order', { productId: pick(state.products).id, quantity: pick([1, 1, 2, 5, 6]) })],
@@ -225,8 +266,8 @@ export function runFuzz(seed = 1, steps = 3000, { log = () => {} } = {}) {
     [2, 'adjust', () => call('a1', 'adjust', { userId: anyUser().id, amount: pick([5000, -3000, 20000, -50000]), reason: '조정' })],
     [1, 'setMemberStatus', () => call('a1', 'setMemberStatus', { userId: anyUser().id, status: pick(['active', 'suspended', 'active']) })],
     [1, 'updateProduct', () => { const p = pick(state.products); call('a1', 'updateProduct', { productId: p.id, cost: p.cost, stock: amountOf(0, 30), active: chance(0.9), supplyPrice: p.supplyPrice }); stockBase = null; }],
-    [1, 'updatePartner', () => { const p = pick(state.partners); call('a1', 'updatePartner', { partnerId: p.id, divisor: p.divisor, min: p.min, active: chance(0.85), dailyLimit: p.dailyLimit, reviewOver: p.reviewOver, creditLimit: pick([0, 0, 300000]), flow: p.flow, settleCycle: pick(['weekly', 'semimonthly', 'monthly']), settleDue: 10 }); }],
-    [2, 'updateSettings', () => call('a1', 'updateSettings', { ...state.settings, withdrawHoldHours: pick([0, 0, 24]), rewardCashout: chance(0.3), payoutAutoLimit: pick([0, 20000]) })],
+    [1, 'updatePartner', () => { const p = pick(state.partners); call('a1', 'updatePartner', { partnerId: p.id, divisor: p.divisor, min: p.min, active: chance(0.85), dailyLimit: p.dailyLimit, reviewOver: p.reviewOver, creditLimit: pick([0, 0, 300000]), flow: p.flow, settleCycle: pick(['weekly', 'semimonthly', 'monthly']), settleDue: 10, ...(p.flow === 'call' ? { callUrl: p.callUrl, feeRate: pick([0, 30, 50, 12.5]), autoApprove: chance(0.7) } : {}) }); }],
+    [2, 'updateSettings', () => call('a1', 'updateSettings', { ...state.settings, withdrawHoldHours: pick([0, 0, 24]), rewardCashout: chance(0.3), payoutAutoLimit: pick([0, 20000]), giftFeeRate: pick([0, 0, 3, 10]) })],
     // ── 시간
     [3, 'time', () => { offset += pick([3600000, 6 * 3600000, 86400000, 3 * 86400000, 9 * 86400000]); }],
   ];
@@ -327,8 +368,26 @@ export function runFuzz(seed = 1, steps = 3000, { log = () => {} } = {}) {
       if (row.settled && !active.some(s => s.id === row.settled)) bad('없는 정산서를 가리키는 교환', { id: row.id, settled: row.settled });
     }
     for (const adj of state.settleAdjust ?? []) if (!(adj.points > 0)) bad('정산 조정 금액 이상', adj);
+    // 선물: 보낸 금액 = 받은 금액 + 수수료
+    const giftOut = state.transactions.filter(t => t.type === 'gift_out').reduce((sum, t) => sum + t.points - (t.fee ?? 0), 0);
+    const giftIn = state.transactions.filter(t => t.type === 'gift_in').reduce((sum, t) => sum + t.points, 0);
+    if (giftOut !== giftIn) bad('선물 보낸 금액(수수료 제외)과 받은 금액이 다름', { giftOut, giftIn });
+    // 호출 방식 웹하드: 결과가 정해진 전환은 웹하드가 차감한 포인트와 우리가 적립한(취소하지 않은) 포인트가 같아야 한다
+    const attemptBy = new Map((state.callAttempts ?? []).map(item => [item.id, item]));
+    const cancelPending = new Set((state.webhooks ?? []).filter(h => h.partner === CALL && h.event === 'transfer.canceled' && ['queued', 'retry'].includes(h.status)).map(h => h.data?.transferId));
+    const oursBy = new Map();
+    for (const t of state.transactions) if (t.type === 'exchange' && t.partner === CALL && t.status !== 'canceled') oursBy.set(t.transferId, (oursBy.get(t.transferId) ?? 0) + t.source);
+    for (const [id, entry] of wh) {
+      const attempt = attemptBy.get(id);
+      if (!attempt || ['calling', 'unknown'].includes(attempt.status) || cancelPending.has(id)) continue; // 확인 중이거나 취소 통지가 가는 중
+      const ours = oursBy.get(id) ?? 0;
+      const theirs = entry.deducted && !entry.restored ? entry.source : 0;
+      if (ours !== theirs) bad('웹하드 차감과 우리 적립이 맞지 않음', { id, ours, theirs, status: attempt.status });
+    }
+    for (const row of state.transactions) if (row.type === 'exchange' && row.call && row.status !== 'canceled' && !wh.get(row.transferId)?.deducted) bad('웹하드가 차감하지 않은 전환이 적립됨', row.id);
     // 운영 서버의 원장 점검(state.js ledgerCheck)도 같은 상태에서 문제를 잡지 않아야 한다 (잘못 잡으면 운영팀에 거짓 알림이 감)
-    for (const item of S.ledgerCheck(state)) bad('원장 점검: ' + item.title, item);
+    // (call_stuck은 '하루 넘게 확인되지 않음' 같은 시간 기준 알림이라, 시간을 며칠씩 건너뛰는 이 시뮬레이션에서는 뺀다)
+    for (const item of S.ledgerCheck(state)) if (item.code !== 'call_stuck') bad('원장 점검: ' + item.title, item);
     if (problems.length) failures.push({ step, op, problems });
     return problems.length === 0;
   }

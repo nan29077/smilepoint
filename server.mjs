@@ -730,6 +730,8 @@ function applyDecision(partner, hook, decision) {
 const CALL_TIMEOUT = Math.min(30000, Math.max(3000, Number(env.WEBHARD_CALL_TIMEOUT_MS) || 10000));
 // 응답을 받지 못한 교환신청은 이 시간 뒤에 웹하드로 취소를 보낸다 (늦게 도착한 교환신청과 엇갈리지 않게 기다린다).
 const CALL_CANCEL_DELAY = /^\d+$/.test(String(env.WEBHARD_CALL_CANCEL_DELAY_MS ?? '')) ? Math.min(600000, Number(env.WEBHARD_CALL_CANCEL_DELAY_MS)) : 60000;
+// 접속 자체가 이뤄지지 않은 오류: 웹하드가 요청을 받지 못한 것이 확실한 경우
+const UNREACHED = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'BLOCKED_PRIVATE_ADDRESS', 'HTTPS_ONLY', 'NO_CALL_URL', 'ERR_INVALID_URL']);
 const callLive = partnerId => { const partner = db.partners.find(item => item.id === String(partnerId ?? '')); return !!(partner?.flow === 'call' && partner.callUrl && callable(adapterFor(partner))); };
 async function callWebhard(partner, kind, args) {
   const adapter = adapterFor(partner);
@@ -741,8 +743,13 @@ async function callWebhard(partner, kind, args) {
     const reply = await sendOut(target.url, '', target.headers ?? {}, { method: target.method ?? 'GET', timeout: CALL_TIMEOUT, allowHttp: true });
     const parsed = adapter.parse({ status: reply.code, text: reply.text }) ?? {};
     outcome = parsed.code ? { ...parsed, status: reply.code } : { unknown: true, error: `응답을 읽지 못함 (HTTP ${reply.code})`, status: reply.code };
-  } catch (error) { outcome = { unknown: true, error: String(error.code ?? error.name ?? 'ERROR'), status: 0 }; }
-  S.apiLog(db, { partner: partner.id, method: 'GET', path: `${path} (${adapter.kinds?.[kind] ?? kind}${outcome.code ? ' → ' + outcome.code : ''})`, status: outcome.status, ms: Date.now() - started, source: 'call' });
+  } catch (error) {
+    const code = String(error.code ?? error.name ?? 'ERROR');
+    // 요청을 보내기도 전에(주소 조회·접속·인증서 단계) 실패했다면 웹하드는 이 요청을 받지 못했다 → 차감됐을 가능성이 없다.
+    // 그 밖의 실패(시간 초과·응답 도중 끊김 등)는 웹하드가 처리했는지 알 수 없다.
+    outcome = { unknown: true, unreached: UNREACHED.has(code) || /^(CERT_|ERR_TLS_|UNABLE_TO_|SELF_SIGNED|DEPTH_ZERO)/.test(code), error: code, status: 0 };
+  }
+  S.apiLog(db, { partner: partner.id, method: 'GET', path: `${path} (${adapter.kinds?.[kind] ?? kind}${outcome.code ? ' → ' + outcome.code : outcome.error ? ' → ' + outcome.error.slice(0, 40) : ''})`, status: outcome.status, ms: Date.now() - started, source: 'call' });
   return outcome;
 }
 // 외부 응답을 기다린 뒤의 변경은 그 자리에서 되돌릴 수 있게 감싼다 (기다리는 동안 다른 요청이 저장한 내용은 그대로 둔다).
@@ -756,24 +763,32 @@ async function runCall(op, userId, payload, started) {
   const partner = db.partners.find(item => item.id === String(payload.partnerId ?? ''));
   const adapter = adapterFor(partner);
   const password = String(payload.password ?? '');
-  const wrong = code => { if (code === '01' || code === '02') failed('callpw:' + userId); };
+  // 아이디·비밀번호가 틀리면 회원 기준으로, 계정 연결은 대상 웹하드 아이디 기준으로도 실패를 센다 (계정을 바꿔 가며 한 아이디를 대입하는 것 방지).
+  const targetKey = op === 'callLink' ? `callid:${partner.id}:${String(started.loginId).toLowerCase()}` : '';
+  const wrong = code => { if (code === '01' || code === '02') { failed('callpw:' + userId); if (targetKey) failed(targetKey, 3600000); } };
+  const right = () => attempts.delete('callpw:' + userId);
   const silent = `${partner.name} 서버에서 응답을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.`;
   const said = code => adapter.message?.(code) ?? `웹하드에서 요청을 처리하지 못했습니다 (결과 코드 ${code}).`;
   if (op === 'callLink' || op === 'callBalance') {
     const loginId = op === 'callLink' ? started.loginId : S.account(db, userId)?.links?.[partner.id]?.loginId;
+    if (targetKey && limited(targetKey, 10, 3600000)) return { status: 429, error: '이 웹하드 아이디는 확인에 여러 번 실패해 잠시 연결할 수 없습니다. 1시간 뒤 다시 시도해 주세요.' };
     const out = await callWebhard(partner, 'balance', { loginId, password });
     if (out.unknown) return { status: 502, error: silent };
     if (out.code !== '00') { wrong(out.code); return { status: 400, error: said(out.code) }; }
+    right();
     const balance = Number.isSafeInteger(out.point) ? out.point : null;
     return applyAfterCall(() => op === 'callLink' ? S.callLinkFinish(db, userId, partner.id, loginId, balance) : S.callBalanceSave(db, userId, partner.id, balance));
   }
   // 전환 신청: 호출 전에 저장해 둔 '전환 시도'(started.exCode)에 결과를 반영한다.
   const attempt = (db.callAttempts ?? []).find(item => item.id === started.exCode);
   const out = await callWebhard(partner, 'exchange', { loginId: attempt.member, password, amount: attempt.source, exCode: attempt.id });
-  const done = applyAfterCall(() => S.callExchangeFinish(db, attempt.id, out.unknown ? { result: 'unknown', error: out.error } : out.code === '00' ? { result: 'ok', balance: out.point } : { result: 'refused', code: out.code, message: said(out.code) }));
+  // 접속조차 되지 않았으면(웹하드가 요청을 받지 못함) 차감될 수 없으므로 바로 닫는다. 그 밖의 무응답은 결과 불명으로 넘긴다.
+  const outcome = out.unreached ? { result: 'refused', code: 'NET', message: silent } : out.unknown ? { result: 'unknown', error: out.error } : out.code === '00' ? { result: 'ok', balance: out.point } : { result: 'refused', code: out.code, message: said(out.code) };
+  const done = applyAfterCall(() => S.callExchangeFinish(db, attempt.id, outcome));
   if (done.error) return done;
   const status = done.result.attempt.status;
-  if (status === 'refused') { wrong(out.code); return { status: 400, error: said(out.code) }; }
+  if (status === 'refused') { if (out.unreached) return { status: 502, error: silent }; wrong(out.code); return { status: 400, error: said(out.code) }; }
+  if (status === 'done') right();
   if (status === 'unknown') {
     const hook = (db.webhooks ?? []).find(item => item.event === 'transfer.canceled' && item.data?.transferId === attempt.id && item.status === 'retry');
     if (hook) hook.next = Date.now() + CALL_CANCEL_DELAY;
@@ -811,8 +826,15 @@ function handleDecode(request, response, url) {
   const enforceIp = env.ENFORCE_PARTNER_IP === 'on' || (!demo && env.ENFORCE_PARTNER_IP !== 'off');
   const allowed = !enforceIp || (!!owner.ip && S.ipAllowed(owner, who));
   S.apiLog(db, { partner: owner.id, method: 'GET', path: `${url.pathname} (디코딩 ${values.length}건)`, status: allowed ? 200 : 403, ms: Date.now() - started, source: 'partner-api', ip: who });
-  persist();
-  if (!allowed) { failed('dec:' + who); return text(403); }
+  // 거절은 바로 저장해 기록을 남긴다. 성공은 회원 요청 하나에 여러 번 불리므로 따로 저장하지 않는다 (그 요청이 끝날 때 호출 기록과 함께 저장된다).
+  if (!allowed) {
+    // 웹하드가 등록한 것과 다른 서버에서 디코딩을 부르면 회원에게는 '아이디·비밀번호 오류'처럼 보인다. 운영팀이 원인을 바로 알 수 있게 알린다 (제휴사당 1시간에 한 번).
+    if (!limited('decwarn:' + owner.id, 1, 3600000)) {
+      failed('decwarn:' + owner.id, 3600000);
+      S.notify(db, 'admin', `${owner.name}: ${owner.ip ? `등록되지 않은 IP(${who})에서` : '웹하드 서버 IP가 등록되지 않은 상태에서'} 디코딩 주소 호출이 와서 거절했습니다. 웹하드 서버가 맞다면 제휴사 정책 수정의 웹하드 서버 IP에 추가해 주세요. 그 전까지 회원의 계정 연결·전환 신청이 실패합니다.`, 'app/admin/partners');
+    }
+    persist(); failed('dec:' + who); return text(403);
+  }
   return text(200, values.join(dlm));
 }
 
@@ -873,7 +895,7 @@ async function deliverWebhooks() {
       result.ms = Date.now() - started;
       if (result.status === 'retry') result.next = Date.now() + WEBHOOK_RETRY_MS[result.attempts - 1];
       const current = pick();
-      if (current) Object.assign(current, result);
+      if (current) { Object.assign(current, result); if (result.status === 'delivered') delete current.error; }
       let path = '';
       try { path = new URL(target.url).pathname; } catch {}
       S.apiLog(db, { partner: partner.id, method, path: `${path} (${hook.event})`, status: result.code ?? 0, ms: result.ms, source: 'webhook' });
@@ -1363,6 +1385,8 @@ async function handleApi(request, response, url) {
     }
     // 웹하드 비밀번호 확인에 여러 번 실패하면 잠시 막는다 (우리 서버를 거친 비밀번호 대입 방지).
     if (viewer && callOps.has(op) && limited('callpw:' + viewer.id, 5)) return json(response, 429, { error: '웹하드 아이디·비밀번호 확인에 여러 번 실패했습니다. 10분 뒤 다시 시도해 주세요.' });
+    // 조회·신청은 한 번마다 웹하드 서버를 부르므로 회원당 10분에 30번까지만 받는다.
+    if (viewer && callOps.has(op)) { if (limited('callrate:' + viewer.id, 30)) return json(response, 429, { error: '요청이 너무 많습니다. 10분 뒤 다시 시도해 주세요.' }); failed('callrate:' + viewer.id); }
     // 이체 재시도 전에 지급대행사에 실제 송금 여부를 먼저 조회한다 (응답 없음 → 실제로는 송금된 경우 이중 송금 방지).
     let payoutCheck;
     if (op === 'retryPayout' && viewer?.role === 'admin' && payout?.live) {

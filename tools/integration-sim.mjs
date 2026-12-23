@@ -42,7 +42,7 @@ const world = {
   toss: new Map(), tossCalls: [], oauthProfiles: new Map(), oauthCalls: [], unlinks: [], hookMode: new Map(), secrets: new Map(), down: new Set(),
   // 포인트리 호환 규격 웹하드의 장부: 판매자 계정·포인트, 교환 고유키별 상태
   pointree: { ip: '203.0.113.77', decodePath: '/api/v1/dec', mode: 'ok', cancelMode: 'ok', calls: [], decodes: [], exchanges: new Map(),
-    accounts: { seller01: { pass: 'Wh!pass^^|1', point: 100000 }, buyer02: { pass: 'buyerpw', point: 5000, seller: false } } },
+    accounts: { seller01: { pass: 'Wh!pass^^|1', point: 100000 }, buyer02: { pass: 'buyerpw', point: 5000, seller: false }, victim77: { pass: 'victim-pass', point: 30000 }, other88: { pass: 'other-pass', point: 30000 } } },
 };
 const secrets = { toss: 'test_sk_sim', payoutKey: 'payout-key-sim', payoutSecret: 'payout-sign-sim', payoutHook: 'payout-webhook-sim', mail: 'mail-token-sim', bank: 'bank-token-sim',
   voucher: 'voucher-connector-token-0123456789abcdef', alimtalk: 'alimtalk-connector-token-0123456789abcd' };
@@ -941,6 +941,7 @@ async function main() {
       const token = first.query.user_pass;
       let res = await fetch(`${base}/api/v1/dec?data=${token}`, { headers: { 'X-Forwarded-For': '198.51.100.200' } });
       check('디코딩 주소는 등록된 웹하드 서버 IP가 아니면 답하지 않는다 (403 · 빈 본문)', res.status === 403 && (await res.text()) === '', res.status);
+      check('등록되지 않은 IP의 디코딩 호출은 운영팀에 알린다', (await admin.state()).state.notifications.some(n => /등록되지 않은 IP\(198\.51\.100\.200\)/.test(n.text)));
       res = await fetch(`${base}/bender/dec_data.php?data=${token}`, { headers: { 'X-Forwarded-For': wh.ip } });
       check('포인트리와 같은 경로(/bender/dec_data.php)로도 풀린다', res.status === 200 && (await res.text()) === wh.accounts.seller01.pass, res.status);
       res = await fetch(`${base}/api/v1/dec?dlm=${encodeURIComponent('^')}&data=${first.query.user_id}^${token}`, { headers: { 'X-Forwarded-For': wh.ip } });
@@ -1051,6 +1052,39 @@ async function main() {
     for (let i = 0; i < 7 && !blocked; i++) { const t = await m3.call('callLink', { partnerId: pd.id, loginId: 'seller0' + (i + 2), password: 'guess' + i }); if (t.status === 429) blocked = { at: i, calls: callsOf('C').length }; }
     check('아이디·비밀번호 확인에 5번 실패하면 웹하드를 더 부르지 않고 잠시 막는다', blocked?.at === 5, blocked);
 
+    // 접속조차 되지 않는 주소(주소 조회 실패): 웹하드가 요청을 받지 못했으므로 '확인 중'으로 묶어 두지 않고 바로 닫는다
+    {
+      const live = { ...base15, active: true, flow: 'call', adapter: 'pointree', ip: wh.ip, feeRate: 50, autoApprove: true };
+      r = await admin.call('updatePartner', { ...live, callUrl: 'https://no-such-webhard-host.invalid/point.php' });
+      const before = wh.calls.length;
+      r = await c1.call('callExchange', { partnerId: pd.id, amount: 4000, password: wh.accounts.seller01.pass });
+      const { state } = await admin.state();
+      const closed = state.callAttempts.find(item => item.partner === pd.id && item.source === 4000 && item.code === 'NET');
+      check('접속되지 않는 주소: 안내 문구로 실패하고(502) 전환 신청은 바로 닫힌다 (자동 취소·확인 필요 없음)', r.status === 502 && closed?.status === 'refused' && wh.calls.length === before && !state.webhooks.some(h => h.data?.transferId === closed.id), { status: r.status, error: r.error, closed });
+      check('호출 기록에 접속 실패 사유가 남는다', state.apiLogs.some(log => log.partner === pd.id && log.source === 'call' && /교환신청 → (ENOTFOUND|EAI_AGAIN)/.test(log.path)), state.apiLogs.filter(log => log.source === 'call').slice(0, 2));
+      r = await admin.call('updatePartner', { ...live, callUrl: 'https://pointdisk.sim.test/point.php' });
+      r = await c1.call('callExchange', { partnerId: pd.id, amount: 4000, password: wh.accounts.seller01.pass });
+      check('주소를 되돌리면 바로 다시 신청할 수 있다', r.status === 200 && r.result?.status === 'held', r.error);
+      await c1.call('cancelMyTransfer', { partnerId: pd.id, transferId: r.result?.transferId });
+    }
+    // 같은 웹하드 아이디를 계정을 바꿔 가며 대입하는 것을 막는다 (아이디 기준 1시간 10회)
+    {
+      const guessers = [client(), client(), client()];
+      for (const [i, who] of guessers.entries()) await who.call('signup', { name: '대입회원' + i, email: `guess${i}@members.sim.test`, password: 'Member2026pw', confirm: 'Member2026pw', terms: true, privacy: true, age: true });
+      for (const who of guessers.slice(0, 2)) for (let i = 0; i < 5; i++) await who.call('callLink', { partnerId: pd.id, loginId: 'victim77', password: 'bad' + i });
+      const before = callsOf('C').length;
+      r = await guessers[2].call('callLink', { partnerId: pd.id, loginId: 'Victim77', password: wh.accounts.victim77.pass });
+      check('한 아이디에 10번 실패가 쌓이면 다른 계정에서도 그 아이디를 잠시 연결할 수 없다 (웹하드를 부르지 않음)', r.status === 429 && /이 웹하드 아이디/.test(r.error ?? '') && callsOf('C').length === before, r);
+      // 맞게 입력하면 그 회원의 실패 횟수는 지워진다
+      const fair = client();
+      await fair.call('signup', { name: '정상회원', email: 'fair@members.sim.test', password: 'Member2026pw', confirm: 'Member2026pw', terms: true, privacy: true, age: true });
+      for (let i = 0; i < 4; i++) await fair.call('callLink', { partnerId: pd.id, loginId: 'other88', password: 'typo' + i });
+      r = await fair.call('callLink', { partnerId: pd.id, loginId: 'other88', password: wh.accounts.other88.pass });
+      const linked = r.status === 200;
+      await fair.call('callBalance', { partnerId: pd.id, password: 'typo-a' });
+      r = await fair.call('callBalance', { partnerId: pd.id, password: 'typo-b' });
+      check('4번 틀린 뒤 맞게 입력하면 연결되고, 실패 횟수가 지워져 이후 오타에 바로 막히지 않는다', linked && r.status === 400, { linked, status: r.status, error: r.error });
+    }
     // 개별 수수료: 최고 관리자가 회원별로 정한 출금 수수료율이 전체 설정보다 먼저 적용된다
     r = await admin.call('setMemberFees', { userId: c1Id, withdraw: 2.2, gift: '' });
     check('회원 개별 출금 수수료 2.2% 설정', r.status === 200 && r.state.accounts.find(a => a.id === c1Id)?.fees?.withdraw === 2.2, r.error);

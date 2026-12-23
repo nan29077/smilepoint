@@ -1,8 +1,8 @@
 import { escape, format, icon } from '../catalog.js';
-import { account, feePercent, kstDay, linkRequests, monthly, series, settleCycles, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612232345';
-import { statementsPage } from './settle.js?v=r2612232345';
-import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612232345';
+import { account, callPoints, feePercent, kstDay, linkRequests, monthly, series, settleCycles, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612240030';
+import { statementsPage } from './settle.js?v=r2612240030';
+import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612240030';
 
 export const partnerMenu = [
   ['업무', [['overview', 'home', '자사 개요'], ['confirms', 'check', '포인트 확정 요청'], ['requests', 'exchange', '회원 연결·교환'], ['activity', 'file', '거래 내역'], ['members', 'users', '회원 현황']]],
@@ -70,13 +70,15 @@ function overview(state, me, partner) {
 const settleLabel = { match: ['일치', 'complete'], mismatch: ['불일치', 'rejected'], unconfirmed: ['미확인', 'pending'], empty: ['거래 없음', 'canceled'] };
 function apiStatus(state, partner) {
   const logs = (state.apiLogs ?? []).filter(item => item.partner === partner.id);
-  const api = logs.filter(item => item.source === 'partner-api'), hooks = logs.filter(item => item.source === 'webhook');
+  const call = partner.flow === 'call';
+  // 호출 방식: 우리가 부른 조회·교환신청(call)과 상태 통지(webhook) 기준으로 본다. 응답 없음(0)은 실패로 표시한다.
+  const api = logs.filter(item => item.source === (call ? 'call' : 'partner-api')), hooks = logs.filter(item => item.source === 'webhook');
   const avg = list => list.length ? Math.round(list.slice(0, 20).reduce((s, l) => s + (l.ms ?? 0), 0) / Math.min(list.length, 20)) + 'ms' : '';
   const ok = list => list.length && list[0].status >= 200 && list[0].status < 300;
   const line = (label, list) => `<li><i class="${!list.length ? 'idle' : ok(list) ? 'ok' : 'bad'}"></i>${label}<small>${list.length ? `${ok(list) ? '정상' : '실패'} · 평균 ${avg(list)} · ${ago(list[0].date)}` : '기록 없음'}</small></li>`;
   const overall = !api.length && !hooks.length ? pill('기록 없음') : (api.length && !ok(api)) || (hooks.length && !ok(hooks)) ? pill('확인 필요', 'pending') : pill('정상', 'complete');
   return `<section class="panel api-status"><div class="panel-head"><h2>연동 상태</h2>${overall}</div>
-        <ul class="status-list">${line('제휴사 → 스마일 API 호출', api)}${line('스마일 → 제휴사 웹훅', hooks)}</ul>
+        <ul class="status-list">${call ? line('스마일 → 웹하드 조회·교환신청 호출', api) + line('스마일 → 웹하드 상태 통지', hooks) : line('제휴사 → 스마일 API 호출', api) + line('스마일 → 제휴사 웹훅', hooks)}</ul>
 `;
 }
 
@@ -94,7 +96,7 @@ export function settlementTable(state, partners, days, { canConfirm = false } = 
   return `<div class="summary-strip"><div><span>정산 기간</span><strong>최근 ${days}일</strong></div><div><span>완료 건수</span><strong>${total.count}건</strong></div><div><span>제휴 포인트 차감</span><strong>${format(total.source)} P</strong></div><div><span>정산 예정 금액</span><strong>${format(total.points)}원</strong></div><div><span>불일치</span><strong class="${total.mismatch ? 'minus' : ''}">${total.mismatch}일</strong></div></div>
     <section class="panel" data-csv><div class="panel-head"><h2>제휴사별 대사</h2>${action('CSV', 'csv', 'data-name="정산대사"', 'btn outline sm', 'download')}</div>
       <div class="table-scroll"><table><thead><tr><th>제휴사</th><th class="numeric">완료 건</th><th class="numeric">제휴 포인트 차감</th><th class="numeric">스마일 포인트 지급</th><th class="numeric">정산 금액(원)</th><th>대사 결과</th></tr></thead>
-      <tbody>${byPartner.map(row => `<tr><td><strong>${escape(row.partner.name)}</strong><small>${row.partner.divisor}:1</small></td><td class="numeric">${row.count}</td><td class="numeric">${format(row.source)}</td><td class="numeric">${format(row.points)}</td><td class="numeric">${format(row.points)}</td><td>${result(row)}</td></tr>`).join('')}</tbody></table></div></section>
+      <tbody>${byPartner.map(row => `<tr><td><strong>${escape(row.partner.name)}</strong><small>${row.partner.flow === 'call' ? '수수료 ' + feePercent(row.partner) + '%' : row.partner.divisor + ':1'}</small></td><td class="numeric">${row.count}</td><td class="numeric">${format(row.source)}</td><td class="numeric">${format(row.points)}</td><td class="numeric">${format(row.points)}</td><td>${result(row)}</td></tr>`).join('')}</tbody></table></div></section>
     <section class="panel" data-csv><div class="panel-head"><h2>일자별 대사</h2>${action('CSV', 'csv', 'data-name="일자별정산"', 'btn outline sm', 'download')}</div>
       <p class="muted small">제휴사가 자사 장부의 일자별 차감 합계를 확인(화면 또는 <code>POST /api/v1/settlements/{날짜}</code>)하면 스마일 포인트 원장과 비교합니다.</p>
       ${active.length ? `<div class="table-scroll"><table><thead><tr><th>일자</th>${partners.length > 1 ? '<th>제휴사</th>' : ''}<th class="numeric">우리 집계</th><th class="numeric">제휴사 확인</th><th>결과</th>${canConfirm ? '<th><span class="sr-only">확인</span></th>' : ''}</tr></thead><tbody>${active.map(cell => `<tr>
@@ -179,10 +181,10 @@ function integration(state, me, partner, ui) {
 
 function policy(state, partner) {
   return `<div class="dash-grid two-one"><section class="panel"><div class="panel-head"><h2>${escape(partner.name)} 교환 정책</h2>${pill(partner.active ? '운영 중' : '일시 중지', partner.active ? 'complete' : 'rejected')}</div>
-    <div class="form-summary"><div><span>연동 방식</span><strong>${partner.flow === 'pull' ? '스마일 포인트에서 교환 신청 → 웹하드 승인' : '웹하드에서 전환 → 회원 확정 → 웹하드 사용 승인'}</strong></div><div><span>전환 수수료</span><strong>${feePercent(partner)}% (웹하드에서 차감 후 전송)</strong></div><div><span>교환 비율</span><strong>${partner.divisor} P → 1 스마일 P</strong></div><div><span>최소 신청 금액</span><strong>${format(partner.min)} P</strong></div><div><span>교환 대상</span><strong>${escape(partner.type)}</strong></div><div><span>안내 승인 시간</span><strong>${escape(partner.approval)}</strong></div><div><span>일일 승인 한도</span><strong>${partner.dailyLimit ? format(partner.dailyLimit) + ' 스마일 P' : '제한 없음'}</strong></div><div><span>2차 승인 기준</span><strong>${partner.reviewOver ? format(partner.reviewOver) + ' 스마일 P 초과' : '없음'}</strong></div><div><span>신용 한도 (미입금 정산금)</span><strong>${partner.creditLimit ? `${format(unsettledFor(state, partner.id))} / ${format(partner.creditLimit)}원` : '제한 없음'}</strong></div><div><span>정산 기준</span><strong>사용 승인된 스마일 1 P = 1원</strong></div><div><span>정산 주기 · 입금 기한</span><strong>${escape(settleCycles[partner.settleCycle ?? 'monthly'] ?? '월 1회')} · 정산서 발행일로부터 ${partner.settleDue ?? 10}일</strong></div></div>
+    <div class="form-summary"><div><span>연동 방식</span><strong>${partner.flow === 'call' ? '회원이 스마일 포인트에서 전환 신청 → 웹하드 차감 → 회원 확정' : partner.flow === 'pull' ? '스마일 포인트에서 교환 신청 → 웹하드 승인' : '웹하드에서 전환 → 회원 확정 → 웹하드 사용 승인'}</strong></div><div><span>전환 수수료</span><strong>${feePercent(partner)}% ${partner.flow === 'call' ? '(웹하드는 신청 금액을 그대로 차감, 스마일 포인트가 수수료를 빼고 적립)' : '(웹하드에서 차감 후 전송)'}</strong></div>${partner.flow === 'call' ? `<div><span>포인트 확정</span><strong>${partner.autoApprove ? '자동 승인' : '담당자 승인'}</strong></div>` : `<div><span>교환 비율</span><strong>${partner.divisor} P → 1 스마일 P</strong></div>`}<div><span>최소 신청 금액</span><strong>${format(partner.min)} P</strong></div><div><span>교환 대상</span><strong>${escape(partner.type)}</strong></div><div><span>안내 승인 시간</span><strong>${escape(partner.approval)}</strong></div><div><span>일일 승인 한도</span><strong>${partner.dailyLimit ? format(partner.dailyLimit) + ' 스마일 P' : '제한 없음'}</strong></div><div><span>2차 승인 기준</span><strong>${partner.reviewOver ? format(partner.reviewOver) + ' 스마일 P 초과' : '없음'}</strong></div><div><span>신용 한도 (미입금 정산금)</span><strong>${partner.creditLimit ? `${format(unsettledFor(state, partner.id))} / ${format(partner.creditLimit)}원` : '제한 없음'}</strong></div><div><span>정산 기준</span><strong>사용 승인된 스마일 1 P = 1원</strong></div><div><span>정산 주기 · 입금 기한</span><strong>${escape(settleCycles[partner.settleCycle ?? 'monthly'] ?? '월 1회')} · 정산서 발행일로부터 ${partner.settleDue ?? 10}일</strong></div></div>
     <p class="muted small">고액이거나 하루 승인 합계가 한도를 넘는 교환·포인트 확정, 미입금 정산금이 신용 한도를 넘는 승인은 스마일 포인트 운영팀의 2차 승인 후 적립됩니다. 정산금이 입금되면 신용 한도가 다시 늘어납니다.</p>
     <p class="muted small">정책 변경은 계약 조건에 따라 최고 관리자가 반영합니다. 변경이 필요하면 운영팀(partner@smilepoint.kr)에 요청해 주세요.</p></section>
-    <section class="panel"><h2>교환 예시</h2><ul class="fee-list">${[10000, 50000, 100000].map(v => `<li><span>${format(v)} P 교환</span><b>${format(Math.floor(v / partner.divisor))} 스마일 P</b></li>`).join('')}</ul></section></div>`;
+    <section class="panel"><h2>교환 예시</h2><ul class="fee-list">${[10000, 50000, 100000].map(v => `<li><span>${format(v)} P 교환</span><b>${format(partner.flow === 'call' ? callPoints(partner, v) : Math.floor(v / partner.divisor))} 스마일 P</b></li>`).join('')}</ul></section></div>`;
 }
 
 function memberStats(rows) {

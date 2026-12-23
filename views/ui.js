@@ -210,12 +210,13 @@ export function details(state, row, viewer) {
   return `${row.type === 'withdrawal' ? withdrawalFlow(row, viewer) : row.type === 'exchange' ? exchangeFlow(row) : ''}<div class="form-summary"><div><span>거래번호</span><strong>${escape(row.id)}</strong></div><div><span>거래 유형</span><strong>${types[row.type]}</strong></div>
     <div><span>회원</span><strong>${escape(owner?.name ?? '—')}</strong></div>
     <div><span>거래 내용</span><strong>${transactionLabel(state, row.counterpart ? { ...row, counterpartName: account(state, row.counterpart)?.name } : row)}</strong></div>
-    ${row.type === 'exchange' ? `<div><span>교환 비율</span><strong>${row.rate}:1</strong></div>` : ''}
+    ${row.type === 'exchange' ? (row.call && row.source ? `<div><span>전환 수수료</span><strong>${percent((1 - row.points / row.source) * 100)} (${format(row.source - row.points)} P)</strong></div>` : `<div><span>교환 비율</span><strong>${row.rate}:1</strong></div>`) : ''}
     ${row.type === 'exchange' && row.flow === 'push' ? `<div><span>웹하드 거래번호</span><strong>${escape(row.transferId ?? '—')}</strong></div><div><span>웹하드 차감</span><strong>${format(row.source)} P</strong></div>${row.confirmId ? `<div><span>확정 요청</span><strong>${escape(row.confirmId)}</strong></div>` : ''}` : ''}
     ${row.type === 'charge' ? `<div><span>결제 수단</span><strong>${escape(chargeMethods[row.method] ?? '—')}</strong></div><div><span>사용처</span><strong>쿠폰·상품권 구매 전용 (출금 불가)</strong></div>${staff && row.pg?.ref ? `<div><span>결제 거래번호</span><strong>${escape(row.pg.provider ?? '')} ${escape(row.pg.ref)}</strong></div>` : ''}` : ''}
     ${row.type === 'coupon' && row.paid?.charge ? `<div><span>결제 구성</span><strong>충전 ${format(row.paid.charge)} P${row.paid.point ? ' + 포인트 ' + format(row.paid.point) + ' P' : ''}</strong></div>` : ''}
     <div><span>거래 포인트</span><strong>${money(Math.abs(row.points))}</strong></div>
     ${row.type === 'withdrawal' ? `<div><span>수수료${row.feeRate !== undefined ? ` (${percent(row.feeRate)}, 부가세 포함)` : ''}</span><strong>${money(row.fee ?? 0)}</strong></div><div><span>실수령액</span><strong>${format(row.points - (row.fee ?? 0))}원</strong></div>` : ''}
+    ${row.type === 'gift_out' && row.fee ? `<div><span>선물 수수료${row.feeRate !== undefined ? ` (${percent(row.feeRate)})` : ''}</span><strong>${money(row.fee)}</strong></div><div><span>받는 분 수령</span><strong>${money(row.points - row.fee)}</strong></div>` : ''}
     <div><span>신청 일시</span><strong>${showTime(row.date)}</strong></div>
     <div><span>상태</span>${statusPill(row, viewer)}</div>
     ${row.partnerApproved && row.status === 'pending' ? `<div><span>2차 승인 사유</span><strong>${escape(row.review ?? '')}</strong></div>` : ''}
@@ -226,7 +227,7 @@ export function details(state, row, viewer) {
     ${pay && staff && pay.status === 'failed' ? `<div><span>이체 오류</span><strong class="minus">${escape(pay.error ?? '이체 실패')}</strong></div>` : ''}
     ${pay?.paidAt ? `<div><span>입금 일시</span><strong>${showTime(pay.paidAt)}</strong></div>` : ''}
     ${row.updated ? `<div><span>처리 일시</span><strong>${showTime(row.updated)}</strong></div>` : ''}
-    ${row.reason ? `<div><span>${row.type === 'coupon' ? '취소 사유' : '반려 사유'}</span><strong>${escape(row.reason)}</strong></div>` : ''}
+    ${row.reason ? `<div><span>${row.type === 'coupon' || row.status === 'canceled' ? '취소 사유' : '반려 사유'}</span><strong>${escape(row.reason)}</strong></div>` : ''}
     ${row.memo && !['gift_out', 'gift_in'].includes(row.type) ? '' : row.memo ? `<div><span>메시지</span><strong>${escape(row.memo)}</strong></div>` : ''}
   </div>`;
 }

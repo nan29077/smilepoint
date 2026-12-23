@@ -1,15 +1,15 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612232345';
-import { statementDetail } from './views/settle.js?v=r2612232345';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612232345';
-import { legalBody } from './views/legal.js?v=r2612232345';
-import { appearance, findTheme, themes } from './views/themes.js?v=r2612232345';
-import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612232345';
-import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612232345';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612232345';
-import { notificationList, shopLocked } from './views/user.js?v=r2612232345';
+import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612240030';
+import { statementDetail } from './views/settle.js?v=r2612240030';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612240030';
+import { legalBody } from './views/legal.js?v=r2612240030';
+import { appearance, findTheme, themes } from './views/themes.js?v=r2612240030';
+import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612240030';
+import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612240030';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612240030';
+import { notificationList, shopLocked } from './views/user.js?v=r2612240030';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -1029,7 +1029,7 @@ async function submitForm(form, kind) {
       case 'totp-disable': await act('disableTotp', { code: data.code }); refresh('2단계 인증을 껐습니다.'); break;
       case 'delete-account': { const done = await act('deleteAccount', { password: data.password, confirm: data.confirm }); ui = {}; go('#home'); notify(done?.left ? `탈퇴가 완료되었습니다. 남은 ${format(done.left)} P는 소멸되었습니다.` : '탈퇴가 완료되었습니다. 그동안 이용해 주셔서 감사합니다.'); break; }
       case 'purchase': { const rows = await act('order', { productId: form.dataset.id, quantity: Number(data.qty) }); go('#app/user/coupons'); notify(rows.some(row => row.status === 'pending') ? '주문이 접수되었습니다. 쿠폰함에서 발행 상태를 확인하세요.' : `쿠폰 ${rows.length}장을 발급했어요. 쿠폰함에서 확인하세요.`); break; }
-      case 'gift': await act('gift', { email: data.email, amount, message: data.message }); form.reset(); refresh(`${format(amount)} P를 선물했어요. 🎁`); break;
+      case 'gift': { const sent = await act('gift', { email: data.email, amount, message: data.message }); form.reset(); refresh(sent?.fee ? `${format(amount)} P를 선물했어요. 수수료 ${format(sent.fee)} P를 뺀 ${format(amount - sent.fee)} P가 전달됩니다. 🎁` : `${format(amount)} P를 선물했어요. 🎁`); break; }
       case 'ticket': await act('openTicket', data); refresh('문의를 등록했습니다. 답변이 등록되면 알려 드릴게요.'); break;
       case 'reply': await act('replyTicket', { id: form.dataset.id, reply: data.reply }); refresh('답변을 등록했습니다.'); break;
       case 'profile': await act('updateProfile', { name: data.name, phone: data.phone }); refresh('프로필을 저장했습니다.'); break;

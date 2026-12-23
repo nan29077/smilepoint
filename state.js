@@ -21,7 +21,9 @@ const chargeDefaults = { chargeEnabled: true, chargeMinimum: 1000, chargeMaximum
 export const defaultSupply = cost => Math.round(cost * 0.92 / 10) * 10;
 
 // ───────── 공통 유틸 ─────────
-export const kstDay = (value = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date(value));
+// 날짜 형식기는 한 번만 만들어 다시 쓴다 (거래마다 새로 만들면 목록·집계·원장 점검이 거래 수에 비례해 크게 느려진다).
+const kstFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' });
+export const kstDay = (value = new Date()) => kstFormat.format(new Date(value));
 export const hashPassword = text => {
   let h = 2166136261;
   for (const char of 'smilepoint:' + text) { h ^= char.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
@@ -1426,6 +1428,7 @@ export function deleteMemo(state, adminId, id) {
 export function resendConfirm(state, actorId, id) {
   const { item } = confirmationOf(state, actorId, id);
   if (item.status !== 'pending') fail('승인 대기 중인 요청만 다시 보낼 수 있습니다.');
+  if (partnerOf(state, item.partner)?.flow === 'call') fail('이 웹하드는 사용 요청을 보내지 않는 연동 방식입니다. 이 화면에서 직접 승인하거나 거절해 주세요.');
   const now = new Date().toISOString();
   queueWebhook(state, item.partner, 'points.confirm_requested', { confirmationId: item.id, member: item.member, points: item.points, source: item.source, transfers: item.transfers, requestedAt: item.date, resend: (item.resent ?? 0) + 1 });
   Object.assign(item, { resent: (item.resent ?? 0) + 1, resentAt: now });
@@ -1920,7 +1923,7 @@ export function setMemberFees(state, adminId, userId, input = {}) {
   const target = account(state, userId);
   if (!target || target.role !== 'user' || target.status === 'deleted') fail('회원을 찾을 수 없습니다.');
   const fees = { ...(target.fees ?? {}) };
-  const changes = [];
+  const changes = [], applied = [];
   for (const [kind, label] of Object.entries(feeKinds)) {
     if (input[kind] === undefined) continue;
     const before = typeof fees[kind] === 'number' ? fees[kind] : null;
@@ -1933,11 +1936,14 @@ export function setMemberFees(state, adminId, userId, input = {}) {
     if (before === after) continue;
     if (after === null) delete fees[kind]; else fees[kind] = after;
     changes.push(`${label} ${before === null ? '전체 설정' : percent(before)} → ${after === null ? '전체 설정' : percent(after)}`);
+    applied.push(kind);
   }
   if (!changes.length) return target;
   if (Object.keys(fees).length) target.fees = fees; else delete target.fees;
   log(state, adminId, '회원 개별 수수료', userId, `${target.name} · ${changes.join(' · ')}`);
-  notify(state, userId, `수수료 안내: ${changes.join(' · ')}`, 'app/user/withdrawal');
+  // 회원에게는 바뀐 뒤 실제로 적용되는 수수료율을 알려 준다.
+  const now = { withdraw: () => feeRateFor(state, userId), gift: () => giftFeeRateFor(state, userId) };
+  notify(state, userId, `수수료 안내: ${applied.map(kind => `${feeKinds[kind]} ${percent(now[kind]())}`).join(' · ')}가 적용됩니다.`, 'app/user/withdrawal');
   return target;
 }
 export function setMemberStatus(state, adminId, userId, status) {
@@ -1956,6 +1962,12 @@ export function updatePartner(state, adminId, partnerId, { divisor, min, active,
   if (!(divisor >= 1 && divisor <= 20)) fail('교환 비율은 1~20 사이로 입력해 주세요.');
   // 호출 방식은 교환 비율 대신 전환 수수료율(%)로 계산하므로 최소 금액이 비율의 배수일 필요가 없다.
   const nextFlow = ['push', 'pull', 'call'].includes(flow) ? flow : partner.flow;
+  // 호출 방식으로 넘겨받은 전환이 아직 끝나지 않았는데 방식을 바꾸면, 그 전환의 취소·완료를 웹하드에 알릴 길이 없어진다.
+  if (partner.flow === 'call' && nextFlow !== 'call') {
+    const open = (state.callAttempts ?? []).some(item => item.partner === partnerId && openAttempt(item));
+    const moving = state.transactions.some(row => row.type === 'exchange' && row.partner === partnerId && row.call && ['held', 'confirming'].includes(row.status));
+    if (open || moving) fail('확정 전이거나 결과를 확인 중인 전환이 있어 연동 방식을 바꿀 수 없습니다. 미확정 포인트가 모두 확정·취소된 뒤 바꿔 주세요.');
+  }
   if (nextFlow === 'call' ? !(min >= 1 && min <= 10000000) : (!(min >= divisor) || min % divisor || min > 10000000)) fail(nextFlow === 'call' ? '최소 신청 금액은 1 P 이상으로 입력해 주세요.' : '최소 금액은 교환 비율의 배수여야 합니다.');
   creditLimit = creditLimit === undefined || creditLimit === '' ? (partner.creditLimit ?? 0) : int(Number(creditLimit));
   if (!(dailyLimit >= 0 && dailyLimit <= 1e9) || !(reviewOver >= 0 && reviewOver <= 1e9) || !(creditLimit >= 0 && creditLimit <= 1e10)) fail('일일 승인 한도, 2차 승인 기준, 신용 한도는 0 이상의 정수로 입력해 주세요. (0은 제한 없음)');
@@ -2416,6 +2428,8 @@ export function snapshot(state, viewer, options = {}) {
 
 // 웹훅은 대기열에 쌓고, 실서버(server.mjs)가 비동기로 전송해 결과를 기록한다.
 export function queueWebhook(state, partnerId, event, data, { after = 0 } = {}) {
+  // 호출 방식 웹하드(포인트리 호환 규격 등)에는 웹훅을 받는 주소가 없다. 그 규격에 있는 상태 통지(매체승인·교환완료·신청취소)만 보낸다.
+  if (partnerOf(state, partnerId)?.flow === 'call' && !event.startsWith('transfer.')) return;
   state.webhooks ??= [];
   // after(밀리초)를 주면 그만큼 뒤에 처음 보낸다 (재시도 대기와 같은 방식으로 기다린다).
   state.webhooks.unshift({ id: 'W-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), partner: partnerId, event, data, ...(after > 0 ? { status: 'retry', next: Date.now() + after } : { status: 'queued' }), attempts: 0, date: new Date().toISOString() });
@@ -2791,6 +2805,38 @@ export function ledgerCheck(state) {
     }
   }
   for (const item of state.settleAdjust ?? []) if (!(item.points > 0)) bad('settle_adjust', '정산 조정 금액 이상', item.id ?? item.exchangeId);
+  // 선물 수수료: 보낸 금액보다 작아야 하고, 받은 쪽 금액과 합이 맞아야 한다 (보낸 직후에 받은 기록이 이어진다).
+  for (const row of state.transactions) {
+    if (row.type !== 'gift_out' || row.fee === undefined) continue;
+    if (!(row.fee > 0 && row.fee < row.points)) bad('gift_fee', '선물 수수료 이상', row.id, { fee: row.fee, points: row.points });
+  }
+  // 호출 방식 웹하드: 전환 시도와 원장이 짝이 맞는지, 웹하드에 보낼 통지가 빠지지 않았는지
+  const callRows = new Map();
+  for (const row of state.transactions) {
+    if (row.type !== 'exchange' || !row.call) continue;
+    const key = row.partner + ':' + row.transferId;
+    const list = callRows.get(key); if (list) list.push(row); else callRows.set(key, [row]);
+  }
+  const attemptKeys = new Set();
+  for (const attempt of state.callAttempts ?? []) {
+    const key = attempt.partner + ':' + attempt.id;
+    attemptKeys.add(key);
+    const rows = callRows.get(key) ?? [];
+    const age = Date.now() - new Date(attempt.updated ?? attempt.date);
+    if (attempt.status === 'done') {
+      if (!rows.length) { bad('call_attempt', '적립 완료로 표시된 전환 신청에 원장 기록이 없음', attempt.id); continue; }
+      if (rows.reduce((sum, row) => sum + row.source, 0) !== attempt.source || rows.reduce((sum, row) => sum + row.points, 0) !== attempt.points) bad('call_attempt', '전환 신청 금액과 원장 합계 불일치', attempt.id, { source: attempt.source, points: attempt.points });
+      const done = rows.filter(row => row.status === 'complete').length;
+      if (done && !attempt.queued?.S) bad('call_notice', '확정된 전환인데 웹하드 매체승인 통지가 없음', attempt.id);
+      if (done === rows.length && !attempt.queued?.Y) bad('call_notice', '모두 확정된 전환인데 웹하드 교환완료 통지가 없음', attempt.id);
+      if (rows.some(row => row.status === 'canceled') && rows.some(row => row.status !== 'canceled')) bad('call_attempt', '전환 1건이 일부만 취소됨 (웹하드는 전체만 되돌릴 수 있음)', attempt.id);
+    } else {
+      if (rows.length) bad('call_attempt', '적립되지 않은 전환 신청에 원장 기록이 있음', attempt.id, attempt.status);
+      if (attempt.status === 'calling' && age > 10 * 60000) bad('call_stuck', '웹하드 호출 중 상태가 10분 넘게 이어짐', attempt.id);
+      if (attempt.status === 'unknown' && age > day) bad('call_stuck', '결과를 모르는 전환 신청이 하루 넘게 남아 있음 (웹하드에 확인 필요)', attempt.id);
+    }
+  }
+  for (const key of callRows.keys()) if (!attemptKeys.has(key)) bad('call_attempt', '호출 방식 전환인데 전환 신청 기록이 없음', key);
   return problems;
 }
 // 원장 점검을 실행하고 결과를 남긴다 (화면·알림용). 결과가 바뀔 때만 운영팀에 알린다.
