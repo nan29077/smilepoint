@@ -7,7 +7,7 @@
 import { createHash, createHmac, createPrivateKey, randomBytes, scryptSync, sign as cryptoSign, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns';
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
@@ -19,7 +19,7 @@ import { findTheme } from './views/themes.js';
 import { providerConfig, pendingJobs, finishJob, staleVoucherJobs } from './provider-jobs.mjs';
 import { createPayoutProvider } from './payout.mjs';
 import { createPg } from './pg.mjs';
-import { adapterFor, adapterList, adapters, checkCommands, DECIDABLE, loadAdapters } from './webhard.mjs';
+import { adapterFor, adapterList, adapters, callable, checkCommands, DECIDABLE, loadAdapters, openValue, sealValue } from './webhard.mjs';
 import { createRemoteBackup } from './backup-remote.mjs';
 import * as S from './state.js';
 
@@ -335,7 +335,7 @@ function failed(key, windowMs = 10 * 60000) {
 setInterval(() => { const now = Date.now(); for (const [key, entry] of attempts) if (now - entry.first > 3600000) attempts.delete(key); }, 600000).unref();
 // 같은 요청이 연달아 들어오면(더블클릭·중복 제출) 한 번만 처리한다.
 const recent = new Map();
-const duplicateGuarded = new Set(['exchange', 'withdraw', 'order', 'gift', 'attend', 'setBank', 'linkPartner', 'openTicket', 'adjust', 'review', 'bulkReview', 'reverseExchange', 'createPartner', 'createProduct', 'createStaff', 'createEvent', 'addAnnouncement', 'replyTicket', 'regenerateKey', 'resetPassword', 'cancelCoupon', 'requestConfirm', 'requestConfirmAll', 'simulateTransfer', 'charge', 'partnerTransfer', 'cancelTransfer', 'approveConfirm', 'rejectConfirm', 'cancelCharge', 'approveConfirms', 'resendConfirm', 'issueStatement', 'markStatementPaid', 'cancelStatement', 'ackStatement', 'disputeStatement', 'addMemo', 'deleteMemo', 'resolvePayout', 'closeCharge']);
+const duplicateGuarded = new Set(['callLink', 'callExchange', 'cancelMyTransfer', 'resolveCallAttempt', 'exchange', 'withdraw', 'order', 'gift', 'attend', 'setBank', 'linkPartner', 'openTicket', 'adjust', 'review', 'bulkReview', 'reverseExchange', 'createPartner', 'createProduct', 'createStaff', 'createEvent', 'addAnnouncement', 'replyTicket', 'regenerateKey', 'resetPassword', 'cancelCoupon', 'requestConfirm', 'requestConfirmAll', 'simulateTransfer', 'charge', 'partnerTransfer', 'cancelTransfer', 'approveConfirm', 'rejectConfirm', 'cancelCharge', 'approveConfirms', 'resendConfirm', 'issueStatement', 'markStatementPaid', 'cancelStatement', 'ackStatement', 'disputeStatement', 'addMemo', 'deleteMemo', 'resolvePayout', 'closeCharge']);
 setInterval(() => { const now = Date.now(); for (const [key, at] of recent) if (now - at > 10000) recent.delete(key); }, 30000).unref();
 
 // ───────── 응답 도우미 ─────────
@@ -684,13 +684,16 @@ function guardedLookup(hostname, options, callback) {
     else callback(null, list[0].address, list[0].family);
   });
 }
-function postJson(target, body, headers, timeout = 5000) {
+// 바깥으로 보내는 요청 공통 함수. 기본은 https POST(JSON). 호출 방식 웹하드는 GET, 그리고 http 주소만 받는 곳에 한해 http도 쓴다(allowHttp).
+function sendOut(target, body, headers, { method = 'POST', timeout = 5000, allowHttp = false } = {}) {
   return new Promise((resolve, reject) => {
     const url = new URL(target);
-    if (url.protocol !== 'https:') return reject(Object.assign(new Error('https only'), { code: 'HTTPS_ONLY' }));
+    const plain = url.protocol === 'http:';
+    if (url.protocol !== 'https:' && !(plain && allowHttp)) return reject(Object.assign(new Error('https only'), { code: 'HTTPS_ONLY' }));
     const hostname = url.hostname.replace(/^\[|\]$/g, '');
     if (S.isPrivateHost(hostname) || (isIP(hostname) && S.isPrivateIp(hostname))) return reject(Object.assign(new Error('blocked'), { code: 'BLOCKED_PRIVATE_ADDRESS' }));
-    const req = httpsRequest(url, { method: 'POST', lookup: guardedLookup, timeout, headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'User-Agent': 'SmilePoint-Webhook/1', ...headers } }, res => {
+    const get = method === 'GET';
+    const req = (plain ? httpRequest : httpsRequest)(url, { method, lookup: guardedLookup, timeout, headers: { ...(get ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }), 'User-Agent': 'SmilePoint-Webhook/1', ...headers } }, res => {
       // 응답 본문은 앞 8KB만 읽는다 (사용 요청에 대한 즉시 승인·거절 응답 해석용).
       let size = 0; const chunks = [];
       res.on('data', chunk => { if (size < 8192) { chunks.push(chunk); size += chunk.length; } });
@@ -699,9 +702,10 @@ function postJson(target, body, headers, timeout = 5000) {
     });
     req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'TIMEOUT' })));
     req.on('error', reject);
-    req.end(body);
+    req.end(get ? undefined : body);
   });
 }
+const postJson = (target, body, headers, timeout = 5000) => sendOut(target, body, headers, { timeout });
 
 // 웹훅 응답(또는 업체 규격 통지)으로 받은 승인·거절을 반영한다. 실패해도 웹훅 전송 결과에는 영향을 주지 않고 연동 기록에 남긴다.
 function applyDecision(partner, hook, decision) {
@@ -720,6 +724,98 @@ function applyDecision(partner, hook, decision) {
     if (error.status !== 409) { console.error('[웹훅] 즉시 응답 반영 실패:', hook.event, id, error.message); S.apiLog(db, { partner: partner.id, method: 'REPLY', path: `${hook.event} → ${decision.type} (${id})`, status: error.status ?? 500, ms: 0, source: 'webhook' }); }
   }
 }
+// ───────── 호출 방식 웹하드 (포인트리 호환 규격 등) ─────────
+// 포인트 조회·교환신청은 회원이 기다리는 요청 안에서 바로 호출하고 결과를 돌려준다 (상태 통지는 위 웹훅 대기열로 보낸다).
+// 비밀번호는 이 함수의 인자로만 다루고 저장·기록하지 않는다. 호출 기록에는 주소의 경로만 남긴다 (쿼리 문자열 제외).
+const CALL_TIMEOUT = Math.min(30000, Math.max(3000, Number(env.WEBHARD_CALL_TIMEOUT_MS) || 10000));
+// 응답을 받지 못한 교환신청은 이 시간 뒤에 웹하드로 취소를 보낸다 (늦게 도착한 교환신청과 엇갈리지 않게 기다린다).
+const CALL_CANCEL_DELAY = /^\d+$/.test(String(env.WEBHARD_CALL_CANCEL_DELAY_MS ?? '')) ? Math.min(600000, Number(env.WEBHARD_CALL_CANCEL_DELAY_MS)) : 60000;
+const callLive = partnerId => { const partner = db.partners.find(item => item.id === String(partnerId ?? '')); return !!(partner?.flow === 'call' && partner.callUrl && callable(adapterFor(partner))); };
+async function callWebhard(partner, kind, args) {
+  const adapter = adapterFor(partner);
+  const started = Date.now();
+  let path = '', outcome;
+  try {
+    const target = adapter.request(kind, { partner, seal: value => sealValue(partner, value), ...args });
+    path = new URL(target.url).pathname;
+    const reply = await sendOut(target.url, '', target.headers ?? {}, { method: target.method ?? 'GET', timeout: CALL_TIMEOUT, allowHttp: true });
+    const parsed = adapter.parse({ status: reply.code, text: reply.text }) ?? {};
+    outcome = parsed.code ? { ...parsed, status: reply.code } : { unknown: true, error: `응답을 읽지 못함 (HTTP ${reply.code})`, status: reply.code };
+  } catch (error) { outcome = { unknown: true, error: String(error.code ?? error.name ?? 'ERROR'), status: 0 }; }
+  S.apiLog(db, { partner: partner.id, method: 'GET', path: `${path} (${adapter.kinds?.[kind] ?? kind}${outcome.code ? ' → ' + outcome.code : ''})`, status: outcome.status, ms: Date.now() - started, source: 'call' });
+  return outcome;
+}
+// 외부 응답을 기다린 뒤의 변경은 그 자리에서 되돌릴 수 있게 감싼다 (기다리는 동안 다른 요청이 저장한 내용은 그대로 둔다).
+function applyAfterCall(run) {
+  const backup = JSON.stringify(db);
+  try { return { result: run() }; }
+  catch (error) { db = JSON.parse(backup); if (!(error instanceof S.AppError)) console.error(error); return { status: error.status ?? 500, error: error instanceof S.AppError ? error.message : '서버 오류가 발생했습니다.' }; }
+}
+// 회원 요청(계정 연결·잔액 조회·전환 신청)의 뒷부분: 웹하드를 호출하고 결과를 반영한다.
+async function runCall(op, userId, payload, started) {
+  const partner = db.partners.find(item => item.id === String(payload.partnerId ?? ''));
+  const adapter = adapterFor(partner);
+  const password = String(payload.password ?? '');
+  const wrong = code => { if (code === '01' || code === '02') failed('callpw:' + userId); };
+  const silent = `${partner.name} 서버에서 응답을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.`;
+  const said = code => adapter.message?.(code) ?? `웹하드에서 요청을 처리하지 못했습니다 (결과 코드 ${code}).`;
+  if (op === 'callLink' || op === 'callBalance') {
+    const loginId = op === 'callLink' ? started.loginId : S.account(db, userId)?.links?.[partner.id]?.loginId;
+    const out = await callWebhard(partner, 'balance', { loginId, password });
+    if (out.unknown) return { status: 502, error: silent };
+    if (out.code !== '00') { wrong(out.code); return { status: 400, error: said(out.code) }; }
+    const balance = Number.isSafeInteger(out.point) ? out.point : null;
+    return applyAfterCall(() => op === 'callLink' ? S.callLinkFinish(db, userId, partner.id, loginId, balance) : S.callBalanceSave(db, userId, partner.id, balance));
+  }
+  // 전환 신청: 호출 전에 저장해 둔 '전환 시도'(started.exCode)에 결과를 반영한다.
+  const attempt = (db.callAttempts ?? []).find(item => item.id === started.exCode);
+  const out = await callWebhard(partner, 'exchange', { loginId: attempt.member, password, amount: attempt.source, exCode: attempt.id });
+  const done = applyAfterCall(() => S.callExchangeFinish(db, attempt.id, out.unknown ? { result: 'unknown', error: out.error } : out.code === '00' ? { result: 'ok', balance: out.point } : { result: 'refused', code: out.code, message: said(out.code) }));
+  if (done.error) return done;
+  const status = done.result.attempt.status;
+  if (status === 'refused') { wrong(out.code); return { status: 400, error: said(out.code) }; }
+  if (status === 'unknown') {
+    const hook = (db.webhooks ?? []).find(item => item.event === 'transfer.canceled' && item.data?.transferId === attempt.id && item.status === 'retry');
+    if (hook) hook.next = Date.now() + CALL_CANCEL_DELAY;
+    setTimeout(deliverWebhooks, CALL_CANCEL_DELAY + 200).unref();
+  }
+  if (status === 'unknown') return { result: { pending: true, exCode: attempt.id, message: `${partner.name}에서 응답을 받지 못해 결과를 확인하고 있어요. 포인트가 차감됐다면 되돌린 뒤 알려 드릴게요.` } };
+  return { result: done.result.row };
+}
+// '호출 중'에 머문 전환 시도(서버 재시작 등)는 30초마다 확인해 결과 불명으로 넘기고 웹하드에 취소를 보낸다.
+setInterval(() => { try { if (S.sweepCallAttempts(db)) persist(); } catch (error) { console.error('[호출 방식] 전환 시도 정리 오류:', error); } }, 30000).unref();
+
+// 디코딩 주소: 호출 방식 웹하드가 우리에게서 받은 암호화 값(user_id · user_pass · ex_code)을 풀 때 부른다.
+//   GET /api/v1/dec?data=<값>            → 본문에 풀린 값 (text/plain)
+//   GET /api/v1/dec?dlm=|&data=<값>|<값>  → 구분자로 이어 붙인 값
+// 포인트리의 /bender/dec_data.php 와 쓰는 법이 같아 같은 경로도 받는다. 비밀번호를 평문으로 돌려주는 주소이므로
+// 운영 모드에서는 그 웹하드의 허용 IP로 등록된 서버에서 온 요청에만 답한다 (허용 IP가 없으면 답하지 않는다).
+function handleDecode(request, response, url) {
+  const started = Date.now();
+  const who = ip(request);
+  const text = (status, body = '') => { response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders }); response.end(body); };
+  if (request.method !== 'GET') return text(405);
+  if (limited('dec:' + who, 30)) return text(429);
+  const dlm = url.searchParams.get('dlm') ?? '';
+  const data = url.searchParams.get('data') ?? '';
+  const parts = dlm ? data.split(dlm) : [data];
+  if (!data || data.length > 4000 || dlm.length > 8 || parts.length > 10) { failed('dec:' + who); return text(400); }
+  let owner = null;
+  const values = [];
+  for (const part of parts) {
+    const opened = openValue(part, id => db.partners.find(item => item.id === id && item.flow === 'call'));
+    if (!opened || (owner && opened.partner.id !== owner.id)) { failed('dec:' + who); return text(400); }
+    owner = opened.partner;
+    values.push(opened.value);
+  }
+  const enforceIp = env.ENFORCE_PARTNER_IP === 'on' || (!demo && env.ENFORCE_PARTNER_IP !== 'off');
+  const allowed = !enforceIp || (!!owner.ip && S.ipAllowed(owner, who));
+  S.apiLog(db, { partner: owner.id, method: 'GET', path: `${url.pathname} (디코딩 ${values.length}건)`, status: allowed ? 200 : 403, ms: Date.now() - started, source: 'partner-api', ip: who });
+  persist();
+  if (!allowed) { failed('dec:' + who); return text(403); }
+  return text(200, values.join(dlm));
+}
+
 // 웹훅 재시도: 실패하면 30초 · 2분 · 10분 · 30분 뒤에 다시 보내 모두 5번까지 시도한다 (웹하드 서버의 배포·재시작 시간을 넘길 수 있게).
 // 그래도 못 보낸 이벤트는 '전송 실패'로 남고, 웹하드는 조회 API(확정 요청·연결 인증번호·정산서)로 같은 내용을 가져갈 수 있다.
 const WEBHOOK_RETRY_MS = [30000, 120000, 600000, 1800000];
@@ -747,19 +843,28 @@ async function deliverWebhooks() {
       const secret = partner.webhookSecret || partner.apiKey;
       const standardHeaders = { 'X-SmilePoint-Event': hook.event, 'X-SmilePoint-Timestamp': timestamp, 'X-SmilePoint-Signature': 'sha256=' + createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex') };
       let target = null;
-      try { target = adapter.outbound({ partner, hook, body, standardHeaders, secret }); }
+      try { target = adapter.outbound({ partner, hook, body, standardHeaders, secret, seal: value => sealValue(partner, value) }); }
       catch (error) { console.error(`[웹훅] 어댑터(${adapter.id}) 요청 생성 오류:`, error.message); Object.assign(hook, { status: 'failed', error: 'ADAPTER_ERROR', attempts: (hook.attempts ?? 0) + 1 }); continue; }
-      if (!target?.url) { Object.assign(hook, { status: 'skipped', error: partner.webhook ? '이 연동 규격에서 보내지 않는 이벤트' : '웹훅 주소 없음' }); continue; }
+      if (!target?.url) {
+        const noUrl = callable(adapter) ? !partner.callUrl : !partner.webhook;
+        Object.assign(hook, { status: 'skipped', error: noUrl ? (callable(adapter) ? '웹하드 호출 주소 없음' : '웹훅 주소 없음') : '이 연동 규격에서 보내지 않는 이벤트' });
+        // 호출 방식의 상태 통지를 보낼 주소가 없으면 운영팀이 알 수 있게 한다.
+        if (hook.event.startsWith('transfer.')) { try { S.callNoticeDone(db, hook, { ok: false, final: true }); } catch (error) { console.error('[웹훅] 통지 결과 기록 오류:', error.message); } }
+        continue;
+      }
       const started = Date.now();
       const result = { attempts: (hook.attempts ?? 0) + 1 };
+      const method = target.method ?? 'POST';
       let decision = null;
+      let read = {};
       try {
-        const reply = await postJson(target.url, String(target.body ?? ''), target.headers ?? {});
+        // 호출 방식 웹하드의 GET 호출만, 등록한 호출 주소가 http일 때 http로 보낸다.
+        const reply = await sendOut(target.url, String(target.body ?? ''), target.headers ?? {}, { method, allowHttp: method === 'GET' && callable(adapter) });
         result.code = reply.code;
-        let read;
         try { read = adapter.reply({ partner, hook, status: reply.code, text: reply.text }) ?? {}; }
         catch (error) { console.error(`[웹훅] 어댑터(${adapter.id}) 응답 해석 오류:`, error.message); read = { delivered: reply.code >= 200 && reply.code < 300 }; }
-        result.status = read.delivered ? 'delivered' : result.attempts > WEBHOOK_RETRY_MS.length ? 'failed' : 'retry';
+        result.status = read.delivered ? 'delivered' : read.final || result.attempts > WEBHOOK_RETRY_MS.length ? 'failed' : 'retry';
+        if (!read.delivered && read.code) result.error = '결과 코드 ' + read.code; // HTTP는 200인데 웹하드가 거절한 경우
         if (read.delivered && read.decision && DECIDABLE[hook.event]) decision = read.decision;
       } catch (error) {
         result.status = error.code === 'BLOCKED_PRIVATE_ADDRESS' || result.attempts > WEBHOOK_RETRY_MS.length ? 'failed' : 'retry';
@@ -771,7 +876,12 @@ async function deliverWebhooks() {
       if (current) Object.assign(current, result);
       let path = '';
       try { path = new URL(target.url).pathname; } catch {}
-      S.apiLog(db, { partner: partner.id, method: 'POST', path: `${path} (${hook.event})`, status: result.code ?? 0, ms: result.ms, source: 'webhook' });
+      S.apiLog(db, { partner: partner.id, method, path: `${path} (${hook.event})`, status: result.code ?? 0, ms: result.ms, source: 'webhook' });
+      // 호출 방식의 상태 통지(매체승인·교환완료·신청취소) 결과를 전환 기록에 남기고, 끝내 실패하면 운영팀에 알린다.
+      if (hook.event.startsWith('transfer.') && current && result.status !== 'retry') {
+        try { S.callNoticeDone(db, current, { ok: result.status === 'delivered', final: result.status === 'failed', code: read.code }); }
+        catch (error) { console.error('[웹훅] 통지 결과 기록 오류:', error.message); }
+      }
       // 웹하드가 사용 요청에 바로 승인·거절로 답한 경우: 승인 API를 호출한 것과 똑같이 반영한다 (고액·한도 초과는 2차 승인으로 넘어감).
       if (decision && current) applyDecision(partner, hook, decision);
     }
@@ -1184,6 +1294,7 @@ const sessionOps = { changePassword: 1, resetPassword: 1, setStaffStatus: 1, set
 // 로그인한 상태에서 비밀번호·인증 코드를 다시 확인하는 기능: 계정별로 10분에 10번까지만 틀릴 수 있다 (훔친 세션으로 비밀번호·OTP를 맞혀 보는 시도 차단).
 const secretOps = { changePassword: 1, deleteAccount: 1, enableTotp: 1, disableTotp: 1 };
 const codeOps = ['confirmLink', 'confirmBank', 'socialComplete', 'verifyEmail', 'resetWithToken'];
+const callOps = new Set(['callLink', 'callBalance', 'callExchange']); // 호출 방식 웹하드: 요청 안에서 웹하드를 부르는 기능
 async function handleApi(request, response, url) {
   const route = /^\/api\/connectors\/(voucher|alimtalk)\/(jobs|result)$/.exec(url.pathname);
   if (route) {
@@ -1241,6 +1352,17 @@ async function handleApi(request, response, url) {
     }
     if (op === 'updateSettings' && payload.payoutMode === 'api' && !payout) return json(response, 400, { error: '지급대행 API 키(PAYOUT_API_URL, PAYOUT_API_KEY)가 설정되지 않아 자동 이체를 켤 수 없습니다.' });
     if (op === 'updatePartner' && payload.adapter !== undefined && !adapters[String(payload.adapter)]) return json(response, 400, { error: '서버에 없는 연동 규격입니다. adapters 폴더의 어댑터 파일을 확인해 주세요.' });
+    // 연동 방식 '웹하드 호출'은 호출 방식 규격(포인트리 호환 등)과 짝이어야 한다.
+    if (op === 'updatePartner' && viewer?.role === 'admin') {
+      const current = db.partners.find(item => item.id === String(payload.partnerId ?? ''));
+      if (current) {
+        const nextFlow = ['push', 'pull', 'call'].includes(payload.flow) ? payload.flow : current.flow;
+        const nextCallable = callable(adapters[String(payload.adapter ?? current.adapter ?? 'standard')] ?? adapters.standard);
+        if ((nextFlow === 'call') !== nextCallable) return json(response, 400, { error: nextFlow === 'call' ? "연동 방식 '웹하드 호출'은 호출 방식 연동 규격(예: 포인트리 호환 규격)과 함께 골라야 합니다." : "이 연동 규격은 연동 방식 '웹하드 호출'에서만 쓸 수 있습니다. 연동 방식을 함께 바꿔 주세요." });
+      }
+    }
+    // 웹하드 비밀번호 확인에 여러 번 실패하면 잠시 막는다 (우리 서버를 거친 비밀번호 대입 방지).
+    if (viewer && callOps.has(op) && limited('callpw:' + viewer.id, 5)) return json(response, 429, { error: '웹하드 아이디·비밀번호 확인에 여러 번 실패했습니다. 10분 뒤 다시 시도해 주세요.' });
     // 이체 재시도 전에 지급대행사에 실제 송금 여부를 먼저 조회한다 (응답 없음 → 실제로는 송금된 경우 이중 송금 방지).
     let payoutCheck;
     if (op === 'retryPayout' && viewer?.role === 'admin' && payout?.live) {
@@ -1255,7 +1377,7 @@ async function handleApi(request, response, url) {
     db.session = null;
     backup = JSON.stringify(db); // 처리 중 오류가 나면 이 시점으로 되돌린다 (백업~저장 사이에 await가 없어 다른 요청과 섞이지 않음)
     let result;
-    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, backupRun, coupon: couponLive, couponSkus: S.supplierSkus(db, connectors.skus), emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg }); }
+    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, backupRun, coupon: couponLive, couponSkus: S.supplierSkus(db, connectors.skus), emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg, callLive }); }
     catch (error) {
       if (op === 'login') for (const key of loginKeys) failed(key, key.startsWith('login-email') ? 15 * 60000 : 10 * 60000);
       if (codeOps.includes(op)) failed(`code:${who}`);
@@ -1288,6 +1410,17 @@ async function handleApi(request, response, url) {
     if (op === 'resetDemo') { sessions = viewer ? Object.fromEntries(Object.entries(sessions).filter(([, s]) => s.accountId === viewer.id)) : {}; persistSessions(); }
     persist(); // 외부 전송(메일 등)을 기다리기 전에 먼저 저장한다
     backup = ''; // 저장을 마쳤으므로 이후 오류가 나도 되돌리지 않는다 (기다리는 동안 다른 요청이 저장한 변경 보호)
+    if (callOps.has(op) && viewer && result?.calling) {
+      // 호출 방식 웹하드: 웹하드 응답을 기다렸다가 결과(연결·잔액·적립 또는 거절 사유)를 회원에게 바로 알린다.
+      const out = await runCall(op, viewer.id, payload, result);
+      persist();
+      if (db.webhooks?.some(item => item.status === 'queued')) setImmediate(deliverWebhooks);
+      if (out.error) {
+        if (dupKey) recent.delete(dupKey);
+        return json(response, out.status ?? 400, { error: out.error, state: view(next) }, headers);
+      }
+      result = out.result;
+    }
     if (op === 'setBank' && viewer) {
       // 1원 송금 결과를 기다렸다가 회원에게 바로 알린다. 업체가 거절하면 인증 요청을 닫는다.
       const request = S.account(db, viewer.id)?.bankRequest;
@@ -1432,6 +1565,7 @@ const server = createServer(async (request, response) => {
   let url, path;
   try { url = new URL(request.url, 'http://localhost'); path = decodeURIComponent(url.pathname); } catch { response.writeHead(400).end(); return; }
   try {
+    if (url.pathname === '/api/v1/dec' || url.pathname === '/bender/dec_data.php') return handleDecode(request, response, url);
     if (url.pathname.startsWith('/api/v1/')) return await handlePartnerApi(request, response, url);
     if (url.pathname === '/api/payout/webhook') return await handlePayoutWebhook(request, response);
     if (url.pathname.startsWith('/api/')) return await handleApi(request, response, url);
@@ -1457,6 +1591,13 @@ server.listen(port, host, () => {
   if (!demo && couponLive && !Object.keys(S.supplierSkus(db, connectors.skus)).length) console.warn('[연동 점검] 쿠폰 공급사: 공급사 상품 코드가 연결된 상품이 없습니다. 최고 관리자 > 상품 관리에서 상품마다 공급사 상품 코드를 넣어 주세요.');
   if (customAdapters.length) console.log(`  웹하드 연동 어댑터: 표준 + ${customAdapters.join(', ')}`);
   for (const partner of db.partners) if (partner.adapter && !adapters[partner.adapter]) console.warn(`[연동 점검] ${partner.name}: 연동 규격 '${partner.adapter}' 어댑터 파일이 없어 표준 규격으로 동작합니다.`);
+  for (const partner of db.partners) {
+    if (partner.flow !== 'call' || demo) continue;
+    if (!callable(adapterFor(partner))) configWarnings.push(`${partner.name}: 연동 방식이 '웹하드 호출'인데 연동 규격이 호출 방식이 아닙니다. 제휴사 정책 수정에서 연동 규격을 다시 골라 주세요.`);
+    else if (!partner.callUrl) configWarnings.push(`${partner.name}: 웹하드 호출 주소가 없어 계정 연결·전환 신청을 할 수 없습니다.`);
+    else if (partner.callUrl.startsWith('http://')) configWarnings.push(`${partner.name}: 웹하드 호출 주소가 http입니다. 전환 금액과 호출 내용이 암호화되지 않은 채 전달됩니다. 웹하드에 https 주소를 요청해 주세요.`);
+    if (!partner.ip && env.ENFORCE_PARTNER_IP !== 'off') configWarnings.push(`${partner.name}: 허용 IP가 없어 디코딩 주소(/api/v1/dec)가 응답하지 않습니다. 웹하드 서버 IP를 등록해 주세요.`);
+  }
   console.log(`  백업: 서버 안 ${backupKeep}일 보관${remoteBackup ? ` · 외부 ${remoteBackup.name}${remoteBackup.encrypted ? ' (암호화)' : ' (암호화 안 함)'}` : ' · 외부 백업 미설정'}`);
   if (remoteBackup && !remoteBackup.encrypted) configWarnings.push('외부 백업: BACKUP_ENCRYPTION_KEY가 없어 개인정보가 든 백업을 암호화하지 않고 올립니다. 키를 넣어 주세요.');
   if (!demo && !remoteBackup) configWarnings.push('외부 백업이 설정되지 않았습니다. 서버 디스크가 고장 나면 백업도 함께 잃습니다. BACKUP_S3_* 설정을 넣어 주세요 (.env.example 참고).');

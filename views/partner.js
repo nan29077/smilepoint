@@ -1,8 +1,8 @@
 import { escape, format, icon } from '../catalog.js';
 import { account, feePercent, kstDay, linkRequests, monthly, series, settleCycles, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=themes-261223c';
-import { statementsPage } from './settle.js?v=themes-261223c';
-import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=themes-261223c';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612232345';
+import { statementsPage } from './settle.js?v=r2612232345';
+import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612232345';
 
 export const partnerMenu = [
   ['업무', [['overview', 'home', '자사 개요'], ['confirms', 'check', '포인트 확정 요청'], ['requests', 'exchange', '회원 연결·교환'], ['activity', 'file', '거래 내역'], ['members', 'users', '회원 현황']]],
@@ -104,7 +104,31 @@ export function settlementTable(state, partners, days, { canConfirm = false } = 
         ${canConfirm ? `<td>${cell.date === kstDay() ? '<small class="muted">집계 중</small>' : action(cell.theirs ? '다시 확인' : '확인', 'settle', `data-id="${cell.date}" data-count="${cell.ours.count}" data-amount="${cell.ours.amount}"`, 'text-btn')}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : blank('대사할 거래가 없습니다.')}</section>`;
 }
 
+// 호출 방식(포인트리 호환 규격 등) 웹하드의 연동 화면: 우리 서버가 웹하드의 호출 주소를 부르므로, API 키·웹훅 대신 호출 규격과 기록을 보여 준다.
+function callIntegration(state, partner) {
+  const live = state.server?.mode === 'server';
+  const base = live ? (globalThis.location?.origin ?? '') : 'https://api.smilepoint.kr';
+  const logs = (state.apiLogs ?? []).filter(item => item.partner === partner.id).slice(0, 20);
+  const hooks = (state.webhooks ?? []).filter(item => item.partner === partner.id && item.event.startsWith('transfer.')).slice(0, 10);
+  const label = { 'transfer.approved': '매체승인 (S)', 'transfer.completed': '교환완료 (Y)', 'transfer.canceled': '신청취소 (C)' };
+  const hookPill = h => pill({ delivered: '전달 완료', failed: '전달 실패', retry: '재시도 대기', queued: live ? '전송 대기' : '데모: 전송 안 함', skipped: '보내지 않음' }[h.status] ?? h.status, { delivered: 'complete', failed: 'rejected', retry: 'pending', queued: 'pending' }[h.status] ?? 'canceled');
+  const calls = [['포인트 조회', 'user_id, user_pass', 'user_op=C · user_mode=U', '보유 포인트 응답'], ['교환신청', 'user_id, user_pass, user_point, ex_code', 'ex_status=N · user_op=M · user_mode=U', 'user_point만큼 차감'],
+    ['매체승인', 'ex_code', 'ex_status=S · user_op=D · user_mode=A', '상태 기록'], ['신청취소', 'ex_code', 'ex_status=C · user_op=P · user_mode=A', '차감한 포인트 복원'], ['교환완료', 'ex_code', 'ex_status=Y · user_op=D · user_mode=A', '상태 기록']];
+  return `<div class="notice-bar ok">${icon('link', 18)}<span><b>포인트리 호환 규격</b> 스마일 포인트 서버가 귀사의 호출 주소를 직접 부르는 방식입니다. 귀사에서 스마일 포인트 API를 호출하거나 웹훅을 받을 필요가 없습니다.</span></div>
+    <div class="dash-grid two-one">
+    <section class="panel"><div class="panel-head"><h2>연동 설정</h2>${pill(partner.callUrl ? '호출 주소 등록됨' : '호출 주소 미등록', partner.callUrl ? 'complete' : 'rejected')}</div>
+      <dl class="mini-dl"><div><dt>호출 주소</dt><dd>${partner.callUrl ? `<code>${escape(partner.callUrl)}</code>` : '운영팀에 전달해 주세요'}</dd></div><div><dt>디코딩 주소</dt><dd><code>${escape(base)}/api/v1/dec</code></dd></div><div><dt>허용 IP (귀사 서버)</dt><dd>${partner.ip ? escape(partner.ip) : '미등록 — 디코딩 주소가 응답하지 않습니다'}</dd></div><div><dt>전환 수수료</dt><dd>${feePercent(partner)}%</dd></div><div><dt>포인트 확정</dt><dd>${partner.autoApprove ? '자동 승인' : '이 대시보드에서 승인'}</dd></div></dl>
+      <p class="muted small">호출 주소·허용 IP·수수료는 스마일 포인트 운영팀이 등록합니다. 변경이 필요하면 운영팀에 알려 주세요.</p></section>
+    <section class="panel"><h2>귀사에서 준비할 것</h2><ul class="guide-list"><li>스마일 포인트 서버 IP를 호출 주소의 <b>접근 허용 IP</b>에 추가 (IP는 운영팀이 안내)</li><li><code>user_id</code> · <code>user_pass</code> · <code>ex_code</code>는 암호화되어 전달됩니다. 위 <b>디코딩 주소</b>에 <code>data</code>(여러 값이면 <code>dlm</code> 구분자와 함께)로 보내 풀어 쓰세요. 값은 10분 동안만 풀립니다.</li><li>모든 호출에 XML로 응답: <code>&lt;information&gt;&lt;result&gt;00&lt;/result&gt;&lt;point&gt;잔여 포인트&lt;/point&gt;&lt;/information&gt;</code></li><li>같은 <code>ex_code</code>의 교환신청이 다시 오면 한 번만 차감</li></ul></section>
+    </div>
+    <section class="panel"><h2>호출 종류</h2><div class="table-scroll"><table><thead><tr><th>구분</th><th>보내는 값</th><th>고정 값</th><th>귀사 처리</th></tr></thead><tbody>${calls.map(([name, values, fixed, todo]) => `<tr><td><strong>${name}</strong></td><td><code>${values}</code></td><td><code>${fixed}</code></td><td>${todo}</td></tr>`).join('')}</tbody></table></div></section>
+    <div class="dash-grid two-one">
+      ${panel('최근 호출 기록', logs.length ? `<div class="table-scroll"><table><thead><tr><th>시각</th><th>구분</th><th>호출</th><th>HTTP</th><th class="numeric">응답 시간</th></tr></thead><tbody>${logs.map(item => `<tr><td>${showTime(item.date)}</td><td>${item.source === 'partner-api' ? '귀사 → 스마일' : '스마일 → 귀사'}</td><td><code>${escape(item.path)}</code></td><td>${item.status || '응답 없음'}</td><td class="numeric">${item.ms} ms</td></tr>`).join('')}</tbody></table></div>` : blank('호출 기록이 없습니다.', 'send'))}
+      ${panel('최근 상태 통지', hooks.length ? `<ul class="link-list">${hooks.map(h => `<li><div><strong>${label[h.event] ?? escape(h.event)}</strong><small>교환 고유키 ${escape(h.data?.transferId ?? '')} · ${showTime(h.date)}${h.error ? ' · ' + escape(h.error) : ''}</small></div>${hookPill(h)}</li>`).join('')}</ul>` : blank('보낸 통지가 없습니다.', 'send'))}
+    </div>`;
+}
 function integration(state, me, partner, ui) {
+  if (partner.flow === 'call') return callIntegration(state, partner);
   // 운영 모드에서 2단계 인증을 켜기 전에는 서버가 키를 보내지 않는다 (keyLocked).
   const locked = !!partner.keyLocked;
   if (locked) ui = { ...ui, reveal: '' };
@@ -223,11 +247,11 @@ function confirmsPage(state, me, partner, ui) {
   const demo = state.server?.demo !== false;
   return `<div class="summary-strip"><div><span>승인 대기</span><strong class="${pending.length ? 'minus' : ''}">${pending.length}건 · ${format(pending.reduce((s, r) => s + r.points, 0))} P</strong></div><div><span>회원 미확정 보유</span><strong>${format(sum('held'))} P</strong></div><div><span>확정 완료(정산 대상)</span><strong>${format(sum('complete'))} P</strong></div><div><span>승인 방식</span><strong>${demo ? (partner.demoAutoApprove ? '자동 승인(데모)' : '담당자 승인') : 'API 승인'}</strong></div></div>
     ${panel('사용 승인 대기', confirmationTable(state, pending, { actions: true }), pending.length > 1 ? action(`${pending.length}건 모두 승인`, 'confirm-approve-all', `data-ids="${pending.map(c => c.id).join(',')}"`, 'btn outline sm', 'check') : pill(pending.length + '건', pending.length ? 'pending' : 'complete'))}
-    <p class="muted small">보통은 자사 서버가 웹훅 <code>points.confirm_requested</code>를 받아 <code>POST /api/v1/confirmations/{id}/approve</code>로 자동 승인합니다. 이 화면은 수동 확인·장애 대응용입니다.</p>
+    <p class="muted small">${partner.flow === 'call' ? (partner.autoApprove ? '회원이 확정을 누르면 <b>자동으로 승인</b>되고, 고액·한도 초과 건만 운영팀 2차 승인을 거칩니다. 승인 결과는 귀사 호출 주소로 매체승인·교환완료 통지가 갑니다.' : '회원이 확정을 누르면 이 화면에서 승인해 주세요. 승인하면 귀사 호출 주소로 매체승인·교환완료 통지가 갑니다.') : '보통은 자사 서버가 웹훅 <code>points.confirm_requested</code>를 받아 <code>POST /api/v1/confirmations/{id}/approve</code>로 자동 승인합니다. 이 화면은 수동 확인·장애 대응용입니다.'}</p>
     <section class="panel" data-csv><div class="panel-head"><h2>확정 처리 내역</h2>${action('CSV', 'csv', 'data-name="확정처리내역"', 'btn outline sm', 'download')}</div>${confirmationTable(state, list.filter(item => item.status !== 'pending'))}</section>
     <div class="dash-grid two-one">
       ${panel('스마일 포인트로 보낸 전환', table(state, rows.slice(0, 30), me, { showUser: true, showUpdate: true, empty: '보낸 전환이 없습니다.' }))}
-      <details class="panel create-box" ${ui.transferOpen ? 'open' : ''}><summary>${icon('plus', 18)} 전환 직접 등록</summary><form class="stack" data-form="partner-transfer">
+      <details class="panel create-box" ${partner.flow === 'call' ? 'hidden' : ''} ${ui.transferOpen ? 'open' : ''}><summary>${icon('plus', 18)} 전환 직접 등록</summary><form class="stack" data-form="partner-transfer">
         <p class="muted small">API 대신 화면에서 전환을 등록합니다. 회원 포인트를 자사에서 먼저 차감한 뒤 등록하세요.</p>
         <label for="pt-member">회원 웹하드 아이디</label><input id="pt-member" name="member" required maxlength="20" placeholder="스마일 포인트에 연결된 아이디">
         <label for="pt-id">자사 거래번호</label><input id="pt-id" name="transferId" required maxlength="64" pattern="[A-Za-z0-9_.:\\-]{1,64}" placeholder="예: GF-20261120-0001">

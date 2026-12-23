@@ -40,6 +40,9 @@ const world = {
   mails: [], hooks: [], payoutCalls: [], payoutMode: 'accept', payouts: new Map(), bankCalls: [], bankMode: 'ok',
   s3: [], s3Mode: 'ok',
   toss: new Map(), tossCalls: [], oauthProfiles: new Map(), oauthCalls: [], unlinks: [], hookMode: new Map(), secrets: new Map(), down: new Set(),
+  // 포인트리 호환 규격 웹하드의 장부: 판매자 계정·포인트, 교환 고유키별 상태
+  pointree: { ip: '203.0.113.77', decodePath: '/api/v1/dec', mode: 'ok', cancelMode: 'ok', calls: [], decodes: [], exchanges: new Map(),
+    accounts: { seller01: { pass: 'Wh!pass^^|1', point: 100000 }, buyer02: { pass: 'buyerpw', point: 5000, seller: false } } },
 };
 const secrets = { toss: 'test_sk_sim', payoutKey: 'payout-key-sim', payoutSecret: 'payout-sign-sim', payoutHook: 'payout-webhook-sim', mail: 'mail-token-sim', bank: 'bank-token-sim',
   voucher: 'voucher-connector-token-0123456789abcdef', alimtalk: 'alimtalk-connector-token-0123456789abcd' };
@@ -155,6 +158,57 @@ const worldServer = createServer(async (request, response) => {
     }
     return send(404, {});
   }
+  // 포인트리 호환 규격 웹하드 (pointdisk.sim.test/point.php): 우리 서버가 GET으로 부르고, 암호화된 값은 우리 디코딩 주소로 풀어 쓴다
+  if (path === '/hook/pointdisk.sim.test/point.php') {
+    const wh = world.pointree;
+    const q = url.searchParams;
+    const call = { query: Object.fromEntries(q), method: request.method, at: Date.now() };
+    wh.calls.push(call);
+    const xml = (result, point = 0) => { call.result = result; response.writeHead(200, { 'Content-Type': 'text/xml; charset=euc-kr' }); response.end(`<?xml version="1.0" encoding="euc-kr"?>\n<information>\n<result>${result}</result>\n<point>${point}</point>\n</information>`); };
+    if (wh.mode === 'down') return send(503, { error: 'maintenance' });
+    // 웹하드 서버가 하는 일: 받은 값을 스마일 포인트 디코딩 주소로 보내 풀어 쓴다 (자기 서버 IP에서 호출)
+    // 매뉴얼의 권장대로 값마다 따로 푼다 (비밀번호에 구분자와 같은 특수문자가 있어도 깨지지 않게)
+    const decode = async tokens => {
+      const out = [];
+      for (const token of tokens) {
+        const res = await fetch(`${base}${wh.decodePath}?data=${token}`, { headers: { 'X-Forwarded-For': wh.ip } });
+        wh.decodes.push({ status: res.status });
+        if (!res.ok) return null;
+        out.push(await res.text());
+      }
+      return out;
+    };
+    const op = q.get('user_op'), status = q.get('ex_status');
+    if (op === 'C' || op === 'M') {
+      const plain = await decode([q.get('user_id'), q.get('user_pass'), ...(q.get('ex_code') ? [q.get('ex_code')] : [])]);
+      if (!plain) return xml('09');
+      const [id, pass, code] = plain;
+      Object.assign(call, { id, code });
+      const account = wh.accounts[id];
+      if (!account) return xml('01');
+      if (account.pass !== pass) return xml('02');
+      if (account.seller === false) return xml('91');
+      if (op === 'C') return xml('00', account.point);
+      const amount = Number(q.get('user_point'));
+      if (wh.exchanges.has(code)) return xml('00', account.point); // 같은 교환 고유키는 한 번만 차감
+      if (amount > account.point) return xml('04', account.point);
+      account.point -= amount;
+      wh.exchanges.set(code, { id, amount, status: 'N', log: ['N'] });
+      if (wh.mode === 'silent') { call.result = 'silent'; return send(500, { error: 'timeout' }); } // 차감은 됐지만 응답을 못 준 경우
+      return xml('00', account.point);
+    }
+    const plain = await decode([q.get('ex_code')]);
+    const exchange = plain && wh.exchanges.get(plain[0]);
+    call.code = plain?.[0];
+    if (!exchange) return xml('09');
+    if (status === 'C') {
+      if (wh.cancelMode === 'refuse') return xml('09');
+      if (exchange.status !== 'C') { wh.accounts[exchange.id].point += exchange.amount; exchange.status = 'C'; exchange.log.push('C'); }
+      return xml('00', wh.accounts[exchange.id].point);
+    }
+    exchange.status = status; exchange.log.push(status);
+    return xml('00', wh.accounts[exchange.id].point);
+  }
   // 웹하드 웹훅 수신 서버
   if (path.startsWith('/hook/')) {
     const host = path.split('/')[2];
@@ -185,7 +239,7 @@ function serverEnv(extra = {}) {
     PAYOUT_API_URL: worldUrl + '/payout', PAYOUT_API_KEY: secrets.payoutKey, PAYOUT_API_SECRET: secrets.payoutSecret, PAYOUT_WEBHOOK_SECRET: secrets.payoutHook, PAYOUT_PROVIDER_NAME: '모의펌뱅킹',
     MAIL_WEBHOOK_URL: worldUrl + '/mail', MAIL_WEBHOOK_TOKEN: secrets.mail, BANK_VERIFY_URL: worldUrl + '/bank', BANK_VERIFY_TOKEN: secrets.bank,
     VOUCHER_ENABLED: 'on', VOUCHER_CONNECTOR_TOKEN: secrets.voucher, ALIMTALK_ENABLED: 'on', ALIMTALK_CONNECTOR_TOKEN: secrets.alimtalk,
-    WEBHARD_ADAPTER_DIR: join(root, 'tools', 'sim', 'adapters'),
+    WEBHARD_ADAPTER_DIR: join(root, 'tools', 'sim', 'adapters'), WEBHARD_CALL_CANCEL_DELAY_MS: '800',
     BACKUP_S3_ENDPOINT: worldUrl + '/s3', BACKUP_S3_BUCKET: 'sim-backups', BACKUP_S3_REGION: 'kr-standard', BACKUP_S3_ACCESS_KEY: 'SIMACCESS', BACKUP_S3_SECRET_KEY: 'sim-secret', BACKUP_ENCRYPTION_KEY: backupKey, ...extra,
   };
 }
@@ -833,6 +887,177 @@ async function main() {
       proc.on('exit', code => resolve({ code, text }));
     });
     check('복구 도구: 외부 백업을 풀어 복구용 파일을 만들고 원장 점검 이상 없음', result.code === 0 && /원장 점검: 이상 없음/.test(result.text) && JSON.parse(readFileSync(out, 'utf8')).accounts.length > 0, result.text.slice(-400));
+  }
+
+  begin('15. 포인트리 호환 규격 (우리가 웹하드 호출 주소를 부르는 방식)');
+  {
+    const wh = world.pointree;
+    const callsOf = (op, status) => wh.calls.filter(call => call.query.user_op === op && (status === undefined || call.query.ex_status === status));
+    const dbText = () => readFileSync(join(dataDir, 'db.json'), 'utf8');
+    // 이 구간에서 쓸 회원 두 명을 새로 가입시킨다 (앞 구간의 회원은 비밀번호 재설정·재시작으로 로그인이 끊겨 있다)
+    const c1 = client(), c2 = client();
+    r = await c1.call('signup', { name: '최호출', email: 'c1@members.sim.test', password: 'Member2026pw', confirm: 'Member2026pw', terms: true, privacy: true, age: true });
+    const c1Id = r.result?.id;
+    await c2.call('signup', { name: '정호출', email: 'c2@members.sim.test', password: 'Member2026pw', confirm: 'Member2026pw', terms: true, privacy: true, age: true });
+    check('회원 가입 (호출 방식 점검용)', r.status === 200 && c1Id, r.error);
+    r = await admin.call('createPartner', { name: '포인트디스크', type: '판매 적립', divisor: 2, min: 2000, approval: '즉시' });
+    const pd = (r.state?.partners ?? []).find(item => item.name === '포인트디스크');
+    check('제휴사 등록: 포인트디스크', r.status === 200 && pd, r.error);
+    const base15 = { partnerId: pd.id, divisor: 2, min: 2000, dailyLimit: 1000000, reviewOver: 100000, creditLimit: 0, settleCycle: 'monthly', settleDue: 10 };
+    r = await admin.call('updatePartner', { ...base15, active: false, flow: 'call', adapter: 'standard' });
+    check("연동 방식 '웹하드 호출'은 표준 규격과 함께 저장할 수 없다", r.status === 400 && /호출 방식 연동 규격/.test(r.error ?? ''), r);
+    r = await admin.call('updatePartner', { ...base15, active: false, flow: 'push', adapter: 'pointree' });
+    check('포인트리 호환 규격은 다른 연동 방식과 함께 저장할 수 없다', r.status === 400 && /웹하드 호출/.test(r.error ?? ''), r);
+    r = await admin.call('updatePartner', { ...base15, active: true, flow: 'call', adapter: 'pointree' });
+    check('호출 주소 없이 운영을 켤 수 없다', r.status === 400 && /호출 주소/.test(r.error ?? ''), r);
+    r = await admin.call('updatePartner', { ...base15, active: true, flow: 'call', adapter: 'pointree', callUrl: 'https://192.168.0.10/point.php' });
+    check('내부망 주소는 호출 주소로 등록할 수 없다', r.status === 400 && /내부망/.test(r.error ?? ''), r);
+    r = await admin.call('updatePartner', { ...base15, active: true, flow: 'call', adapter: 'pointree', callUrl: 'https://pointdisk.sim.test/point.php', ip: wh.ip, feeRate: 50, autoApprove: true });
+    const saved = r.state?.partners.find(item => item.id === pd.id);
+    check('포인트디스크: 웹하드 호출 방식 · 포인트리 호환 규격 · 호출 주소 · 전환 수수료 50% · 확정 자동 승인', r.status === 200 && saved?.flow === 'call' && saved.adapter === 'pointree' && saved.callUrl === 'https://pointdisk.sim.test/point.php' && saved.feeRate === 50 && saved.autoApprove === true, r.error ?? saved);
+    check('최고 관리자 상태값: 포인트리 호환 규격이 호출 방식으로 표시된다', (await admin.state()).server.adapters.some(a => a.id === 'pointree' && a.call));
+    {
+      const { state } = await c1.state();
+      const mine = state.partners.find(item => item.id === pd.id);
+      check('회원 화면 데이터에는 호출 주소·자동 승인 여부가 내려가지 않는다', mine && mine.flow === 'call' && mine.feeRate === 50 && !('callUrl' in mine) && !('autoApprove' in mine) && !('ip' in mine), mine);
+    }
+
+    // 계정 연결: 아이디·비밀번호 → 포인트 조회 호출
+    r = await c1.call('linkPartner', { partnerId: pd.id, loginId: 'seller01' });
+    check('호출 방식 웹하드는 인증번호 방식으로 연결할 수 없다', r.status >= 400 && /아이디와 비밀번호/.test(r.error ?? ''), r);
+    r = await c1.call('callLink', { partnerId: pd.id, loginId: 'nobody99', password: 'x' });
+    check('없는 아이디: 결과 코드 01의 안내 문구', r.status === 400 && /아이디가 존재하지 않습니다/.test(r.error ?? ''), r);
+    r = await c1.call('callLink', { partnerId: pd.id, loginId: 'seller01', password: 'wrong-pass' });
+    check('틀린 비밀번호: 결과 코드 02의 안내 문구', r.status === 400 && /비밀번호가 일치하지 않습니다/.test(r.error ?? ''), r);
+    r = await c1.call('callLink', { partnerId: pd.id, loginId: 'buyer02', password: 'buyerpw' });
+    check('판매자가 아닌 계정: 결과 코드 91의 안내 문구', r.status === 400 && /판매자 회원만/.test(r.error ?? ''), r);
+    r = await c1.call('callLink', { partnerId: pd.id, loginId: 'seller01', password: wh.accounts.seller01.pass });
+    check('맞는 아이디·비밀번호 → 연결 완료, 웹하드 보유 포인트 확인', r.status === 200 && r.result?.verified === true && r.result.balance === 100000, r.error ?? r.result);
+    const first = callsOf('C').at(-1);
+    check('포인트 조회 호출: GET · user_op=C · user_mode=U · 매뉴얼의 변수 이름', first?.method === 'GET' && first.query.user_mode === 'U' && 'user_id' in first.query && 'user_pass' in first.query && !('ex_code' in first.query), first?.query);
+    check('아이디·비밀번호는 암호화해 보낸다 (주소에 평문이 없고 URL에 안전한 글자만)', wh.calls.every(call => !JSON.stringify(call.query).includes('seller01') && !JSON.stringify(call.query).includes(wh.accounts.seller01.pass)) && /^[\w-]{40,}$/.test(first?.query.user_id ?? '') && /^[\w-]{40,}$/.test(first?.query.user_pass ?? ''), first?.query);
+    check('웹하드는 디코딩 주소로 값을 풀어 쓴다 (구분자가 든 비밀번호도 그대로)', first?.id === 'seller01' && first.result === '00' && wh.decodes.at(-1)?.status === 200, { first, decodes: wh.decodes.slice(-3) });
+    {
+      const token = first.query.user_pass;
+      let res = await fetch(`${base}/api/v1/dec?data=${token}`, { headers: { 'X-Forwarded-For': '198.51.100.200' } });
+      check('디코딩 주소는 등록된 웹하드 서버 IP가 아니면 답하지 않는다 (403 · 빈 본문)', res.status === 403 && (await res.text()) === '', res.status);
+      res = await fetch(`${base}/bender/dec_data.php?data=${token}`, { headers: { 'X-Forwarded-For': wh.ip } });
+      check('포인트리와 같은 경로(/bender/dec_data.php)로도 풀린다', res.status === 200 && (await res.text()) === wh.accounts.seller01.pass, res.status);
+      res = await fetch(`${base}/api/v1/dec?dlm=${encodeURIComponent('^')}&data=${first.query.user_id}^${token}`, { headers: { 'X-Forwarded-For': wh.ip } });
+      check('구분자(dlm)로 여러 값을 한 번에 풀 수 있다 (매뉴얼과 같은 방식)', res.status === 200 && (await res.text()) === 'seller01^' + wh.accounts.seller01.pass, res.status);
+      res = await fetch(`${base}/api/v1/dec?data=${token.slice(0, -4)}AAAA`, { headers: { 'X-Forwarded-For': wh.ip } });
+      check('변조된 값은 풀리지 않는다 (400)', res.status === 400, res.status);
+      res = await fetch(`${base}/api/v1/dec?data=${token}`, { method: 'POST', headers: { 'X-Forwarded-For': wh.ip } });
+      check('디코딩 주소는 GET만 받는다', res.status === 405, res.status);
+    }
+    check('비밀번호는 데이터 파일·서버 기록 어디에도 남지 않는다', !dbText().includes(wh.accounts.seller01.pass) && !dbText().includes('wrong-pass') && !serverLog.includes(wh.accounts.seller01.pass));
+    r = await c2.call('callLink', { partnerId: pd.id, loginId: 'seller01', password: wh.accounts.seller01.pass });
+    check('다른 회원이 연결한 아이디는 연결할 수 없다 (웹하드를 부르기 전에 거절)', r.status >= 400 && /다른 회원/.test(r.error ?? ''), r);
+
+    // 전환 신청: 교환신청 호출 → 웹하드 차감 → 수수료를 뺀 포인트가 미확정으로
+    r = await c1.call('callBalance', { partnerId: pd.id, password: wh.accounts.seller01.pass });
+    check('보유 포인트 조회', r.status === 200 && r.result?.balance === 100000, r.error ?? r.result);
+    r = await c1.call('callExchange', { partnerId: pd.id, amount: 1000, password: wh.accounts.seller01.pass });
+    check('최소 금액보다 적으면 웹하드를 부르지 않고 거절', r.status >= 400 && callsOf('M').length === 0, r);
+    r = await c1.call('callExchange', { partnerId: pd.id, amount: 500000, password: wh.accounts.seller01.pass });
+    check('웹하드 포인트 부족: 결과 코드 04의 안내 문구, 적립 없음', r.status === 400 && /보유 포인트가 부족/.test(r.error ?? '') && wh.accounts.seller01.point === 100000, r);
+    r = await c1.call('callExchange', { partnerId: pd.id, amount: 20000, password: wh.accounts.seller01.pass });
+    const row1 = r.result;
+    const ask = callsOf('M', 'N').at(-1);
+    check('전환 신청 20,000 P → 웹하드 20,000 P 차감, 수수료 50%를 뺀 10,000 P가 미확정으로 적립', r.status === 200 && row1?.status === 'held' && row1.points === 10000 && row1.source === 20000 && wh.accounts.seller01.point === 80000, r.error ?? row1);
+    check('교환신청 호출: user_point=20000 · ex_status=N · user_op=M · user_mode=U', ask?.query.user_point === '20000' && ask.query.user_mode === 'U' && ask.id === 'seller01', ask?.query);
+    check('교환 고유키는 숫자 20자리이고 암호화해 보낸다', /^\d{20}$/.test(ask?.code ?? '') && ask.code === row1?.transferId && ask.query.ex_code !== ask.code, { code: ask?.code, transferId: row1?.transferId });
+    check('연결 정보의 웹하드 보유 포인트가 응답의 잔여 포인트로 바뀐다', (await c1.state()).state.available?.[pd.id] === 80000, (await c1.state()).state.available);
+
+    // 포인트 확정: 자동 승인 → 매체승인(S) → 교환완료(Y)
+    r = await c1.call('requestConfirm', { partnerId: pd.id, amount: 10000 });
+    check('포인트 확정 → 자동 승인으로 바로 사용 가능', r.status === 200 && r.result?.status === 'approved' && r.state.transactions.find(t => t.id === row1.id)?.status === 'complete', r.error ?? r.result);
+    const ex1 = await until(() => { const e = wh.exchanges.get(row1.transferId); return e?.status === 'Y' ? e : null; }, 8000);
+    check('웹하드에 매체승인(S) → 교환완료(Y) 순서로 통지 (user_op=D · user_mode=A)', ex1?.log.join('') === 'NSY' && callsOf('D', 'S').at(-1)?.query.user_mode === 'A' && callsOf('D', 'Y').length === 1, ex1?.log);
+    check('상태 통지에는 아이디·비밀번호를 보내지 않는다', callsOf('D').every(call => !('user_id' in call.query) && !('user_pass' in call.query)));
+
+    // 회원이 확정 전 전환을 웹하드로 되돌리기 → 신청취소(C)
+    r = await c1.call('callExchange', { partnerId: pd.id, amount: 6000, password: wh.accounts.seller01.pass });
+    const row2 = r.result;
+    check('두 번째 전환 6,000 P → 미확정 3,000 P', r.status === 200 && row2?.points === 3000 && wh.accounts.seller01.point === 74000, r.error ?? row2);
+    r = await c1.call('cancelMyTransfer', { partnerId: pd.id, transferId: row2.transferId });
+    check('회원이 미확정 전환을 웹하드로 되돌린다', r.status === 200 && r.state.transactions.find(t => t.id === row2.id)?.status === 'canceled', r.error);
+    check('웹하드에 신청취소(user_op=P · ex_status=C) → 웹하드 포인트 복원', !!(await until(() => wh.exchanges.get(row2.transferId)?.status === 'C' && wh.accounts.seller01.point === 80000, 8000)) && callsOf('P', 'C').at(-1)?.query.user_mode === 'A', { point: wh.accounts.seller01.point, ex: wh.exchanges.get(row2.transferId) });
+
+    // 일부만 확정한 전환: 되돌릴 수 없고, 전부 확정된 뒤에야 교환완료를 보낸다
+    r = await c1.call('callExchange', { partnerId: pd.id, amount: 8000, password: wh.accounts.seller01.pass });
+    const row3 = r.result;
+    r = await c1.call('requestConfirm', { partnerId: pd.id, amount: 1000 });
+    check('전환 8,000 P(미확정 4,000 P) 중 1,000 P만 확정', r.status === 200 && r.result?.status === 'approved', r.error);
+    r = await c1.call('cancelMyTransfer', { partnerId: pd.id, transferId: row3.transferId });
+    check('일부라도 확정한 전환은 되돌릴 수 없다', r.status === 409, r);
+    await until(() => wh.exchanges.get(row3.transferId)?.status === 'S', 8000);
+    await sleep(600);
+    check('일부 확정: 매체승인만 보내고 교환완료는 아직 보내지 않는다', wh.exchanges.get(row3.transferId)?.log.join('') === 'NS', wh.exchanges.get(row3.transferId)?.log);
+    r = await c1.call('requestConfirm', { partnerId: pd.id, amount: 3000 });
+    check('나머지 3,000 P 확정', r.status === 200, r.error);
+    check('전부 확정되면 교환완료를 한 번 보낸다 (매체승인은 다시 보내지 않음)', !!(await until(() => wh.exchanges.get(row3.transferId)?.status === 'Y', 8000)) && wh.exchanges.get(row3.transferId).log.join('') === 'NSY', wh.exchanges.get(row3.transferId)?.log);
+
+    // 응답 없음: 웹하드는 차감했는데 응답을 못 준 경우 → 적립하지 않고 자동 취소
+    wh.mode = 'silent';
+    r = await c1.call('callExchange', { partnerId: pd.id, amount: 10000, password: wh.accounts.seller01.pass });
+    wh.mode = 'ok';
+    const lost = r.result?.exCode;
+    check('응답 없음: 적립하지 않고 "확인 중"으로 안내한다 (웹하드는 이미 10,000 P 차감)', r.status === 200 && r.result?.pending === true && wh.accounts.seller01.point === 62000 && !r.state.transactions.some(t => t.transferId === lost), r.error ?? r.result);
+    check('회원 화면에 확인 중인 전환 신청이 보인다', r.state.callAttempts?.some(item => item.id === lost && item.status === 'unknown'), r.state.callAttempts);
+    r = await c1.call('callExchange', { partnerId: pd.id, amount: 4000, password: wh.accounts.seller01.pass });
+    check('확인이 끝나기 전에는 같은 웹하드로 다시 신청할 수 없다', r.status === 409, r);
+    check('잠시 뒤 웹하드에 신청취소를 자동으로 보내 포인트를 되돌린다', !!(await until(() => wh.exchanges.get(lost)?.status === 'C' && wh.accounts.seller01.point === 72000, 12000)), { point: wh.accounts.seller01.point, ex: wh.exchanges.get(lost) });
+    {
+      const seen = await until(async () => { const { state } = await admin.state(); const a = state.callAttempts?.find(item => item.id === lost); return a?.status === 'voided' ? { a, state } : null; }, 6000);
+      check('취소가 받아들여지면 전환 신청을 닫고 회원에게 알린다', seen && (await c1.state()).state.notifications.some(n => /처리되지 않았어요/.test(n.text)), seen?.a);
+    }
+
+    // 응답 없음 + 웹하드가 취소도 거절 → 최고 관리자가 확인한 결과로 마감
+    wh.mode = 'silent'; wh.cancelMode = 'refuse';
+    r = await c1.call('callExchange', { partnerId: pd.id, amount: 12000, password: wh.accounts.seller01.pass });
+    wh.mode = 'ok';
+    const stuck = r.result?.exCode;
+    const alerted = await until(async () => { const { state } = await admin.state(); return state.notifications.some(n => n.text.includes(stuck) && /통지 실패/.test(n.text)) ? state : null; }, 12000);
+    check('웹하드가 취소를 거절하면(결과 코드 09) 다시 보내지 않고 운영팀에 알린다', alerted && alerted.callAttempts.find(item => item.id === stuck)?.status === 'unknown' && alerted.webhooks.find(h => h.data?.transferId === stuck)?.status === 'failed', alerted?.callAttempts?.find(item => item.id === stuck));
+    wh.cancelMode = 'ok';
+    r = await admin.call('resolveCallAttempt', { id: stuck, outcome: 'credit', note: '' });
+    check('결과를 정할 때는 확인 근거가 필요하다', r.status === 400, r);
+    r = await admin.call('resolveCallAttempt', { id: stuck, outcome: 'credit', note: '웹하드 담당자 확인: 12,000 P 차감됨' });
+    check('최고 관리자가 차감 확인 → 미확정 6,000 P 적립', r.status === 200 && r.state.transactions.some(t => t.transferId === stuck && t.status === 'held' && t.points === 6000), r.error);
+    r = await c2.call('resolveCallAttempt', { id: stuck, outcome: 'void', note: 'x' });
+    check('회원은 전환 신청 결과를 정할 수 없다', r.status === 401 || r.status === 403, r.status);
+
+    // 웹하드 담당자·운영팀의 미확정 취소도 웹하드에 통지된다
+    r = await admin.call('cancelTransfer', { transferId: stuck, partnerId: pd.id, reason: '모의 점검 취소' });
+    check('최고 관리자가 미확정 전환 취소 → 웹하드 포인트 복원', r.status === 200 && !!(await until(() => wh.exchanges.get(stuck)?.status === 'C', 8000)), r.error ?? wh.exchanges.get(stuck));
+
+    // 호출 방식 웹하드에 표준 웹훅 이벤트를 보내지 않는다 / 호출 기록에 쿼리 문자열이 남지 않는다
+    {
+      const { state } = await admin.state();
+      check('호출 기록에는 주소의 경로와 결과 코드만 남는다 (값은 남지 않음)', state.apiLogs.some(log => log.partner === pd.id && log.source === 'call' && /point\.php \(교환신청 → 00\)/.test(log.path)) && state.apiLogs.filter(log => log.partner === pd.id).every(log => !/user_id|user_pass|=/.test(log.path)), state.apiLogs.filter(log => log.partner === pd.id).slice(0, 4));
+      check('웹하드로 보낸 통지는 매체승인·교환완료·신청취소뿐이다', state.webhooks.filter(h => h.partner === pd.id).every(h => h.event.startsWith('transfer.')) && state.webhooks.some(h => h.partner === pd.id && h.status === 'delivered'), state.webhooks.filter(h => h.partner === pd.id).map(h => h.event + ':' + h.status));
+      check('원장 점검에 이상이 없다', (await admin.call('ledgerCheck')).result?.count === 0);
+    }
+
+    // 웹하드가 내려가 있을 때 · 비밀번호 대입 제한
+    wh.mode = 'down';
+    r = await c1.call('callBalance', { partnerId: pd.id, password: wh.accounts.seller01.pass });
+    check('웹하드 서버 장애: 조회는 안내 문구로 실패 (502)', r.status === 502 && /응답을 받지 못했습니다/.test(r.error ?? ''), r);
+    wh.mode = 'ok';
+    const m3 = client();
+    r = await m3.call('signup', { name: '박대입', email: 'm3@members.sim.test', password: 'Member2026pw', confirm: 'Member2026pw', terms: true, privacy: true, age: true });
+    let blocked = null;
+    for (let i = 0; i < 7 && !blocked; i++) { const t = await m3.call('callLink', { partnerId: pd.id, loginId: 'seller0' + (i + 2), password: 'guess' + i }); if (t.status === 429) blocked = { at: i, calls: callsOf('C').length }; }
+    check('아이디·비밀번호 확인에 5번 실패하면 웹하드를 더 부르지 않고 잠시 막는다', blocked?.at === 5, blocked);
+
+    // 개별 수수료: 최고 관리자가 회원별로 정한 출금 수수료율이 전체 설정보다 먼저 적용된다
+    r = await admin.call('setMemberFees', { userId: c1Id, withdraw: 2.2, gift: '' });
+    check('회원 개별 출금 수수료 2.2% 설정', r.status === 200 && r.state.accounts.find(a => a.id === c1Id)?.fees?.withdraw === 2.2, r.error);
+    r = await admin.call('setMemberFees', { userId: c1Id, withdraw: 55 });
+    check('개별 수수료율 범위(0~30%) 검사', r.status === 400, r);
+    r = await admin.call('setMemberFees', { userId: c1Id, withdraw: '' });
+    check('개별 수수료를 비우면 전체 설정으로 돌아간다', r.status === 200 && !r.state.accounts.find(a => a.id === c1Id)?.fees, r.error);
   }
   return { admin, m1, m1Id, m2, m2Id, partners, alphaApi, betaApi, linkedProduct, unlinkedProduct, adminSecret, bal };
 }

@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
-import { usableCoupon, activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=themes-261223c';
+import { usableCoupon, activeEvents, balances, callPoints, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, giftFeeRateFor, grade, memberFee, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612232345';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -22,7 +22,12 @@ export const userDescriptions = {
   profile: '프로필 사진, 연락처와 알림 설정을 관리하세요.',
 };
 
-const unlinkedNote = '<p class="muted small">웹하드 아이디를 입력하면 해당 웹하드로 인증번호가 전송됩니다. 웹하드에서 받은 번호를 입력해야 연결이 완료되고, 연결된 계정으로만 웹하드 포인트를 넘겨받을 수 있습니다.</p>';
+// 연결 방식 안내: 인증번호 방식 웹하드와 아이디·비밀번호 방식(호출 방식) 웹하드가 섞여 있을 수 있다.
+const unlinkedNote = state => {
+  const call = state.partners.some(item => item.flow === 'call');
+  const code = state.partners.some(item => item.flow !== 'call');
+  return `<p class="muted small">${code ? '웹하드 아이디를 입력하면 해당 웹하드로 인증번호가 전송됩니다. 웹하드에서 받은 번호를 입력해야 연결이 완료되고, 연결된 계정으로만 웹하드 포인트를 넘겨받을 수 있습니다.' : ''}${call ? `${code ? ' ' : ''}아이디·비밀번호로 연결하는 웹하드는 입력한 정보를 그 웹하드에서 바로 확인하며, <b>비밀번호는 저장하지 않고</b> 확인·전환 신청 때마다 암호화해 전달합니다.` : ''}</p>`;
+};
 const demoMode = state => state.server?.demo !== false;
 // 운영 모드에서 쿠폰 공급사 연동 전이면 구매를 막는다 (서버도 같은 기준으로 막음)
 export const shopLocked = (state, productId) => !demoMode(state) && (!state.server?.coupon || (productId && !state.server?.couponProducts?.includes(productId)));
@@ -34,33 +39,40 @@ function partnerExchangeCards(state, me) {
     const verified = !!link?.verified;
     const waiting = link && !verified;
     const push = item.flow !== 'pull';
+    const call = item.flow === 'call'; // 호출 방식: 아이디·비밀번호로 연결하고 이 화면에서 전환을 신청한다
+    const checking = call && (state.callAttempts ?? []).some(entry => entry.partner === item.id && entry.userId === me.id);
     const available = partnerAvailable(state, me.id, item.id);
     const held = unconfirmedFor(state, me.id, item.id);
     const confirming = confirmingFor(state, me.id, item.id);
-    const status = verified ? (held ? pill('미확정 ' + format(held) + ' P', 'pending') : pill('연결됨', 'complete')) : waiting ? pill('인증 대기', 'pending') : pill(item.active ? '미연결' : '일시 중지');
+    const status = checking ? pill('결과 확인 중', 'pending') : verified ? (held ? pill('미확정 ' + format(held) + ' P', 'pending') : pill('연결됨', 'complete')) : waiting ? pill('인증 대기', 'pending') : pill(item.active ? '미연결' : '일시 중지');
     const confirmBtn = held ? action('포인트 확정', 'confirm', `data-id="${item.id}"`, 'btn primary sm', 'check') : '';
     const actions = !item.active ? '<span class="muted small">점검 중입니다</span>'
+      : call ? (verified
+        ? confirmBtn + action('전환 신청', 'call-exchange', `data-id="${item.id}" ${checking ? 'disabled' : ''}`, held ? 'btn outline sm' : 'btn primary sm', 'exchange') + action('연결 해제', 'unlink', `data-id="${item.id}"`, 'text-btn')
+        : action('계정 연결', 'call-link', `data-id="${item.id}"`, 'btn outline sm', 'link'))
       : verified ? (push
         ? confirmBtn + (demo ? action('전환 신청(데모)', 'simulate', `data-id="${item.id}" ${available !== null && available < item.min ? 'disabled' : ''}`, held ? 'btn outline sm' : 'btn primary sm', 'exchange') : '') + action('연결 해제', 'unlink', `data-id="${item.id}"`, 'text-btn')
         : action('교환하기', 'exchange', `data-id="${item.id}" ${available !== null && available < item.min ? 'disabled' : ''}`, 'btn primary sm', 'exchange') + action('연결 해제', 'unlink', `data-id="${item.id}"`, 'text-btn'))
       : waiting ? action('인증번호 입력', 'link-verify', `data-id="${item.id}"`, 'btn primary sm', 'key') + action('취소', 'unlink-confirm', `data-id="${item.id}"`, 'text-btn')
       : action('계정 연결', 'link', `data-id="${item.id}"`, 'btn outline sm', 'link');
-    const facts = push
+    const facts = call
+      ? `<div><dt>미확정</dt><dd>${verified ? format(held) + ' P' : '—'}</dd></div><div><dt>승인 대기</dt><dd>${verified ? format(confirming) + ' P' : '—'}</dd></div><div><dt>전환 수수료</dt><dd>${feePercent(item)}%</dd></div><div><dt>최소 신청</dt><dd>${format(item.min)} P</dd></div>${verified && available !== null ? `<div><dt>웹하드 보유${demo ? '(데모)' : ' · 최근 조회'}</dt><dd>${format(available)} P</dd></div>` : ''}`
+      : push
       ? `<div><dt>미확정</dt><dd>${verified ? format(held) + ' P' : '—'}</dd></div><div><dt>승인 대기</dt><dd>${verified ? format(confirming) + ' P' : '—'}</dd></div><div><dt>전환 수수료</dt><dd>${feePercent(item)}%</dd></div>${demo && verified && available !== null ? `<div><dt>웹하드 보유(데모)</dt><dd>${format(available)} P</dd></div>` : ''}`
       : `<div><dt>교환 가능</dt><dd>${!verified ? (waiting ? '인증 후 확인' : '—') : available === null ? '승인 시 확인' : format(available) + ' P'}</dd></div><div><dt>최소 신청</dt><dd>${format(item.min)} P</dd></div><div><dt>승인 시간</dt><dd>${escape(item.approval)}</dd></div>`;
     return `<article class="partner-card ${verified ? 'linked' : ''} ${item.active ? '' : 'inactive'}">
       <div class="partner-top"><span class="partner-logo ${item.color}">${escape(item.initials)}</span>${status}</div>
-      <h3>${escape(item.name)}</h3><p class="partner-rate"><strong>${item.divisor} P</strong>${icon('arrow', 16)}<strong>1 스마일 P</strong></p>
+      <h3>${escape(item.name)}</h3><p class="partner-rate">${call ? `<strong>10,000 P</strong>${icon('arrow', 16)}<strong>${format(callPoints(item, 10000))} 스마일 P</strong>` : `<strong>${item.divisor} P</strong>${icon('arrow', 16)}<strong>1 스마일 P</strong>`}</p>
       <dl class="mini-dl">${facts}</dl>
-      ${waiting ? `<p class="muted small">${escape(link.loginId)} · ${escape(item.name)}에서 받은 인증번호를 입력하세요.</p>` : verified && push && !held && !confirming ? `<p class="muted small">${escape(item.name)} 사이트에서 스마일 포인트로 전환을 신청하면 여기에 미확정 포인트로 들어와요.</p>` : ''}
+      ${checking ? `<p class="muted small">${escape(item.name)} 응답을 받지 못해 전환 신청 결과를 확인하고 있어요. 포인트가 차감됐다면 되돌린 뒤 알림으로 알려 드립니다.</p>` : call && verified && !held && !confirming ? `<p class="muted small">${escape(link.loginId)} · [전환 신청]에서 금액과 ${escape(item.name)} 비밀번호를 입력하면 미확정 포인트로 넘어와요.</p>` : call && !verified ? `<p class="muted small">${escape(item.name)} 아이디와 비밀번호로 연결합니다.</p>` : waiting ? `<p class="muted small">${escape(link.loginId)} · ${escape(item.name)}에서 받은 인증번호를 입력하세요.</p>` : verified && push && !held && !confirming ? `<p class="muted small">${escape(item.name)} 사이트에서 스마일 포인트로 전환을 신청하면 여기에 미확정 포인트로 들어와요.</p>` : ''}
       <div class="partner-actions">${actions}</div>
     </article>`;
   }).join('')}</div>`;
 }
 
 // 웹하드 전환 → 확정 → 승인 흐름 안내
-function convertGuide() {
-  const steps = [['exchange', '웹하드에서 전환 신청', '이용 중인 웹하드에서 스마일 포인트로 전환을 신청하세요. 웹하드 수수료를 뺀 포인트가 넘어옵니다.'],
+export function convertGuide() {
+  const steps = [['exchange', '전환 신청', '이용 중인 웹하드에서 스마일 포인트로 전환을 신청하세요. 아이디·비밀번호로 연결한 웹하드는 이 화면의 [전환 신청]에서 바로 신청합니다. 전환 수수료를 뺀 포인트가 넘어옵니다.'],
     ['clock', '미확정 포인트 적립', '넘어온 포인트는 미확정 상태로 보관돼요. 아직 출금·구매에는 쓸 수 없어요.'],
     ['check', '포인트 확정', '[포인트 확정]을 누르면(전액 또는 일부) 웹하드에 사용 승인을 요청합니다.'],
     ['wallet', '사용 가능', '웹하드가 승인하면 바로 사용 가능 포인트가 되어 출금·쿠폰·상품권 구매에 쓸 수 있어요.']];
@@ -153,7 +165,7 @@ function exchangePage(state, me) {
     <div class="summary-strip"><div><span>미확정 포인트</span><strong class="${bal.unconfirmed ? 'minus' : ''}">${format(bal.unconfirmed)} P</strong></div><div><span>웹하드 승인 대기</span><strong>${format(bal.confirming)} P</strong></div><div><span>사용 가능</span><strong>${format(bal.available)} P</strong></div>
       <div class="strip-action">${bal.unconfirmed ? action('미확정 전액 확정', 'confirm-all', '', 'btn primary sm', 'check') : '<small class="muted">확정할 포인트가 없어요</small>'}</div></div>
     ${partnerExchangeCards(state, me)}
-    ${unlinkedNote}
+    ${unlinkedNote(state)}
     <div class="dash-grid two-one">
       ${panel('확정 요청 내역', confirmationTable(state, mine.slice(0, 10)))}
       ${convertGuide()}
@@ -192,7 +204,9 @@ function withdrawalPage(state, me) {
     <div class="side-stack">
       <section class="panel bank-card"><span class="eyebrow">출금 계좌</span><h2>${escape(me.bank.bank)}</h2><p class="bank-number">${maskAccount(me.bank.number)}</p><p class="muted small">예금주 ${escape(me.bank.holder)} · ${pill('본인 확인 완료', 'complete')}</p>
         ${action('계좌 변경', 'bank-edit', '', 'btn outline sm', 'edit')}</section>
-      <section class="panel"><h2>출금 수수료</h2>${state.settings.gradeFeeDiscount
+      <section class="panel"><h2>출금 수수료</h2>${memberFee(state, me.id, 'withdraw') !== null
+        ? `<ul class="fee-list"><li class="on"><span>회원님께 적용되는 수수료</span><b>${percent(rate)}</b></li><li><span>부가세</span><b>포함</b></li><li><span>10,000 P 출금 시</span><b>실수령 ${format(10000 - Math.round(10000 * rate / 100))}원</b></li><li><span>최소 출금</span><b>${format(state.settings.withdrawalMinimum)} P</b></li></ul>`
+        : state.settings.gradeFeeDiscount
         ? `<ul class="fee-list">${grades.map(g => `<li class="${g.id === level.id ? 'on' : ''}"><span>${g.name}</span><b>${g.feeRate ? percent(state.settings.withdrawFeeRate * g.feeRate) : '무료'}</b></li>`).join('')}</ul>`
         : `<ul class="fee-list"><li class="on"><span>출금 금액의</span><b>${percent(state.settings.withdrawFeeRate)}</b></li><li><span>부가세</span><b>포함</b></li><li><span>10,000 P 출금 시</span><b>실수령 ${format(10000 - Math.round(10000 * state.settings.withdrawFeeRate / 100))}원</b></li><li><span>최소 출금</span><b>${format(state.settings.withdrawalMinimum)} P</b></li></ul>`}</section>
       <section class="panel"><h2>출금 안내</h2><ul class="guide-list"><li>출금은 <b>본인 명의 계좌</b>로만 가능합니다.</li><li>${api ? '승인되면 지급대행사를 통해 <b>자동으로 이체</b>되고, 입금되면 알림을 보내 드립니다.' : '승인 후 <b>다음 영업일</b>에 입금됩니다.'}</li><li>은행 점검 시간(매일 23:30~00:30)에는 이체가 지연될 수 있습니다.</li><li>하루 최대 <b>${format(state.settings.dailyWithdrawLimit)} P</b>까지 신청할 수 있습니다.</li></ul></section>
@@ -312,13 +326,13 @@ function giftPage(state, me) {
   const max = Math.min(bal.withdrawable, limitLeft);
   const short = max < state.settings.giftMinimum;
   return `<div class="dash-grid two-one">
-    <section class="panel"><div class="panel-head"><h2>포인트 선물하기</h2>${pill('수수료 무료', 'complete')}</div>
+    <section class="panel"><div class="panel-head"><h2>포인트 선물하기</h2>${pill(giftFeeRateFor(state, me.id) ? '수수료 ' + percent(giftFeeRateFor(state, me.id)) : '수수료 무료', 'complete')}</div>
       <form class="stack" data-form="gift"><label for="gift-email">받는 분 이메일</label><input id="gift-email" name="email" type="email" required placeholder="friend@example.com">
         <label for="gift-amount">선물할 포인트</label><div class="amount-field"><input id="gift-amount" name="amount" type="number" inputmode="numeric" required min="${state.settings.giftMinimum}" ${short ? '' : `max="${max}"`} step="1" placeholder="${format(state.settings.giftMinimum)} 이상"><span>P</span></div>
         <div class="chips">${[1000, 3000, 5000, 10000].map(v => `<button type="button" class="chip" data-action="fill" data-target="gift-amount" data-value="${v}" ${v > max || v < state.settings.giftMinimum ? 'disabled' : ''}>${format(v)}</button>`).join('')}</div>
         <p class="muted small">선물 가능 ${format(bal.withdrawable)} P · 오늘 남은 한도 ${format(limitLeft)} P${bal.charged + bal.bonus ? ` · 충전·혜택 포인트 ${format(bal.charged + bal.bonus)} P는 선물할 수 없어요` : ''}${bal.locked ? ` · 출금 대기 ${format(bal.locked)} P` : ''}</p>
         <label for="gift-msg">메시지 <small class="muted">(선택, 40자)</small></label><input id="gift-msg" name="message" maxlength="40" placeholder="고마워요! 맛있는 거 사 먹어요 :)">
-        <div class="form-summary"><div><span>사용 가능</span><strong>${money(bal.available)}</strong></div></div>
+        <div class="form-summary"><div><span>사용 가능</span><strong>${money(bal.available)}</strong></div>${giftFeeRateFor(state, me.id) ? `<div><span>선물 수수료 (${percent(giftFeeRateFor(state, me.id))})</span><strong>보내는 금액에서 차감</strong></div>` : ''}</div>
         <button class="btn primary" type="submit" ${short ? 'disabled' : ''}>${short ? (limitLeft < state.settings.giftMinimum ? '오늘 선물 한도를 모두 썼어요' : '선물 가능 포인트가 부족해요') : '선물 보내기'} ${icon('send', 17)}</button>
         <p class="muted small">${state.server?.demo !== false ? '데모에서는 haneul@example.com, doyun@example.com 등에게 보낼 수 있어요. ' : ''}선물한 포인트는 되돌릴 수 없습니다.</p></form></section>
     <section class="panel invite-card big"><span class="eyebrow">친구 초대</span><h2>초대하고 함께 ${format(state.settings.referralBonus)} P 받기</h2><p class="muted small">친구가 가입할 때 아래 추천 코드를 입력하면 두 분 모두에게 포인트를 드려요.</p>

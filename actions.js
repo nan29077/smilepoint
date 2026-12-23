@@ -55,6 +55,33 @@ export const ops = {
   linkPartner: user((s, a, p, o) => demoOnly(S.linkPartner(s, a.id, p.partnerId, p.loginId), o)),
   confirmLink: user((s, a, p) => S.confirmLink(s, a.id, p.partnerId, p.code)),
   unlinkPartner: user((s, a, p) => S.unlinkPartner(s, a.id, p.partnerId)),
+  // 호출 방식 웹하드(포인트리 호환 규격 등): 아이디·비밀번호로 연결하고, 스마일 포인트에서 전환을 신청한다.
+  // 서버에서는 입력값만 확인해 { calling: true }를 돌려주고, 서버가 웹하드를 호출한 뒤 결과를 반영한다 (server.mjs runCall).
+  // 비밀번호는 호출에만 쓰고 저장하지 않는다. 서버 없는 데모에서는 웹하드 호출을 흉내 낸다.
+  callLink: user((s, a, p, o) => {
+    S.callPassword(p.password);
+    const started = S.callLinkStart(s, a.id, p.partnerId, p.loginId);
+    if (o.callLive?.(p.partnerId)) return { calling: true, loginId: started.loginId };
+    if (!o.demo) throw new S.AppError('웹하드 호출 주소가 아직 설정되지 않아 연결할 수 없습니다. 고객센터로 문의해 주세요.', 503);
+    return S.callLinkFinish(s, a.id, p.partnerId, started.loginId);
+  }),
+  callBalance: user((s, a, p, o) => {
+    S.callPassword(p.password);
+    if (!S.account(s, a.id).links?.[p.partnerId]?.verified) throw new S.AppError('먼저 웹하드 계정을 연결해 주세요.');
+    if (o.callLive?.(p.partnerId)) return { calling: true };
+    if (!o.demo) throw new S.AppError('웹하드 호출 주소가 아직 설정되지 않았습니다. 고객센터로 문의해 주세요.', 503);
+    return { balance: S.partnerAvailable(s, a.id, p.partnerId) };
+  }),
+  callExchange: user((s, a, p, o) => {
+    S.callPassword(p.password);
+    const live = !!o.callLive?.(p.partnerId);
+    if (!live && !o.demo) throw new S.AppError('웹하드 호출 주소가 아직 설정되지 않아 전환할 수 없습니다. 고객센터로 문의해 주세요.', 503);
+    const attempt = S.callExchangeStart(s, a.id, p.partnerId, p.amount);
+    if (live) return { calling: true, exCode: attempt.id };
+    return S.callExchangeFinish(s, attempt.id, { result: 'ok' }).row;
+  }),
+  // 아직 확정하지 않은 전환 1건을 웹하드로 되돌린다 (호출 방식 웹하드만)
+  cancelMyTransfer: user((s, a, p) => S.cancelMyTransfer(s, a.id, p.partnerId, p.transferId)),
   withdraw: user((s, a, p, o) => { verified(a, o, '출금'); return S.withdraw(s, a.id, p.amount); }),
   setBank: user((s, a, p, o) => demoOnly(S.setBank(s, a.id, p), o)),
   confirmBank: user((s, a, p) => S.confirmBank(s, a.id, p.code)),
@@ -99,7 +126,11 @@ export const ops = {
   testWebhook: partner((s, a) => S.queueWebhook(s, a.partnerId, 'ping', { message: '스마일 포인트 웹훅 연결 테스트' })),
   confirmSettlement: partner((s, a, p) => S.confirmSettlement(s, a.partnerId, p.date, p, a.id)),
   // 화면에서 직접 전환을 등록할 때 (보통은 API POST /api/v1/transfers 로 들어온다)
-  partnerTransfer: partner((s, a, p) => S.transferIn(s, a.partnerId, { transferId: p.transferId, member: p.member, source: p.source, points: p.points, memo: p.memo })),
+  partnerTransfer: partner((s, a, p) => {
+    // 호출 방식 웹하드는 회원이 스마일 포인트에서 신청할 때만 전환이 만들어진다 (웹하드 차감과 짝이 맞아야 한다).
+    if (s.partners.find(item => item.id === a.partnerId)?.flow === 'call') throw new S.AppError('이 연동 방식에서는 전환을 직접 등록할 수 없습니다. 회원이 스마일 포인트에서 전환을 신청합니다.');
+    return S.transferIn(s, a.partnerId, { transferId: p.transferId, member: p.member, source: p.source, points: p.points, memo: p.memo });
+  }),
   cancelTransfer: reviewer((s, a, p) => S.cancelTransfer(s, a.id, p.transferId, p.reason, p.partnerId)),
   // 포인트 확정 요청 승인·거절 (웹하드 관리자, 또는 웹하드 연동 장애 시 최고 관리자)
   approveConfirm: reviewer((s, a, p) => S.approveConfirm(s, a.id, p.id)),
@@ -131,6 +162,10 @@ export const ops = {
   cancelCharge: admin((s, a, p, o) => S.cancelCharge(s, a.id, p.id, p.reason, { quiet: !!(o.pgCancel && s.transactions.find(r => r.id === p.id)?.pg?.paymentKey) })),
   adjust: admin((s, a, p) => S.adjust(s, a.id, p.userId, p.amount, p.reason)),
   setMemberStatus: admin((s, a, p) => S.setMemberStatus(s, a.id, p.userId, p.status)),
+  // 회원별 개별 수수료율 (비우면 전체 설정을 따른다)
+  setMemberFees: admin((s, a, p) => S.setMemberFees(s, a.id, p.userId, { withdraw: p.withdraw, gift: p.gift })),
+  // 호출 방식 웹하드: 응답을 받지 못한 전환 신청을 웹하드에 확인한 결과로 마감
+  resolveCallAttempt: admin((s, a, p) => S.resolveCallAttempt(s, a.id, String(p.id ?? ''), p.outcome, p.note)),
   approveBank: admin((s, a, p) => S.approveBank(s, a.id, p.userId)),
   payoutAccount: admin((s, a, p) => S.payoutAccount(s, a.id, p.id)),
   updatePartner: admin((s, a, p) => S.updatePartner(s, a.id, p.partnerId, p)),
@@ -165,7 +200,7 @@ export const ops = {
  * @param {object} payload 요청 값
  * @param {{demo?: boolean, takeSocial?: Function}} options demo가 false면 테스트 로그인·초기화를 막고 인증번호를 숨긴다
  */
-const maintenanceBlocked = new Set(['exchange', 'requestConfirm', 'requestConfirmAll', 'simulateTransfer', 'charge', 'linkPartner', 'confirmLink', 'unlinkPartner', 'withdraw', 'setBank', 'confirmBank', 'order', 'cancelCoupon', 'attend', 'gift', 'cancel']);
+const maintenanceBlocked = new Set(['callLink', 'callBalance', 'callExchange', 'cancelMyTransfer', 'exchange', 'requestConfirm', 'requestConfirmAll', 'simulateTransfer', 'charge', 'linkPartner', 'confirmLink', 'unlinkPartner', 'withdraw', 'setBank', 'confirmBank', 'order', 'cancelCoupon', 'attend', 'gift', 'cancel']);
 
 // 운영 모드에서 2단계 인증을 켜지 않은 운영진이 할 수 있는 일 (인증 설정과 계정 기본 관리만)
 const totpExempt = new Set(['logout', 'setupTotp', 'enableTotp', 'changePassword', 'updateProfile', 'setPhoto', 'readAll']);
