@@ -1,15 +1,15 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=themes-261223';
-import { statementDetail } from './views/settle.js?v=themes-261223';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=themes-261223';
-import { legalBody } from './views/legal.js?v=themes-261223';
-import { appearance, findTheme, themes } from './views/themes.js?v=themes-261223';
-import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=themes-261223';
-import { legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=themes-261223';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=themes-261223';
-import { notificationList, shopLocked } from './views/user.js?v=themes-261223';
+import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=themes-261223b';
+import { statementDetail } from './views/settle.js?v=themes-261223b';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=themes-261223b';
+import { legalBody } from './views/legal.js?v=themes-261223b';
+import { appearance, findTheme, themes } from './views/themes.js?v=themes-261223b';
+import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=themes-261223b';
+import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=themes-261223b';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=themes-261223b';
+import { notificationList, shopLocked } from './views/user.js?v=themes-261223b';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -494,6 +494,7 @@ async function onAction(event) {
   const { action, id, value, index, target, key, name } = trigger.dataset;
   const viewer = me();
   switch (action) {
+    case 'tower-business': dialog('사업자 정보', businessInfo(state), 'narrow'); break;
     case 'theme-kind':
     case 'pick-theme':
     case 'theme-motion': {

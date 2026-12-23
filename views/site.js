@@ -1,7 +1,7 @@
 import { bonusWhen, business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
 import { current, publicStats } from '../state.js';
-import { legalBody, legalDocs } from './legal.js?v=themes-261223';
-import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=themes-261223';
+import { legalBody, legalDocs } from './legal.js?v=themes-261223b';
+import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=themes-261223b';
 
 export const slides = [
   { image: 'hero-exchange-v2', mobileImage: 'hero-exchange-mobile-v3', label: '포인트 교환', title: ['흩어진 포인트,', '한곳에 모으세요.'], copy: '여러 웹하드에 쌓인 포인트를 스마일 포인트로 모아\n계좌로 출금하거나 모바일 쿠폰으로 바꿔 보세요.', button: '포인트 교환하기', page: 'exchange' },
@@ -107,7 +107,7 @@ export function header(state, { stickyOnMobile = false } = {}) {
   </div></header>`;
 }
 
-function businessInfo(state) {
+export function businessInfo(state) {
   const b = { ...business, ...(state?.settings?.business ?? {}) };
   const items = [['상호', b.company], ['대표자', b.ceo], ['사업자등록번호', b.bizNo], ['통신판매업 신고', b.mailOrderNo], ['주소', b.address], ['개인정보 보호책임자', b.privacyOfficer], ['호스팅 제공', b.hosting], ['고객센터', b.phone], ['이메일', b.company ? b.email : '']].filter(([, value]) => value);
   if (!b.company) return '<p>사업자 정보는 정식 오픈 시 게시됩니다.</p>';

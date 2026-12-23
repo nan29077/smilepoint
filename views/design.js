@@ -1,7 +1,7 @@
 import { icon } from '../catalog.js';
 import { current } from '../state.js';
-import { appearance, findTheme, themes, motionLevels } from './themes.js?v=themes-261223';
-import { header, footer, landing, hero } from './site.js?v=themes-261223';
+import { appearance, findTheme, themes, motionLevels } from './themes.js?v=themes-261223b';
+import { header, footer, landing, hero } from './site.js?v=themes-261223b';
 
 const kindNames = { classic: '일반형', building: '건물형' };
 const intensities = { off:'끄기', low:'약하게', medium:'보통', high:'강하게' };
@@ -103,7 +103,12 @@ function tower(state,t,motion) {
       <h1>${t.name}</h1><p>${t.slogan}</p>
       <a href="#guide">포인트 이용 안내 ${icon('arrow',17)}</a></div>
     ${floorNav(state)}${particles(t,motion)}
-  </section>`;
+  </section>
+  <nav class="tower-legal" aria-label="약관 및 사업자 정보">
+    <a href="#terms">이용약관</a><i aria-hidden="true"></i>
+    <a href="#privacy"><b>개인정보처리방침</b></a><i aria-hidden="true"></i>
+    <button type="button" data-action="tower-business" aria-haspopup="dialog">사업자 정보</button>
+  </nav>`;
 }
 export function themedHome(state,choice,index=0,anchor='') {
   const t=findTheme(choice.theme);

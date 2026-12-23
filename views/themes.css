@@ -79,8 +79,8 @@ dialog.design-preview { width:min(1180px,96vw); max-width:96vw; }
 }
 /* 층별 안내. 원본 사진 중앙에 있는 건물은 작은 화면에서 왼쪽으로 이동한다. */
 .tower { position:relative; isolation:isolate; height:clamp(635px,calc(100svh - 79px),min(950px,72vw)); overflow:hidden; background:var(--theme-deep); }
-.tower::before { content:""; position:absolute; inset:-16px; z-index:-3; background:var(--theme-photo) center/cover; filter:blur(8px); }
-.tower-scene { z-index:-2; position:absolute; width:auto; max-width:none; height:100%; top:0; left:50%; transform:translateX(-50%); mask-image:linear-gradient(to right,transparent,black 14%,black 86%,transparent); }
+.tower-legal { display:none; }
+.tower-scene { z-index:-2; position:absolute; width:100%; max-width:none; height:100%; top:0; left:50%; transform:translateX(-50%); object-fit:fill; }
 .tower::after { content:""; z-index:-1; position:absolute; inset:0; background:linear-gradient(90deg,color-mix(in srgb,var(--theme-deep) 78%,transparent),color-mix(in srgb,var(--theme-deep) 54%,transparent) 20%,transparent 35%,transparent 72%,#15101d2b); }
 .tower-title { position:absolute; width:25%; left:clamp(32px,5.2vw,108px); top:50%; transform:translateY(-50%); color:white; text-shadow:0 2px 14px #0005; }
 .tower-title>span { display:flex; align-items:center; gap:10px; font:700 13px/1.15 Arial,sans-serif; letter-spacing:.18em; }
@@ -89,7 +89,7 @@ dialog.design-preview { width:min(1180px,96vw); max-width:96vw; }
 .tower-title a { padding:12px 18px; border-radius:50px; background:#fffffff2; color:var(--theme-deep); font-size:14px; font-weight:800; display:inline-flex; align-items:center; gap:12px; text-shadow:none; }
 .tower-title a:hover { background:var(--theme-pop); }
 .tower-signs { position:absolute; display:flex; flex-direction:column; justify-content:space-between; width:clamp(178px,15vw,230px); top:2%; bottom:10%; right:clamp(28px,7vw,190px); }
-.tower-signs a { position:relative; flex:0 0 clamp(46px,6.4svh,60px); display:flex; gap:9px; align-items:center; padding:5px 13px 5px 8px; background:#fffffff2; backdrop-filter:blur(10px); border:1px solid #fff9; box-shadow:0 3px 14px #211a2d35,inset 0 -2px 0 #230f2912; border-radius:15px; font-weight:800; letter-spacing:-.055em; color:var(--theme-deep); font-size:clamp(14px,1.1vw,18px); transition:translate .18s,background .18s; }
+.tower-signs a { position:relative; flex:0 0 clamp(46px,6.4svh,60px); display:flex; gap:9px; align-items:center; padding:5px 13px 5px 8px; background:#fffffff2; border:1px solid #fff9; box-shadow:0 3px 14px #211a2d35,inset 0 -2px 0 #230f2912; border-radius:15px; font-weight:800; letter-spacing:-.055em; color:var(--theme-deep); font-size:clamp(14px,1.1vw,18px); transition:translate .18s,background .18s; }
 .tower-signs a::before { content:""; position:absolute; height:1px; right:100%; width:clamp(24px,5.5vw,109px); background:linear-gradient(to left,#fff,#fffa); }
 .tower-signs a::after { content:""; position:absolute; width:6px; height:6px; border-radius:50%; background:white; right:calc(100% + clamp(24px,5.5vw,109px)); box-shadow:0 0 7px #fffb; }
 .tower-signs a:hover,.tower-signs a:focus-visible { translate:-6px; background:var(--theme-light); }
@@ -113,7 +113,6 @@ dialog.design-preview { width:min(1180px,96vw); max-width:96vw; }
 }
 @media (max-width:980px) {
   .tower { height:clamp(580px,80svh,76vw); }
-  .tower-scene { width:100%; object-fit:cover; mask-image:none; }
   .tower-title { width:22%; }
   .tower-title a { font-size:12px; padding:10px 12px; gap:4px; }
   .tower-title>span { font-size:10px; }
@@ -125,25 +124,34 @@ dialog.design-preview { width:min(1180px,96vw); max-width:96vw; }
   .tower-signs a::after { right:calc(100% + 3vw); }
 }
 @media (max-width:760px) {
-  .tower { height:clamp(490px,min(75svh,138vw),720px); }
-  .tower-scene { object-position:calc(50% - min(8.5vw,65px)) center; }
-  .tower::after { background:linear-gradient(0deg,#160d287a,transparent 13%); }
-  .tower-title { top:auto; bottom:0; left:0; transform:none; display:flex; align-items:center; padding:11px 16px; width:auto; gap:10px; }
-  .tower-title>span,.tower-title a,.tower-title p { display:none; }
-  .tower-title h1 { font-size:15px; line-height:1; margin:0; text-shadow:0 1px 6px #000a; }
+  /* 건물형 첫 화면의 정보 링크 외에는 일반형 모듈과 하단 푸터를 접는다. */
+  .tower { height:max(444px,calc(100svh - var(--mobile-header-row-height) - 49px - env(safe-area-inset-bottom))); }
+  .tower-scene { width:min(182vw, max(120vw, 142svh)); left:calc(50% - min(11vw,68px)); }
+  .tower::after { display:none; }
+  .tower-title { display:none; }
+  #main>.tower ~ :not(.tower-legal), #main:has(>.tower) + .site-footer { display:none; }
+  .tower-legal {
+    display:flex; align-items:center; justify-content:center; gap:clamp(5px,2vw,18px);
+    background:var(--theme-light); color:var(--theme-deep);
+    min-height:calc(48px + env(safe-area-inset-bottom)); padding:0 5px env(safe-area-inset-bottom);
+    font-size:clamp(11px,3.08vw,13px); font-weight:600; letter-spacing:-.04em;
+  }
+  .tower-legal a, .tower-legal button { display:inline-flex; min-height:44px; align-items:center; padding:0 2px; }
+  .tower-legal button { color:inherit; font:inherit; background:none; border:0; letter-spacing:inherit; }
+  .tower-legal a:hover, .tower-legal button:hover { text-decoration:underline; }
+  .tower-legal i { width:1px; height:10px; background:currentColor; opacity:.26; }
   .tower-signs { width:clamp(114px,30vw,152px); right:2.5%; top:1.8%; bottom:9%; }
   .tower-signs a { flex-basis:clamp(40px,5.2svh,50px); border-radius:12px; padding:5px; gap:6px; font-size:clamp(12px,3.25vw,15px); }
   .tower-signs b { font-size:12px; border-radius:8px; }
   .tower-signs a>svg:last-of-type { display:none; }
-  .tower-signs a::before { width:12px; }
-  .tower-signs a::after { right:calc(100% + 12px); width:5px; height:5px; }
+  .tower-signs a::before { width:10px; }
+  .tower-signs a::after { right:calc(100% + 10px); width:5px; height:5px; }
   .floor-head { padding:12px 0; }
   .floor-tabs a { font-size:13px; }
 }
 @media (max-width:375px) {
   .tower-signs a { flex-basis:39px; }
   .tower-signs { width:108px; }
-  .tower-scene { object-position:calc(50% - 7vw) center; }
 }
 /* 움직이는 장식은 터치와 포커스를 받지 않는다. */
 #hero { position:relative; }
