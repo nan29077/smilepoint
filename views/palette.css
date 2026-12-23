@@ -1,0 +1,237 @@
+/* 공통 UI는 테마 색을 따르되 운영 상태, 등급, 제휴사, 소셜 로그인 고유색은 유지한다. */
+:root:where([data-theme]:not([data-theme="original"])) {
+  --green: var(--theme-main);
+  --green-dark: var(--theme-deep);
+  --lime: var(--theme-pop);
+  --ink: var(--theme-ink);
+  --muted: color-mix(in srgb, var(--ink) 72%, white);
+  --line: color-mix(in srgb, var(--green) 16%, white);
+  --surface: color-mix(in srgb, var(--theme-light) 66%, white);
+  --tint: color-mix(in srgb, var(--green) 9%, white);
+  --edge: color-mix(in srgb, var(--green) 34%, white);
+  --shade: color-mix(in srgb, var(--theme-deep) 7%, transparent);
+  --shadow: 0 6px 22px var(--shade);
+  --accent-band: linear-gradient(115deg, var(--theme-deep), var(--green));
+  --radius: var(--card-round, 19px);
+  color: var(--ink);
+  accent-color: var(--green);
+}
+
+/* 일반형과 건물형에 공통으로 쓰는 구성 요소 */
+:root:where([data-theme]:not([data-theme="original"])) {
+  & :focus-visible, & .pay-option input:focus-visible + span, & .switch input:focus-visible + i { outline-color: var(--green); }
+  & .site-header { border-color: var(--line); background: linear-gradient(90deg, white 45%, var(--surface)); }
+  & .site-footer { background: linear-gradient(white, var(--surface)); }
+  & :is(.site-nav a, .site-footer a):hover { color: var(--green); }
+  & :is(.eyebrow, .step small, .partner-rate, .role-label, .quick-card > svg) { color: var(--green); }
+  & :is(.btn, .icon-btn, .sidebar nav a) { border-radius: var(--button-round, 12px); }
+  & .btn.primary:hover:not(:disabled) { background: var(--theme-deep); }
+  & .btn.lime { color: var(--ink); background: var(--lime); }
+  & .btn.lime:hover { background: color-mix(in srgb, var(--lime) 73%, white); }
+  & .btn.outline { color: var(--green); border-color: var(--edge); }
+  & :is(.btn.outline, .icon-btn):hover { background: var(--theme-light); }
+  & .bank-card .btn.outline { background: #ffffff1c; color: white; border-color: #ffffff70; }
+  & .bank-card .btn.outline:hover { background: #ffffff32; }
+  & :is(.filter, .tab):not(.active) { color: var(--ink); }
+  & :is(.filter, .tab).active { color: white; }
+  & .tab.active b { color: white; }
+  & :is(input:not([type="file"]), select, textarea) { border-color: var(--edge); }
+  & :is(.feature-icon, .webhard-link-icon, .product-arrow) { color: var(--theme-main); background: var(--tint); }
+  & .feature-icon.tone-1 { background: color-mix(in srgb, var(--theme-main) 6%, #e7f1ff); color: color-mix(in srgb, var(--theme-main) 48%, #204b98); }
+  & .feature-icon.tone-2 { background: color-mix(in srgb, var(--theme-main) 5%, #fff0d8); color: color-mix(in srgb, var(--theme-main) 42%, #903b14); }
+  & .feature-icon.tone-3 { background: color-mix(in srgb, var(--theme-main) 6%, #f3eaff); color: color-mix(in srgb, var(--theme-main) 48%, #633098); }
+  & :is(.quick-card, .webhard-card, .test-login, .metric, .coupon, .content-card) { border-radius: min(var(--radius), 18px); }
+  & :is(.quick-card, .webhard-card, .product-card, .test-login):hover { border-color: var(--edge); box-shadow: var(--shadow); background: white; }
+  & :is(.cash-section, .wallet-guide, .quick-wrap, .test-accounts) { background: var(--surface); border-color: var(--line); }
+  & .test-accounts { border-color: var(--edge); }
+  & .shopping { background: linear-gradient(white, var(--surface)); }
+  & .story-banner { background: var(--theme-light); border-color: var(--line); border-radius: var(--radius); }
+  & .story-withdrawal { background: white; }
+  & .story-image { background: var(--surface); }
+  & .story-example { border-color: var(--line); background: #ffffffbf; }
+  & :is(.story-copy p, .story-example span, .legal-section p, .guide-list) { color: var(--muted); }
+  & .story-withdrawal .story-example { background: var(--surface); }
+  & .stats-band { background: var(--green); }
+  & .stats-grid span, & .cta-inner p { color: white; }
+  & .grade-strip .g3 :is(span, strong) { color: white; }
+  & .cta-band { background: var(--accent-band); }
+  & .toast:not(.error), & .code-sample { background: var(--theme-deep); color: white; }
+  & .toast.celebrate { background: var(--accent-band); }
+  & dialog::backdrop, & body.menu-open::before { background: color-mix(in srgb, var(--ink) 52%, transparent); }
+  & .auth-page { background: radial-gradient(ellipse at 12% 0%, var(--tint), white 55%, var(--theme-light)); }
+  & :is(.auth-shell, .auth-card.solo) { box-shadow: 0 24px 80px var(--shade); border-radius: var(--radius); }
+  & .auth-aside { background: var(--theme-deep) var(--theme-photo) var(--auth-focus, 77%) center / cover no-repeat; }
+  & .auth-aside > img { display: none; }
+  & .auth-aside::after { background: linear-gradient(transparent 23%, color-mix(in srgb, var(--theme-deep) 92%, transparent) 70%, var(--theme-deep)); }
+  & .auth-aside p { color: white; }
+  & .auth-aside .hero-kicker { color: white; background: var(--theme-deep); border-color: #ffffff66; }
+}
+:root[data-kind="building"] { --auth-focus: 50%; }
+@media (max-width: 1020px) {
+  :root:where([data-theme]:not([data-theme="original"])) .auth-aside::after {
+    background: linear-gradient(90deg, var(--theme-deep), color-mix(in srgb, var(--theme-deep) 77%, transparent) 62%, transparent);
+  }
+}
+
+/* 대시보드의 잔액, 업무 버튼, 표, 모바일 메뉴 */
+:root:where([data-theme]:not([data-theme="original"])) {
+  & .dash { background: var(--surface); }
+  & .sidebar { background: linear-gradient(var(--surface), white 175px); }
+  & .dash-header { box-shadow: 0 3px 18px var(--shade); }
+  & :is(.sidebar nav a, .side-foot a) { color: var(--ink); }
+  & :is(.nav-group, .tabbar a, .tabbar button) { color: var(--muted); }
+  & :is(.sidebar nav a, .side-foot a, .tabbar a, .tabbar button):hover,
+  & :is(.tabbar a, .side-profile)[aria-current="page"] { color: var(--green); background: var(--tint); border-color: var(--edge); }
+  & .sidebar nav a[aria-current="page"] { color: white; background: var(--green); }
+  & .sidebar nav .badge { box-shadow: 0 0 0 1px white; }
+  & .dash-banner {
+    background: linear-gradient(100deg, var(--theme-deep) 15%, color-mix(in srgb, var(--green) 88%, var(--ink)) 57%, color-mix(in srgb, var(--theme-deep) 72%, transparent)),
+      var(--theme-photo) center 38% / cover;
+  }
+  & .bank-card { background: var(--accent-band); }
+  & :is(.dash-banner .eyebrow, .bank-card .eyebrow) { color: var(--lime); }
+  & :is(.dash-banner p, .banner-balance span, .bank-card .muted) { color: white; }
+  & .banner-avatar { border-color: var(--lime); }
+  & .metric { box-shadow: var(--shadow); }
+  & :is(.metric strong, .dash-title h1) { color: var(--theme-deep); }
+  & thead { color: var(--ink); background: var(--theme-light); }
+  & :is(.form-summary, .ticket-reply, .code-box, .mini-dl, .profile-character, .adjust-form, .track, .cal-body span,
+    .barcode-btn, .finance-grid > div, td code, .endpoint-list code, .notice-list a:hover, .alert-list a:hover, .member-mini button:hover) {
+    background: var(--surface); border-color: var(--line);
+  }
+  & :is(.chip:hover:not(:disabled), .partner-card.linked, .barcode-btn) { border-color: var(--edge); }
+  & :is(.chip:hover:not(:disabled), .cal-body span.on, .fee-list li.on, .notice-list .unread a, tr.row-on td) { background: var(--tint); }
+  & .pay-option input:checked + span { background: var(--tint); color: var(--green); border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+  & .flow li.now i { box-shadow: 0 0 0 4px var(--tint); }
+  & .coupon::before, & .coupon::after { background: var(--surface); }
+  & .coupon code { background: var(--tint); color: var(--theme-deep); }
+  & .progress { background: var(--surface); }
+  & .progress i { background: var(--accent-band); }
+  & .bar.green { background: linear-gradient(color-mix(in srgb, var(--green) 70%, white), var(--green)); }
+  & .chart-legend .green { background: var(--green); }
+}
+
+/* 일반형의 큰 사진은 PC에서 왼쪽 문구의 여백을, 모바일에서 인물 중심 크롭을 사용한다. */
+:root:where([data-kind="classic"]:not([data-theme="original"])) {
+  --hero-bg: var(--theme-light);
+  --hero-title: var(--theme-ink);
+  --hero-accent: var(--theme-main);
+  --hero-btn: white;
+  --hero-hover: var(--theme-deep);
+  & .hero-split { background: var(--hero-bg); color: var(--hero-title); }
+  & .hero-image { inset: 0; }
+  & .hero-image img { object-position: 68% 5%; }
+  & .hero-image::after {
+    background: linear-gradient(90deg, var(--hero-bg) 0%, color-mix(in srgb, var(--hero-bg) 94%, transparent) 27%,
+      color-mix(in srgb, var(--hero-bg) 80%, transparent) 39%, transparent 64%);
+  }
+  & .hero-copy h1 { font-size: clamp(35px, 4.65vw, 66px); letter-spacing: -.072em; line-height: 1.17; }
+  & .hero-copy h1 em { color: var(--hero-accent); }
+  & .hero-copy p { color: var(--hero-title); line-height: 1.62; }
+  & .hero-copy .hero-kicker {
+    background: color-mix(in srgb, var(--hero-bg) 75%, transparent);
+    border-color: color-mix(in srgb, var(--hero-accent) 35%, transparent);
+    color: var(--hero-accent);
+  }
+  & .hero-copy .hero-kicker i { background: currentColor; }
+  & .hero-actions .btn { background: var(--hero-accent); color: var(--hero-btn); }
+  & .hero-actions .btn:hover { background: var(--hero-hover); }
+  & .hero-actions .hero-secondary, & .carousel, & .count b { color: var(--hero-title); }
+  & .carousel .count span, & .carousel .dot::after { background: color-mix(in srgb, var(--hero-title) 45%, transparent); }
+  & .carousel .dot.selected::after { background: var(--hero-accent); }
+  & .carousel .round {
+    border-color: color-mix(in srgb, currentColor 36%, transparent);
+    background: transparent;
+    color: var(--hero-title);
+  }
+  & .carousel .round:hover { color: var(--hero-btn); background: var(--hero-accent); border-color: var(--hero-accent); }
+  & .hero-split :focus-visible { outline-color: var(--hero-accent); }
+  & .quick-wrap { background: white; }
+  & .quick-grid .quick-card { background: var(--surface); border-color: transparent; }
+  & .quick-grid .quick-card:hover { border-color: var(--edge); }
+  & .story-image img { object-position: 78% 42%; }
+  & .stats-band { background: var(--accent-band); }
+}
+:root:is([data-theme="gold"], [data-theme="midnight"], [data-theme="holiday"]) {
+  --hero-bg: var(--theme-deep);
+  --hero-title: white;
+  --hero-accent: var(--theme-pop);
+  --hero-btn: var(--ink);
+  --hero-hover: white;
+}
+:root:is([data-theme="gold"], [data-theme="mocha"], [data-theme="city"], [data-theme="maple"]) {
+  --card-round: 10px;
+  --button-round: 7px;
+}
+:root:is([data-theme="pink"], [data-theme="lavender"], [data-theme="mint"], [data-theme="blossom"], [data-theme="valentine"], [data-theme="candy"]) {
+  --card-round: 24px;
+  --button-round: 60px;
+}
+:root:is([data-theme="gold"], [data-theme="mocha"], [data-theme="holiday"]) :is(.hero-copy h1, .section-title h2, .story-copy h2) {
+  font-family: "Batang", "바탕", "AppleMyungjo", "Noto Serif CJK KR", serif;
+  font-weight: 700;
+  letter-spacing: -.06em;
+}
+:root:is([data-theme="blue"], [data-theme="gold"], [data-theme="mocha"]) .hero-copy .hero-kicker {
+  border: 0; border-radius: 0; padding-inline: 0; background: transparent;
+  & i { width: 32px; height: 2px; border-radius: 0; }
+}
+:root[data-theme="holiday"] { --accent-band: linear-gradient(110deg, #0b392e, #175749); }
+:root[data-theme="holiday"] .hero-split { --hero-bg: #123c35; }
+:root[data-theme="orange"] {
+  --button-round: 18px;
+  & .hero-actions .btn { box-shadow: 0 6px 16px #a2420b30; }
+  & .hero-copy .hero-kicker { background: var(--lime); border-color: transparent; color: var(--ink); }
+}
+:root[data-theme="lavender"] .hero-copy h1 em {
+  color: var(--green); text-shadow: 0 6px 18px #b383ee4a;
+}
+:root[data-theme="pink"] .hero-copy h1 em {
+  background: linear-gradient(transparent 83%, var(--lime) 83%); padding-inline-end: .14em;
+}
+:root:is([data-theme="mint"], [data-theme="lavender"]) .quick-grid .quick-card {
+  background: white; box-shadow: var(--shadow); border-color: var(--line);
+}
+:root[data-theme="midnight"] .hero-copy h1 em { text-shadow: 0 0 28px #a099ff5c; }
+
+@media (min-width: 761px) {
+  :root:where([data-kind="classic"]:not([data-theme="original"])) .hero-inner {
+    padding-top: clamp(48px, 4.4vw, 65px); gap: 24px;
+  }
+}
+/* 광폭 모니터에서도 인물과 글의 거리가 지나치게 벌어지지 않도록 색을 이어 준다. */
+@media (min-width: 1560px) {
+  :root:where([data-kind="classic"]:not([data-theme="original"])) .hero-image {
+    inset-inline: calc(50% - 780px);
+    mask-image: linear-gradient(to right, black 83%, transparent);
+  }
+}
+@media (min-width: 761px) and (max-width: 1020px) {
+  :root:where([data-kind="classic"]:not([data-theme="original"])) {
+    & .hero-copy p { font-size: 15px; }
+    & .quick-card { grid-template-columns: 37px minmax(0, 1fr); gap: 10px; padding: 10px; }
+    & .quick-card > svg { display: none; }
+    & .quick-card .feature-icon { width: 37px; height: 37px; }
+    & .quick-card strong { font-size: 15px; }
+    & .quick-card small { word-break: keep-all; }
+  }
+}
+@media (max-width: 760px) {
+  :root:where([data-kind="classic"]:not([data-theme="original"])) .hero-split {
+    --hero-bg: color-mix(in srgb, var(--theme-deep) 70%, #100f19);
+    --hero-title: white;
+    --hero-accent: var(--theme-pop);
+    --hero-btn: var(--ink);
+    --hero-hover: white;
+    & .hero-image img { object-position: 79% 35%; }
+    & .hero-image::after {
+      background: linear-gradient(180deg, transparent 22%, color-mix(in srgb, var(--hero-bg) 10%, transparent) 32%,
+        color-mix(in srgb, var(--hero-bg) 70%, transparent) 55%, color-mix(in srgb, var(--hero-bg) 94%, transparent));
+    }
+    & .hero-copy h1 { font-size: clamp(26px, 8.6vw, 51px); line-height: 1.16; }
+    & .hero-copy h1 em { color: var(--theme-pop); background: none; }
+    & .hero-copy .hero-kicker { color: white; background: color-mix(in srgb, var(--hero-bg) 78%, transparent); border: 1px solid #ffffff80; border-radius: 50px; padding: 5px 10px; }
+    & .hero-copy .hero-kicker i { background: var(--lime); border-radius: 50%; width: 7px; height: 7px; }
+    & .hero-copy p { font-size: 14px; }
+  }
+}

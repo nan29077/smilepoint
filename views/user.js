@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { usableCoupon, activeEvents, balances, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, grade, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612172306';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=themes-261223';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -300,7 +300,7 @@ function attendancePage(state, me) {
         <p class="muted small">7일 연속 출석하면 보너스 ${format(state.settings.attendanceBonus)} P를 드려요. ${count && count % 7 === 0 ? '이번 주 보너스를 받았어요!' : `보너스까지 ${7 - (count % 7)}일 남았어요.`}</p>
         ${progress(count && count % 7 === 0 ? 100 : Math.round((count % 7) / 7 * 100))}
         ${attended ? '<button class="btn outline block" disabled>오늘 출석 완료</button>' : action(`출석하고 ${state.settings.attendancePoints} P 받기`, 'attend', '', 'btn primary block', 'check')}</section>
-      <section class="panel"><h2>출석 혜택</h2><ul class="fee-list"><li><span>매일 출석</span><b>${state.settings.attendancePoints} P</b></li><li><span>7일 연속 보너스</span><b>+${state.settings.attendanceBonus} P</b></li><li><span>누적 출석</span><b>${set.size}일</b></li></ul></section></div></div>`;
+      <section class="panel"><h2>출석 혜택</h2><ul class="fee-list"><li><span>매일 출석</span><b>${state.settings.attendancePoints} P</b></li><li><span>7일 연속 보너스</span><b>+${state.settings.attendanceBonus} P</b></li><li><span>누적 출석</span><b>${set.size}일</b></li></ul>${button('등급·이벤트 보기', '#app/user/benefits', 'btn outline block sm')}</section></div></div>`;
 }
 
 function giftPage(state, me) {

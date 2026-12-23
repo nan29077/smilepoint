@@ -1,13 +1,15 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612172306';
-import { statementDetail } from './views/settle.js?v=r2612172306';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612172306';
-import { legalBody } from './views/legal.js?v=r2612172306';
-import { hero, landing, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612172306';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612172306';
-import { notificationList, shopLocked } from './views/user.js?v=r2612172306';
+import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=themes-261223';
+import { statementDetail } from './views/settle.js?v=themes-261223';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=themes-261223';
+import { legalBody } from './views/legal.js?v=themes-261223';
+import { appearance, findTheme, themes } from './views/themes.js?v=themes-261223';
+import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=themes-261223';
+import { legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=themes-261223';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=themes-261223';
+import { notificationList, shopLocked } from './views/user.js?v=themes-261223';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -132,11 +134,12 @@ function busy() {
     || document.activeElement?.matches('input, textarea, select');
 }
 async function poll() {
-  if (document.hidden || route?.view !== 'dashboard' || busy()) return;
+  if (document.hidden || !['dashboard','landing'].includes(route?.view) || busy()) return;
   try {
     const data = await api('./api/state');
     const before = JSON.stringify({ ...state, server: 0 });
     const next = withServer(data.state);
+    if (route.view === 'landing' && JSON.stringify(state.settings.appearance) === JSON.stringify(next.settings.appearance) && state.session?.accountId === next.session?.accountId) return;
     if (JSON.stringify({ ...next, server: 0 }) !== before) { state = next; render(true); }
   } catch {}
 }
@@ -153,9 +156,18 @@ function getRoute() {
   if (section === 'terms' || section === 'privacy') return { view: 'legal', page: section };
   if (section === 'reset' && /^[\w-]{16,}$/.test(role ?? '')) return { view: 'reset', token: role };
   if (section === 'verify' && /^[\w-]{16,}$/.test(role ?? '')) return { view: 'verify', token: role };
+  if (section === 'themes') return { view:'gallery' };
   if (section === 'faq') return { view: 'landing', anchor: 'support' }; // 자주 묻는 질문은 고객센터 구역에 있다
   if (!section || section === 'home' || section === 'main' || landingIds.has(section)) return { view: 'landing', anchor: landingIds.has(section) ? section : '' };
   return { view: 'notfound' };
+}
+
+function activeAppearance() {
+  const choice = appearance(state.settings.appearance);
+  // 링크로 보는 디자인은 이 탭의 화면에만 쓰고, 실제 운영 설정과 분리한다.
+  const preview = findTheme(new URLSearchParams(location.search).get('theme'));
+  if (preview) choice.theme = preview.id;
+  return choice;
 }
 
 function render(keepScroll = false) {
@@ -180,23 +192,28 @@ function render(keepScroll = false) {
   const focusKey = active?.dataset?.ui;
   const caret = focusKey ? active.selectionStart : null;
 
-  document.title = route.view === 'dashboard' ? `${pageTitle(route.role, route.page)} | ${config.name}`
+  const choice = activeAppearance();
+  const theme = findTheme(choice.theme);
+  paintTheme(theme, route.anchor);
+  const display = html => { app.innerHTML = branded(html,theme); };
+  document.title = route.view === 'gallery' ? '홈페이지 미리보기 | 스마일 포인트' : route.view === 'dashboard' ? `${pageTitle(route.role, route.page)} | ${config.name}`
     : route.view === 'login' ? `로그인 | ${config.name}` : route.view === 'signup' || route.view === 'social' ? `회원가입 | ${config.name}` : route.view === 'legal' ? `${route.page === 'privacy' ? '개인정보처리방침' : '이용약관'} | ${config.name}` : route.view === 'reset' ? `비밀번호 재설정 | ${config.name}` : route.view === 'notfound' ? `페이지를 찾을 수 없어요 | ${config.name}` : `${config.name} - 흩어진 포인트를 한곳에`;
   if (route.view === 'dashboard') {
-    app.innerHTML = dashboard(state, viewer, route.page, ui);
+    display(dashboard(state, viewer, route.page, ui));
     // PG 결제창에서 돌아온 결과 안내 (#app/user/charge/pg-ok 등) — 안내 후 주소에서 결과 표시를 지운다
     if (route.page === 'charge' && pgMessages[route.extra]) { notify(...pgMessages[route.extra]); history.replaceState(null, '', '#app/user/charge'); }
   }
-  else if (route.view === 'login') app.innerHTML = login(state, route.notice);
-  else if (route.view === 'social') app.innerHTML = socialTermsPage(state, route.token);
-  else if (route.view === 'signup') app.innerHTML = signup(state);
-  else if (route.view === 'legal') app.innerHTML = legalPage(state, route.page);
-  else if (route.view === 'notfound') app.innerHTML = notFoundPage(state);
-  else if (route.view === 'reset') { app.innerHTML = resetPage(state, route.token); checkReset(route.token); }
+  else if (route.view === 'gallery') display(galleryPage(state));
+  else if (route.view === 'login') display(login(state, route.notice));
+  else if (route.view === 'social') display(socialTermsPage(state, route.token));
+  else if (route.view === 'signup') display(signup(state));
+  else if (route.view === 'legal') display(legalPage(state, route.page));
+  else if (route.view === 'notfound') display(notFoundPage(state));
+  else if (route.view === 'reset') { display(resetPage(state, route.token)); checkReset(route.token); }
   else if (route.view === 'verify') { app.innerHTML = `<main id="main" class="auth-page"><section class="container"><h1 class="sr-only">이메일 인증</h1><p class="muted" style="text-align:center;padding:80px 0">이메일 인증을 확인하고 있어요…</p></section></main>`; runVerify(route.token); }
-  else if (!keepScroll || previous?.view !== 'landing') { app.innerHTML = landing(state, slideIndex); startSlides(); }
-  else app.innerHTML = landing(state, slideIndex);
-  if (route.view !== 'landing') clearInterval(slideTimer);
+  else display(themedHome(state,choice,slideIndex,route.anchor));
+  if (route.view === 'landing' && theme.kind === 'classic') startSlides();
+  else clearInterval(slideTimer);
   stackTables(app);
 
   if (focusKey) {
@@ -205,7 +222,11 @@ function render(keepScroll = false) {
     if (caret !== null && input?.setSelectionRange) try { input.setSelectionRange(caret, caret); } catch {}
   }
   if (keepScroll) return;
-  if (route.anchor) requestAnimationFrame(() => document.getElementById(route.anchor)?.scrollIntoView());
+  if (theme.kind === 'building' && route.anchor) {
+    window.scrollTo(0,0);
+    const activeFloor = app.querySelector('.floor-tabs [aria-current]');
+    if (activeFloor) activeFloor.parentElement.scrollLeft = activeFloor.offsetLeft - activeFloor.parentElement.clientWidth / 2;
+  } else if (route.anchor) requestAnimationFrame(() => document.getElementById(route.anchor)?.scrollIntoView());
   else window.scrollTo(0, 0);
 }
 
@@ -303,7 +324,7 @@ function slide(next, control) {
   slideIndex = (next + slides.length) % slides.length;
   const element = document.getElementById('hero');
   if (!element) return;
-  element.innerHTML = hero(slideIndex);
+  element.innerHTML = classicHero(slideIndex,activeAppearance());
   if (control) element.querySelector(control === 'slide' ? '[data-action="slide"][aria-pressed="true"]' : `[data-action="${control}"]`)?.focus({ preventScroll: true });
 }
 
@@ -473,6 +494,45 @@ async function onAction(event) {
   const { action, id, value, index, target, key, name } = trigger.dataset;
   const viewer = me();
   switch (action) {
+    case 'theme-kind':
+    case 'pick-theme':
+    case 'theme-motion': {
+      const choice = selected(state, ui);
+      if (action === 'theme-kind') {
+        const kind = findTheme(choice.theme).kind;
+        ui.lastTheme = { ...ui.lastTheme, [kind]:choice.theme };
+        choice.theme = ui.lastTheme[id] ?? themes.find(item=>item.kind===id).id;
+      } else if (action === 'pick-theme') choice.theme = id;
+      else choice.motion = id;
+      ui.appearance = choice;
+      render(true);
+      document.querySelector('[data-action="'+action+'"][data-id="'+id+'"]')?.focus({preventScroll:true});
+      break;
+    }
+    case 'theme-preview':
+      showDesignPreview(state,selected(state,ui),id,modal,dialog);
+      break;
+    case 'theme-copy': {
+      const { theme } = selected(state,ui);
+      const path = staticPreview && theme !== 'original' ? './share/' + theme + '.html' : '?theme='+theme;
+      const link = new URL(path, location.href).href;
+      try { await navigator.clipboard.writeText(link); notify('테마 공유 링크를 복사했습니다.'); }
+      catch { dialog('공유 링크', '<input aria-label="공유 링크" readonly value="' + escape(link) + '">'); modal.querySelector('input').select(); }
+      break;
+    }
+    case 'theme-apply': {
+      const choice = selected(state,ui);
+      const item = findTheme(choice.theme);
+      const name = (item.kind==='classic'?'일반형':'건물형') + ' · ' + item.name;
+      if (!await askConfirm(name + (live()?' 디자인을 사이트 전체에 적용할까요?':' 디자인을 이 브라우저의 데모에 적용할까요?'), '적용하기')) break;
+      await act('setAppearance',choice);
+      const url = new URL(location.href);
+      url.searchParams.delete('theme');
+      history.replaceState(null,'',url);
+      delete ui.appearance;
+      refresh(name + ' 디자인을 적용했습니다.');
+      break;
+    }
     case 'site-menu':
     case 'dash-menu': {
       const menu = document.getElementById(trigger.getAttribute('aria-controls'));

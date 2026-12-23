@@ -1,13 +1,72 @@
 import { bonusWhen, business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
 import { current, publicStats } from '../state.js';
-import { legalBody, legalDocs } from './legal.js?v=r2612172306';
-import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=r2612172306';
+import { legalBody, legalDocs } from './legal.js?v=themes-261223';
+import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=themes-261223';
 
 export const slides = [
   { image: 'hero-exchange-v2', mobileImage: 'hero-exchange-mobile-v3', label: '포인트 교환', title: ['흩어진 포인트,', '한곳에 모으세요.'], copy: '여러 웹하드에 쌓인 포인트를 스마일 포인트로 모아\n계좌로 출금하거나 모바일 쿠폰으로 바꿔 보세요.', button: '포인트 교환하기', page: 'exchange' },
   { image: 'hero-withdraw-v2', mobileImage: 'hero-withdraw-mobile-v3', label: '계좌 출금', title: ['받을 금액과 일정을', '한눈에 확인하세요.'], copy: '신청 전에 수수료와 실수령액을 미리 보고\n본인 명의 계좌로 안전하게 받아 보세요.', button: '출금 신청하기', page: 'withdrawal' },
   { image: 'hero-shop-v2', mobileImage: 'hero-shop-mobile-v3', label: '포인트 쇼핑', title: ['모은 포인트로', '오늘의 선물을.'], copy: '커피부터 외식, 편의점, 영화 관람권까지.\n가지고 있는 포인트로 바로 골라 보세요.', button: '쿠폰 쇼핑하기', page: 'shop' },
 ];
+
+// 공통 서비스 설명과 연결 주소는 유지하면서 각 일반형 디자인에 맞춰 사진과 문구만 바꾼다.
+const headlines = {
+  blue: [
+    ['웹하드 포인트,', '한눈에 모아 봐요.'],
+    ['출금액과 입금일,', '미리 확인해요.'],
+    ['남은 포인트로', '오늘 점심 어때요?'],
+  ],
+  pink: [
+    ['흩어진 포인트를', '한 다발로.'],
+    ['차곡차곡 모아서', '내 계좌로.'],
+    ['봄날의 커피 한 잔,', '포인트로 선물해요.'],
+  ],
+  lavender: [
+    ['여기저기 쌓인', '포인트를 한곳에.'],
+    ['내 계좌에 들어올', '금액을 미리 봐요.'],
+    ['오늘의 나에게', '작은 선물 하나.'],
+  ],
+  orange: [
+    ['잠자는 포인트를', '깨워 보세요!'],
+    ['알뜰하게 모아서', '내 통장에 쏙!'],
+    ['모아 둔 포인트로', '맛있는 한 끼!'],
+  ],
+  gold: [
+    ['작은 포인트까지', '하나의 지갑에.'],
+    ['실제 입금액을', '미리 확인하세요.'],
+    ['소중한 사람에게', '취향을 담은 선물.'],
+  ],
+  mint: [
+    ['여행 떠나기 전,', '포인트부터 모아요.'],
+    ['모아 둔 포인트를', '여행 경비로.'],
+    ['바닷가 커피 한 잔,', '포인트로 즐겨요.'],
+  ],
+  mocha: [
+    ['커피 한 잔 마시며', '포인트를 모아 봐요.'],
+    ['쌓인 포인트가', '내 통장에 차곡차곡.'],
+    ['오늘 마실 커피는', '포인트로 고르세요.'],
+  ],
+  holiday: [
+    ['한 해 동안 모은', '포인트를 한곳에.'],
+    ['올해 모은 포인트,', '내 계좌로 받아요.'],
+    ['마음을 전하는', '크리스마스 선물.'],
+  ],
+  midnight: [
+    ['하루가 끝나기 전,', '포인트를 모아요.'],
+    ['내 계좌로 받을 돈,', '오늘 미리 확인해요.'],
+    ['오늘 밤 영화 한 편,', '포인트로 어때요?'],
+  ],
+};
+
+export function bannerSlides(themeId = 'original') {
+  const titles = Object.hasOwn(headlines, themeId) ? headlines[themeId] : null;
+  return slides.map((slide, i) => ({
+    ...slide,
+    title: titles?.[i] ?? slide.title,
+    src: titles ? `./assets/theme-${themeId}-${i + 1}.webp` : `./assets/${slide.image}.jpg`,
+    mobileSrc: titles ? `./assets/theme-${themeId}-mobile-${i + 1}.webp` : `./assets/${slide.mobileImage}.jpg`,
+  }));
+}
 
 const stories = {
   exchange: { image: 'story-exchange', label: '포인트 교환', title: '교환 신청 전에 받을 포인트를 확인하세요.', copy: '웹하드 계정을 연결하면 교환 가능 잔액과 적용 비율, 받을 스마일 포인트를 확인할 수 있어요.', button: '내 교환 금액 확인하기', href: '#app/user/exchange' },
@@ -64,12 +123,12 @@ export function footer(state) {
     <div class="container footer-bottom"><span><a href="#terms">이용약관</a> · <a href="#privacy"><b>개인정보처리방침</b></a></span><span>© ${new Date().getFullYear()} ${config.english}</span></div></footer>`;
 }
 
-export function hero(index) {
-  const slide = slides[index];
+export function hero(index, themeId = 'original') {
+  const slide = bannerSlides(themeId)[index];
   return `<div class="hero-split hero-${slide.page}">
     <div class="hero-image"><picture>
-      <source media="(max-width: 760px)" srcset="./assets/${slide.mobileImage}.jpg" width="900" height="1200">
-      <img src="./assets/${slide.image}.jpg" alt="" width="1320" height="880" fetchpriority="high">
+      ${slide.mobileSrc ? `<source media="(max-width: 760px)" srcset="${slide.mobileSrc}" width="900" height="1200">` : ''}
+      <img src="${slide.src}" alt="" width="1320" height="880" fetchpriority="high">
     </picture></div>
     <div class="container hero-inner"><div class="hero-copy" aria-live="polite">
       <span class="hero-kicker"><i></i>${slide.label}</span>
@@ -85,10 +144,14 @@ export function hero(index) {
   </div>`;
 }
 
-function storyBanner(key, detail) {
+function storyBanner(key, detail, themeId) {
   const story = stories[key];
+  const number = slides.findIndex(slide => slide.page === key) + 1;
+  const paired = {blossom:'pink',ocean:'mint',maple:'mocha',snow:'blue',christmas:'holiday',valentine:'pink',candy:'lavender',forest:'mocha',city:'gold',fantasy:'midnight'};
+  const art = Object.hasOwn(paired,themeId) ? paired[themeId] : themeId;
+  const photo = Object.hasOwn(headlines, art) ? `./assets/theme-${art}-story-${number}.webp` : `./assets/${story.image}.jpg`;
   return `<article class="story-banner story-${key}">
-    <div class="story-image"><img src="./assets/${story.image}.jpg" alt="" width="1020" height="680" loading="lazy" decoding="async"></div>
+    <div class="story-image"><img src="${photo}" alt="" width="1020" height="680" loading="lazy" decoding="async"></div>
     <div class="story-copy"><span class="eyebrow">${story.label}</span><h2>${story.title}</h2><p>${story.copy}</p>${detail}${button(story.button, story.href, 'btn primary')}</div>
   </article>`;
 }
@@ -112,7 +175,7 @@ function webhardCards(state) {
 }
 
 const statsMinMembers = 1000;
-function stats(state) {
+export function stats(state) {
   const summary = state.stats ?? publicStats(state);
   const exchanged = summary.exchanged;
   const members = summary.members;
@@ -136,7 +199,7 @@ function stats(state) {
   return `<div class="stats-band"><div class="container stats-grid">${items.map(([glyph, value, label]) => `<div>${icon(glyph, 24)}<strong>${value}</strong><span>${label}</span></div>`).join('')}</div></div>`;
 }
 
-export function landing(state, index) {
+export function landing(state, index, themeId = 'original', intro, floor = '') {
   const rate = state.settings.withdrawFeeRate ?? 0;
   const fee = Math.round(10000 * rate / 100);
   const rateText = (Math.round(rate * 100) / 100) + '%';
@@ -149,38 +212,45 @@ export function landing(state, index) {
     ['gift', '출금 또는 쇼핑', '계좌로 출금하거나 모바일 쿠폰을 사고, 친구에게 선물할 수도 있어요.'],
   ];
   return `${state.settings.maintenance ? `<div class="maintenance">${icon('alert', 17)} 서비스 점검 중입니다. 일부 기능 이용이 제한될 수 있습니다.</div>` : ''}${header(state, { stickyOnMobile: true })}<main id="main">
-    <section id="hero" aria-label="스마일 포인트 소개">${hero(index)}</section>
-    <div class="quick-wrap"><div class="container quick-grid four">${quick.map(([page, glyph, label, copy], i) => `<a class="quick-card" href="#app/user/${page}">
+    ${intro ?? `<section id="hero" aria-label="스마일 포인트 소개">${hero(index, themeId)}</section>`}
+    ${floor ? '' : `<div class="quick-wrap"><div class="container quick-grid four">${quick.map(([page, glyph, label, copy], i) => `<a class="quick-card" href="#app/user/${page}">
       <span class="feature-icon tone-${i}">${icon(glyph, 25)}</span><span><strong>${label}</strong><small>${copy}</small></span>${icon('chevron', 18)}</a>`).join('')}</div></div>
     ${stats(state)}
-    <section class="section container" id="partners">
+    `}
+    ${floor && floor !== 'partners' ? '' : `<section class="section container" id="partners">
       <div class="section-head">${heading('업체 안내', '웹하드 업체', demoOf(state) ? '카드를 누르면 해당 업체의 공식 사이트가 열립니다.' : '스마일 포인트와 제휴한 웹하드입니다.')}${button('포인트 교환하기', '#app/user/exchange', 'btn outline')}</div>
       ${webhardCards(state)}
-      <div class="section-story">${storyBanner('exchange', example)}</div>
+      <div class="section-story">${storyBanner('exchange', example, themeId)}</div>
     </section>
-    <section class="section cash-section" id="withdraw" aria-label="계좌 출금"><div class="container">
-      ${storyBanner('withdrawal', `<div class="story-example"><span>10,000 P 출금 예시</span><strong>${format(10000 - fee)}원 실수령</strong></div>`)}
+    `}
+    ${floor && floor !== 'withdraw' ? '' : `<section class="section cash-section" id="withdraw" aria-label="계좌 출금"><div class="container">
+      ${storyBanner('withdrawal', `<div class="story-example"><span>10,000 P 출금 예시</span><strong>${format(10000 - fee)}원 실수령</strong></div>`, themeId)}
       <dl class="cash-terms">${terms.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
       <div class="grade-strip">${grades.map(g => [g.name, state.settings.gradeFeeDiscount ? (g.feeRate ? (Math.round(rate * g.feeRate * 100) / 100) + '%' : '무료') : rateText]).map(([name, value], i) => `<div class="g${i}"><span>${icon('trophy', 18)} ${name}</span><strong>출금 수수료 ${value}</strong></div>`).join('')}</div>
     </div></section>
-    <section class="shopping section" id="shop"><div class="container">
+    `}
+    ${floor && floor !== 'shop' ? '' : `<section class="shopping section" id="shop"><div class="container">
       <div class="section-head">${heading('포인트 쇼핑', '오늘은 어떤 선물을 고를까요?', '커피 한 잔부터 외식, 영화 관람권과 상품권까지 포인트로 바로 구매하세요.')}${button('쇼핑하러 가기', '#app/user/shop', 'btn outline')}</div>
       ${productCards(state, { search: false })}
-      <div class="section-story">${storyBanner('shop', '')}</div>
+      <div class="section-story">${storyBanner('shop', '', themeId)}</div>
     </div></section>
-    <section class="section container" id="guide">
+    `}
+    ${floor && floor !== 'guide' ? '' : `<section class="section container" id="guide">
       <div class="section-head">${heading('이용 안내', '가입부터 사용까지, 네 단계', '처음이어도 어렵지 않아요. 아래 순서대로 시작해 보세요.')}${button('지금 가입하기', '#signup', 'btn primary')}</div>
       <ol class="card-grid steps four">${steps.map(([glyph, title, copy], index) => `<li class="step"><span class="feature-icon tone-${index}">${icon(glyph)}</span><small>STEP 0${index + 1}</small><h3>${title}</h3><p>${copy}</p></li>`).join('')}</ol>
       <div class="wallet-guide"><div class="wallet-guide-title"><span class="eyebrow">내 지갑</span><h3>잔액은 이렇게 표시돼요</h3></div>
         <div class="wallet-states">${[['clock', '적립 예정', '교환을 신청하고 제휴사 승인을 기다리는 포인트예요.'], ['wallet', '사용 가능', '지금 출금하거나 쿠폰을 사고 선물할 수 있는 포인트예요.'], ['bank', '처리 중', '출금을 신청해 지급 결과를 기다리는 포인트예요.']].map(([glyph, title, copy]) => `<div>${icon(glyph, 20)}<div><strong>${title}</strong><p>${copy}</p></div></div>`).join('')}</div>
       </div>
     </section>
-    <section class="cta-band"><div class="container cta-inner"><div><h2>가입 축하 ${format(state.settings.signupBonus)} P를 더 드려요</h2><p>${bonusWhen(state.settings)} 지급돼요. 카카오·네이버로 3초 만에 시작하고, 친구를 초대하면 둘 다 ${format(state.settings.referralBonus)} P!</p></div>
+    `}
+    ${floor ? '' : `<section class="cta-band"><div class="container cta-inner"><div><h2>가입 축하 ${format(state.settings.signupBonus)} P를 더 드려요</h2><p>${bonusWhen(state.settings)} 지급돼요. 카카오·네이버로 3초 만에 시작하고, 친구를 초대하면 둘 다 ${format(state.settings.referralBonus)} P!</p></div>
       <div class="cta-actions">${button('회원가입', '#signup', 'btn lime', 'arrow')}<a class="btn ghost" href="#login">로그인</a></div></div></section>
-    <section class="help-section section" id="support"><div class="container">
+    `}
+    ${floor && floor !== 'support' ? '' : `<section class="help-section section" id="support"><div class="container">
       <div class="section-head">${heading('고객센터', '무엇을 도와드릴까요?', `자주 묻는 질문을 먼저 확인해 보세요. 고객센터 ${config.support} · ${config.hours}`)}${button('1:1 문의하기', '#app/user/support', 'btn outline')}</div>
       <div class="help-grid"><div class="panel"><h3>자주 묻는 질문</h3>${faqList(faqFor(state.settings))}</div><div class="panel"><h3>공지사항</h3>${announcementList(state.announcements)}</div></div>
     </div></section>
+    `}
   </main>${footer(state)}`;
 }
 

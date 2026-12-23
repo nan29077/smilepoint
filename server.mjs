@@ -14,7 +14,8 @@ import { isIP } from 'node:net';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clean, dispatch, ops } from './actions.js';
-import { bankCodes, testPassword } from './catalog.js';
+import { bankCodes, escape, testPassword } from './catalog.js';
+import { findTheme } from './views/themes.js';
 import { providerConfig, pendingJobs, finishJob, staleVoucherJobs } from './provider-jobs.mjs';
 import { createPayoutProvider } from './payout.mjs';
 import { createPg } from './pg.mjs';
@@ -1346,12 +1347,44 @@ async function handleApi(request, response, url) {
 }
 
 // ───────── 정적 파일 ─────────
-const rootFiles = new Set(['/index.html', '/styles.css', '/app.js', '/catalog.js', '/state.js', '/actions.js']);
+const rootFiles = new Set(['/index.html', '/styles.css', '/views/palette.css', '/views/themes.css', '/app.js', '/catalog.js', '/state.js', '/actions.js']);
 const contentTypes = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2',
 };
-function serveStatic(request, response, path) {
+// 공유 서비스는 자바스크립트를 실행하지 않으므로 최초 HTML에 테마별 메타 정보를 담는다.
+// 주소에 지정한 테마는 미리보기 전용이다. 요청의 Host·임의 쿼리를 카드에 복사하지 않는다.
+const shareBase = new URL(publicUrl);
+shareBase.username = shareBase.password = shareBase.search = shareBase.hash = '';
+if (!shareBase.pathname.endsWith('/')) shareBase.pathname += '/';
+function indexPage(file, url) {
+  const preview = findTheme(url.searchParams.get('theme'));
+  const theme = preview ?? findTheme(db.settings.appearance.theme);
+  const original = theme.id === 'original';
+  const base = `theme-${theme.id}`;
+  const image = new URL('assets/' + (original ? 'share-card-social-v3.jpg' : base + '-share.jpg'), shareBase);
+  const canonical = new URL(shareBase);
+  if (preview) canonical.searchParams.set('theme', theme.id);
+  const meta = { 'og:url': canonical.href, 'og:image': image.href, 'twitter:image': image.href };
+  if (!original) {
+    for (const key of ['og', 'twitter']) {
+      meta[key + ':title'] = `스마일 포인트 · ${theme.slogan}`;
+      meta[key + ':description'] = `${theme.slogan} 웹하드 포인트 교환부터 계좌 출금과 쿠폰 쇼핑까지 스마일 포인트에서.`;
+      meta[key + ':image:alt'] = `스마일 포인트 · ${theme.name} · ${theme.slogan}`;
+    }
+  }
+  let html = readFileSync(file, 'utf8').replace(/(<meta (?:name|property)="([^"]+)" content=")[^"]*/g,
+    (tag, start, key) => Object.hasOwn(meta, key) ? start + escape(meta[key]) : tag);
+  if (!original) {
+    html = html
+      .replace('./assets/smile-coin-v1.svg', `./assets/${base}.svg`)
+      .replace(/<link rel="icon" href="\.\/assets\/smile-coin-32\.png"[^>]*>/, '')
+      .replace('./assets/smile-coin-touch.png', `./assets/${base}-touch.png`);
+  }
+  // 압축 캐시는 등록된 테마별로만 구분해 쿼리 개수에 따라 커지지 않게 한다.
+  return { key: (preview ? 'preview-' : '') + theme.id, body: Buffer.from(html) };
+}
+function serveStatic(request, response, path, url) {
   if (!['GET', 'HEAD'].includes(request.method)) { response.writeHead(405, { Allow: 'GET, HEAD' }).end(); return; }
   if (path === '/') path = '/index.html';
   const permitted = rootFiles.has(path) || /^\/views\/[a-z]+\.js$/.test(path) || /^\/assets\/[a-z0-9][a-z0-9-]*\.(svg|jpg|webp|png|woff2)$/.test(path);
@@ -1363,30 +1396,31 @@ function serveStatic(request, response, path) {
   const info = statSync(file);
   const type = contentTypes[extname(file)] || 'application/octet-stream';
   // 캐시: 버전(?v=)이 붙은 파일은 1년, 이미지는 7일, 나머지(index.html·버전 없는 모듈)는 매번 확인
-  const cache = /^\?v=[\w.-]+$/.test(request.url.slice(request.url.indexOf('?') >= 0 ? request.url.indexOf('?') : request.url.length)) ? 'public, max-age=31536000, immutable'
+  const page = path === '/index.html' ? indexPage(file, url) : null;
+  const cache = !page && /^\?v=[\w.-]+$/.test(url.search) ? 'public, max-age=31536000, immutable'
     : path.startsWith('/assets/') ? 'public, max-age=604800' : 'no-cache';
-  const etag = `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}"`;
+  const etag = page ? `"${createHash('sha256').update(page.body).digest('base64url')}"` : `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}"`;
   const base = { 'Content-Type': type, 'Cache-Control': cache, ETag: etag, Vary: 'Accept-Encoding', ...securityHeaders };
   if (request.headers['if-none-match'] === etag) { response.writeHead(304, base).end(); return; }
   // 글자 파일(html·css·js·svg)은 brotli 또는 gzip으로 압축해 보낸다 (파일이 바뀔 때까지 메모리에 보관)
   const accept = String(request.headers['accept-encoding'] ?? '');
   const encoding = /\b(text|svg)/.test(type) && info.size > 1024 ? (/\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : '') : '';
   if (encoding) {
-    const body = compressed(file, info, encoding);
+    const body = compressed(file, info, encoding, page);
     response.writeHead(200, { ...base, 'Content-Encoding': encoding, 'Content-Length': body.length });
     response.end(request.method === 'HEAD' ? undefined : body);
     return;
   }
-  response.writeHead(200, { ...base, 'Content-Length': info.size });
-  if (request.method === 'HEAD') response.end();
+  response.writeHead(200, { ...base, 'Content-Length': page?.body.length ?? info.size });
+  if (request.method === 'HEAD' || page) response.end(request.method === 'HEAD' ? undefined : page.body);
   else createReadStream(file).on('error', () => response.destroy()).pipe(response);
 }
 const compressCache = new Map();
-function compressed(file, info, encoding) {
-  const key = `${file}:${encoding}`;
+function compressed(file, info, encoding, page) {
+  const key = `${file}:${encoding}:${page?.key ?? ''}`;
   const hit = compressCache.get(key);
   if (hit && hit.mtime === info.mtimeMs && hit.size === info.size) return hit.body;
-  const raw = readFileSync(file);
+  const raw = page?.body ?? readFileSync(file);
   const body = encoding === 'br' ? brotliCompressSync(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9 } }) : gzipSync(raw, { level: 9 });
   compressCache.set(key, { mtime: info.mtimeMs, size: info.size, body });
   return body;
@@ -1403,7 +1437,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname.startsWith('/api/')) return await handleApi(request, response, url);
     if (url.pathname.startsWith('/auth/')) return await handleOAuth(request, response, url);
     if (url.pathname.startsWith('/pay/')) return await handlePg(request, response, url);
-    serveStatic(request, response, path);
+    serveStatic(request, response, path, url);
   } catch (error) {
     // 요청이 너무 큰 경우 등 알려진 오류는 그 상태 코드로 답한다.
     const known = error instanceof S.AppError && error.status >= 400 && error.status < 500;

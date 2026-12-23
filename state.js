@@ -1,4 +1,5 @@
 import { animals, announcementSeeds, bankCodes, banks, bonusWhen, grades, partnerSeeds, productSeeds, testPassword, ticketCategories } from './catalog.js';
+import { appearance, findTheme } from './views/themes.js';
 
 export const storageKey = 'smilepoint-demo-v2';
 export const types = {
@@ -89,7 +90,7 @@ export function freshState(now = new Date()) {
   ];
   const state = {
     version: 2, seq: 1023,
-    settings: { ...feeDefaults, rewardCashout: false, withdrawHoldHours: 0, requireStaffTotp: true, fee: 500, dailyWithdrawLimit: 500000, attendancePoints: 10, attendanceBonus: 50, signupBonus: 1000, referralBonus: 500, bonusMinExchange: 10000, referralMonthlyCap: 10, giftMinimum: 1000, dailyGiftLimit: 100000, maintenance: false, mockWebhardBalance: true, payoutMode: 'api', payoutAutoLimit: 0, ...chargeDefaults },
+    settings: { ...feeDefaults, appearance: appearance(), rewardCashout: false, withdrawHoldHours: 0, requireStaffTotp: true, fee: 500, dailyWithdrawLimit: 500000, attendancePoints: 10, attendanceBonus: 50, signupBonus: 1000, referralBonus: 500, bonusMinExchange: 10000, referralMonthlyCap: 10, giftMinimum: 1000, dailyGiftLimit: 100000, maintenance: false, mockWebhardBalance: true, payoutMode: 'api', payoutAutoLimit: 0, ...chargeDefaults },
     session: null,
     // flow 'push': 웹하드 쪽에서 회원이 전환을 신청하면 수수료를 뺀 포인트가 API로 넘어온다 (미확정 → 확정 요청 → 웹하드 사용 승인)
     // demoAutoApprove: 데모에서 웹하드 서버의 자동 승인을 흉내 낸다 (그린파일은 담당자가 직접 승인하는 예시)
@@ -1757,6 +1758,22 @@ export function updateProduct(state, adminId, productId, { cost, stock, active, 
   Object.assign(product, { cost, stock, active: !!active, supplyPrice: supply, ...(code !== undefined ? { sku: code } : {}) });
   log(state, adminId, '상품 수정', product.name, `${cost.toLocaleString('ko-KR')} P · 공급가 ${supply.toLocaleString('ko-KR')}원 · 재고 ${stock} · ${active ? '판매' : '중지'}${code !== undefined ? ` · 공급사 코드 ${code || '없음'}` : ''}`);
 }
+// 운영 설정과 분리해 테마를 바꾸는 동안 거래 정책은 그대로 둔다.
+export function setAppearance(state, adminId, input) {
+  admin(state, adminId);
+  const next = appearance(input);
+  if (next.theme !== input?.theme || next.motion !== input?.motion) fail('홈페이지 테마와 애니메이션 강도를 확인해 주세요.');
+  const previous = appearance(state.settings.appearance);
+  if (previous.theme === next.theme && previous.motion === next.motion) return previous;
+  const name = id => {
+    const item = findTheme(id);
+    return (item.kind === 'classic' ? '일반형 ' : '건물형 ') + item.name;
+  };
+  const effects = { off: '끄기', low: '약', medium: '중', high: '강' };
+  state.settings.appearance = next;
+  log(state, adminId, '홈페이지 디자인 변경', name(next.theme), `${name(previous.theme)} → ${name(next.theme)} · 애니메이션 ${effects[previous.motion]} → ${effects[next.motion]}`);
+  return next;
+}
 export function updateSettings(state, adminId, input) {
   admin(state, adminId);
   const next = { ...state.settings };
@@ -2035,7 +2052,7 @@ export function memberRow(row) {
 const hideHookCode = hook => hook.data?.code ? { ...hook, data: { ...hook.data, code: '••••••' } } : hook;
 
 // 로그인하지 않은 방문자에게 보내는 운영 설정 (메인·이용 안내·FAQ에 쓰는 값만)
-const publicSettingKeys = ['business', 'legal', 'withdrawFeeRate', 'withdrawalMinimum', 'gradeFeeDiscount', 'dailyWithdrawLimit', 'attendancePoints', 'attendanceBonus', 'signupBonus', 'referralBonus', 'bonusMinExchange', 'referralMonthlyCap', 'giftMinimum', 'dailyGiftLimit', 'maintenance', 'chargeEnabled', 'chargeMinimum', 'chargeMaximum', 'dailyChargeLimit', 'rewardCashout'];
+const publicSettingKeys = ['appearance', 'business', 'legal', 'withdrawFeeRate', 'withdrawalMinimum', 'gradeFeeDiscount', 'dailyWithdrawLimit', 'attendancePoints', 'attendanceBonus', 'signupBonus', 'referralBonus', 'bonusMinExchange', 'referralMonthlyCap', 'giftMinimum', 'dailyGiftLimit', 'maintenance', 'chargeEnabled', 'chargeMinimum', 'chargeMaximum', 'dailyChargeLimit', 'rewardCashout'];
 // 운영진만 쓰는 설정 (지급 자동 승인 한도 등)
 const staffSettingKeys = new Set(['payoutAutoLimit', 'mockWebhardBalance', 'requireStaffTotp']);
 function settingsFor(state, viewer) {
@@ -2606,6 +2623,7 @@ export function normalize(state, demo = true) {
     }
   }
   state.settings = { fee: 500, withdrawalMinimum: 5000, dailyWithdrawLimit: 500000, attendancePoints: 10, attendanceBonus: 50, signupBonus: 1000, referralBonus: 500, giftMinimum: 1000, dailyGiftLimit: 100000, maintenance: false, ...state.settings };
+  state.settings.appearance = appearance(state.settings.appearance);
   state.settings.mockWebhardBalance ??= demo;
   state.settings.payoutMode ??= demo ? 'api' : 'manual';
   state.settings.payoutAutoLimit ??= 0;

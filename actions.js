@@ -140,6 +140,7 @@ export const ops = {
   updateProduct: admin((s, a, p) => S.updateProduct(s, a.id, p.productId, p)),
   createProduct: admin((s, a, p) => S.createProduct(s, a.id, p)),
   updateSettings: admin((s, a, p) => S.updateSettings(s, a.id, p)),
+  setAppearance: admin((s, a, p) => S.setAppearance(s, a.id, p)),
   addAnnouncement: admin((s, a, p) => S.addAnnouncement(s, a.id, p)),
   toggleAnnouncement: admin((s, a, p) => S.toggleAnnouncement(s, a.id, p.id)),
   replyTicket: admin((s, a, p) => S.replyTicket(s, a.id, p.id, p.reply)),

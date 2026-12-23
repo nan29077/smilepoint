@@ -1,16 +1,19 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, actorName, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612172306';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612172306';
-import { slides } from './site.js?v=r2612172306';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612172306';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612172306';
+import { statementsPage } from './settle.js?v=themes-261223';
+import { pendingQueue, settlementTable } from './partner.js?v=themes-261223';
+import { designPanel } from './design.js?v=themes-261223';
+import { appearance, findTheme } from './themes.js?v=themes-261223';
+import { bannerSlides } from './site.js?v=themes-261223';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=themes-261223';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=themes-261223';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
   ['회원·제휴', [['members', 'users', '회원 관리'], ['partners', 'layers', '제휴사 관리'], ['staff', 'key', '운영진 계정']]],
   ['거래 심사', [['requests', 'exchange', '교환·확정 심사'], ['payouts', 'bank', '출금 심사·지급'], ['transactions', 'file', '전체 거래']]],
   ['쇼핑', [['products', 'gift', '쿠폰 상품'], ['orders', 'shop', '쿠폰 주문']]],
+  ['사이트 관리', [['appearance', 'layers', '홈페이지 컨셉 관리']]],
   ['운영', [['statements', 'wallet', '웹하드 정산서'], ['settlement', 'chart', '정산 및 대사'], ['support', 'help', '고객센터'], ['content', 'megaphone', '배너·공지'], ['integrations', 'link', '연동 관리'], ['settings', 'settings', '운영 설정'], ['audit', 'shield', '감사 기록']]],
 ];
 export const adminDescriptions = {
@@ -27,6 +30,7 @@ export const adminDescriptions = {
   orders: '쿠폰 주문과 사용 현황을 확인하세요.',
   settlement: '제휴사별 교환 완료 내역과 정산 금액을 대사하세요.',
   support: '회원 1:1 문의에 답변하세요.',
+  appearance: '일반형과 건물형 중 원하는 디자인을 선택하고 미리 확인하세요.',
   content: '메인 배너 구성을 확인하고 공지사항을 등록·관리하세요.',
   settings: '수수료, 한도, 출금 지급 방식, 적립 포인트 등 서비스 운영 정책을 설정하세요.',
   audit: '관리자의 처리·변경 이력을 확인하세요.',
@@ -241,7 +245,8 @@ function orders(state, me) {
 }
 
 function content(state) {
-  return `${panel('메인 배너', `<div class="card-grid">${slides.map((s, i) => `<article class="content-card"><img src="./assets/${s.image}.jpg" alt="" loading="lazy"><span class="pill complete">${i + 1}번 · 노출 중</span><h3>${s.title.join(' ')}</h3><p class="muted small">${s.label} · 버튼 “${s.button}”</p></article>`).join('')}</div>`)}
+  const t = findTheme(appearance(state.settings.appearance).theme);
+  return `${t.kind === 'building' ? panel('건물형 메인', `<p>현재 ${t.name} 테마의 층별 안내판이 표시됩니다.</p><a class="text-btn" href="#app/admin/appearance">홈페이지 컨셉 관리</a>`) : panel('메인 배너', `<div class="card-grid">${bannerSlides(t.id).map((s, i) => `<article class="content-card"><img src="${s.src}" alt="" loading="lazy"><span class="pill complete">${i + 1}번 · 노출 중</span><h3>${s.title.join(' ')}</h3><p class="muted small">${s.label} · 버튼 “${s.button}”</p></article>`).join('')}</div>`)}
     <div class="dash-grid two-one"><section class="panel"><h2>공지 등록</h2><form class="stack" data-form="announce"><label for="an-title">제목</label><input id="an-title" name="title" maxlength="60" required>
       <label for="an-body">내용</label><textarea id="an-body" name="body" rows="4" maxlength="500" required></textarea><label class="check"><input type="checkbox" name="pinned"> 상단 고정</label><button class="btn primary sm" type="submit">등록</button></form></section>
     <section class="panel"><h2>공지 목록</h2><ul class="announce-admin">${state.announcements.map(n => `<li class="${n.visible ? '' : 'hidden-item'}"><div><strong>${n.pinned ? '<b class="pin">고정</b>' : ''}${escape(n.title)}</strong><small>${n.date} · ${n.visible ? '노출' : '숨김'}</small></div>${action(n.visible ? '숨기기' : '노출', 'announce-toggle', `data-id="${n.id}"`, 'text-btn')}</li>`).join('')}</ul></section></div>
@@ -476,6 +481,7 @@ export function adminPage(state, me, page, ui, { profilePage, supportPage }) {
     case 'statements': return statementsPage(state, me, ui);
     case 'settlement': return `<div class="tabs">${[7, 14, 30].map(d => `<button type="button" class="tab ${(Number(ui.days) || 14) === d ? 'active' : ''}" data-action="ui" data-key="days" data-value="${d}">최근 ${d}일</button>`).join('')}</div>${settlementTable(state, state.partners, Number(ui.days) || 14)}`;
     case 'support': return supportPage(state, me, true, ui);
+    case 'appearance': return designPanel(state, ui);
     case 'content': return content(state);
     case 'settings': return settings(state);
     case 'audit': return audit(state, ui);
