@@ -32,6 +32,7 @@ test('디자인 선택과 미리보기는 운영 설정을 바꾸지 않으며 �
       assert.ok(home.includes('id="hero"'));
     }else{
       assert.equal(home.match(/<nav class="tower-signs"[^>]*>(.*?)<\/nav>/s)[1].match(/<a href=/g).length,8);
+      assert.match(home,/<h1><span>[^<]+<\/span> <span>[^<]*<em>[^<]+<\/em>[^<]*<\/span><\/h1>/);
       assert.match(home,/class="tower-legal"[\s\S]+href="#terms"[\s\S]+href="#privacy"[\s\S]+data-action="tower-business"/);
       for(const anchor of ['partners','shop','withdraw','guide','support']){
         const floor=themedHome(state,{theme:t.id,motion:'medium'},0,anchor);

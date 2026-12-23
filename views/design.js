@@ -1,7 +1,7 @@
 import { icon } from '../catalog.js';
 import { current } from '../state.js';
-import { appearance, findTheme, themes, motionLevels } from './themes.js?v=themes-261223b';
-import { header, footer, landing, hero } from './site.js?v=themes-261223b';
+import { appearance, findTheme, themes, motionLevels } from './themes.js?v=themes-261223c';
+import { header, footer, landing, hero } from './site.js?v=themes-261223c';
 
 const kindNames = { classic: '일반형', building: '건물형' };
 const intensities = { off:'끄기', low:'약하게', medium:'보통', high:'강하게' };
@@ -96,11 +96,26 @@ export function classicHero(index,choice) {
   const t=findTheme(choice.theme);
   return hero(index,t.id)+particles(t,choice.motion);
 }
+// 첫 줄과 둘째 줄의 강조 어구를 분리해 작은 노트북에서도 두 줄로 정렬한다.
+const towerCopy = {
+  blossom: ['모은 포인트로', '일상에 ', '봄', '을.'],
+  ocean: ['포인트 모아,', '', '가볍게', ' 떠나요.'],
+  maple: ['쌓인 포인트로', '', '풍성한', ' 하루.'],
+  snow: ['포인트는 쌓고,', '', '미소', '는 나누고.'],
+  christmas: ['모은 포인트가', '', '선물', '이 되는 밤.'],
+  valentine: ['포인트에 담아', '', '마음', '을 전해요.'],
+  candy: ['내 포인트로', '', '달콤한', ' 한 입.'],
+  forest: ['포인트가 자라', '', '여유', '가 돼요.'],
+  city: ['나의 포인트,', '', '나다운', ' 선택.'],
+  fantasy: ['별처럼 모은', '나만의 ', '포인트', '.'],
+};
 function tower(state,t,motion) {
+  const [first,lead,accent,tail] = towerCopy[t.id];
   return `<section class="tower" aria-label="${t.name} 층별 서비스">
     <img class="tower-scene" width="1536" height="1024" fetchpriority="high" src="${t.photo}" alt="${t.description}">
     <div class="tower-title"><span><img src="${logo(t)}" width="28" height="28" alt="">SMILE POINT</span>
-      <h1>${t.name}</h1><p>${t.slogan}</p>
+      <h1><span>${first}</span> <span>${lead}<em>${accent}</em>${tail}</span></h1>
+      <p>웹하드 포인트를 한곳에 모아<br>계좌 출금부터 쿠폰 쇼핑까지.</p>
       <a href="#guide">포인트 이용 안내 ${icon('arrow',17)}</a></div>
     ${floorNav(state)}${particles(t,motion)}
   </section>

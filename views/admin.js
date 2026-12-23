@@ -1,12 +1,12 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, actorName, balances, businessFields, direction, feePercent, grade, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=themes-261223b';
-import { pendingQueue, settlementTable } from './partner.js?v=themes-261223b';
-import { designPanel } from './design.js?v=themes-261223b';
-import { appearance, findTheme } from './themes.js?v=themes-261223b';
-import { bannerSlides } from './site.js?v=themes-261223b';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=themes-261223b';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=themes-261223b';
+import { statementsPage } from './settle.js?v=themes-261223c';
+import { pendingQueue, settlementTable } from './partner.js?v=themes-261223c';
+import { designPanel } from './design.js?v=themes-261223c';
+import { appearance, findTheme } from './themes.js?v=themes-261223c';
+import { bannerSlides } from './site.js?v=themes-261223c';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=themes-261223c';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=themes-261223c';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],

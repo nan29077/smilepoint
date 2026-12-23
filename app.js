@@ -1,15 +1,15 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=themes-261223b';
-import { statementDetail } from './views/settle.js?v=themes-261223b';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=themes-261223b';
-import { legalBody } from './views/legal.js?v=themes-261223b';
-import { appearance, findTheme, themes } from './views/themes.js?v=themes-261223b';
-import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=themes-261223b';
-import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=themes-261223b';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=themes-261223b';
-import { notificationList, shopLocked } from './views/user.js?v=themes-261223b';
+import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=themes-261223c';
+import { statementDetail } from './views/settle.js?v=themes-261223c';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=themes-261223c';
+import { legalBody } from './views/legal.js?v=themes-261223c';
+import { appearance, findTheme, themes } from './views/themes.js?v=themes-261223c';
+import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=themes-261223c';
+import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=themes-261223c';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=themes-261223c';
+import { notificationList, shopLocked } from './views/user.js?v=themes-261223c';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
