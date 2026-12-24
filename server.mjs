@@ -13,7 +13,7 @@ import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clean, dispatch, ops } from './actions.js';
+import { clean, dispatch, ops, sanitizeInput } from './actions.js';
 import { bankCodes, escape, testPassword } from './catalog.js';
 import { findTheme } from './views/themes.js';
 import { providerConfig, pendingJobs, finishJob, staleVoucherJobs } from './provider-jobs.mjs';
@@ -369,7 +369,7 @@ function readBody(request, limit = 1024 * 1024) {
       try {
         const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
-        resolve(value);
+        resolve(sanitizeInput(value));
       } catch { reject(new S.AppError('잘못된 요청 형식입니다.', 400)); }
     });
     request.on('error', reject);
@@ -510,7 +510,7 @@ async function handlePartnerInbound(request, response, url, partnerId) {
   let raw = '';
   try { raw = await readRaw(request, 64 * 1024); } catch (error) { return finish(error.status === 413 ? 413 : 400, { error: error.status === 413 ? 'payload_too_large' : 'invalid_request' }); }
   let body = null;
-  try { body = raw ? JSON.parse(raw) : null; } catch { /* JSON이 아닌 규격(폼 등)은 어댑터가 raw로 해석한다 */ }
+  try { body = raw ? sanitizeInput(JSON.parse(raw)) : null; } catch { /* JSON이 아닌 규격(폼 등)은 어댑터가 raw로 해석한다 */ }
   let parsed;
   try {
     parsed = await adapter.inbound({ partner: { id: partner.id, name: partner.name }, secret: partner.webhookSecret, headers: request.headers, raw, body, query: url.searchParams });
@@ -575,7 +575,7 @@ async function handlePartnerApi(request, response, url) {
   if (request.method === 'POST') {
     try {
       raw = await readRaw(request, 16 * 1024);
-      if (raw) { body = JSON.parse(raw); if (!body || typeof body !== 'object' || Array.isArray(body)) throw new S.AppError('잘못된 요청 형식입니다.', 400); }
+      if (raw) { body = JSON.parse(raw); if (!body || typeof body !== 'object' || Array.isArray(body)) throw new S.AppError('잘못된 요청 형식입니다.', 400); body = sanitizeInput(body); }
     } catch (error) { return finish(error.status === 413 ? 413 : 400, { error: error.status === 413 ? 'payload_too_large' : 'invalid_json', message: error.status === 413 ? error.message : '잘못된 요청 형식입니다.' }); }
   }
   // 요청 서명: 서명 필수로 설정한 제휴사는 X-SmilePoint-Timestamp(유닉스 초)와
@@ -1353,7 +1353,8 @@ async function handleApi(request, response, url) {
     const { op, payload: raw = {} } = await readBody(request);
     // 본문을 기다리는 동안 다른 요청이 계정을 바꿨을 수 있으므로(정지·탈퇴·오류 복구) 요청한 사람을 다시 확인한다.
     viewer = viewerOf(request);
-    const payload = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    // 요청 값은 먼저 정리한다 (toString 같은 이름을 가진 객체가 글자 자리에 오면 아래 사전 검사에서 서버 오류가 난다).
+    const payload = raw && typeof raw === 'object' && !Array.isArray(raw) ? sanitizeInput(raw) : {};
     const spec = typeof op === 'string' && Object.hasOwn(ops, op) ? ops[op] : null;
     const who = ip(request);
     const email = String(payload.email ?? '').trim().toLowerCase().slice(0, 200);

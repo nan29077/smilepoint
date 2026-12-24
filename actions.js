@@ -204,6 +204,19 @@ const maintenanceBlocked = new Set(['callLink', 'callBalance', 'callExchange', '
 
 // 운영 모드에서 2단계 인증을 켜지 않은 운영진이 할 수 있는 일 (인증 설정과 계정 기본 관리만)
 const totpExempt = new Set(['logout', 'setupTotp', 'enableTotp', 'changePassword', 'updateProfile', 'setPhoto', 'readAll']);
+
+// 요청 값 정리: 객체 안의 toString·valueOf·__proto__·constructor 같은 이름은 지운다.
+// 글자·숫자가 올 자리에 { "toString": 1 } 같은 객체를 보내면 String()·Number()가 '서버 오류'(500)로 끝나므로,
+// 그런 값은 보통 객체로 바꿔 각 기능의 형식 검사에서 걸러지게 한다. 너무 깊은 값도 잘라 낸다.
+const unsafeKeys = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'toJSON', 'toLocaleString']);
+export function sanitizeInput(value, depth = 0) {
+  if (!value || typeof value !== 'object') return value;
+  if (depth > 6) return null;
+  if (Array.isArray(value)) return value.slice(0, 1000).map(item => sanitizeInput(item, depth + 1));
+  const out = {};
+  for (const key of Object.keys(value)) if (!unsafeKeys.has(key)) out[key] = sanitizeInput(value[key], depth + 1);
+  return out;
+}
 export function dispatch(state, actorId, op, payload = {}, options = {}) {
   const demo = options.demo ?? true;
   const spec = Object.hasOwn(ops, op) ? ops[op] : null;
@@ -221,7 +234,7 @@ export function dispatch(state, actorId, op, payload = {}, options = {}) {
     if (state.settings?.maintenance && actor.role === 'user' && maintenanceBlocked.has(op)) throw new S.AppError('서비스 점검 중이라 잠시 이용할 수 없습니다. 점검이 끝난 뒤 다시 시도해 주세요.', 503);
   }
   if (state.settings?.maintenance && op === 'signup') throw new S.AppError('서비스 점검 중에는 회원가입을 할 수 없습니다.', 503);
-  return spec.run(state, actor, payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}, { ...options, demo });
+  return spec.run(state, actor, payload && typeof payload === 'object' && !Array.isArray(payload) ? sanitizeInput(payload) : {}, { ...options, demo });
 }
 
 // 응답에 비밀번호 해시 등이 섞이지 않도록 정리한다.

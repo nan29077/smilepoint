@@ -1,6 +1,6 @@
 {
   "name": "smilepoint",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,8 @@
     "test": "node --test --test-concurrency=1",
     "sim": "node tools/integration-sim.mjs",
     "fuzz": "node tools/fuzz.mjs",
+    "fuzz:input": "node tools/type-fuzz.mjs",
+    "ui": "node tools/ui-check/run.mjs",
     "ledger": "node tools/ledger-check.mjs",
     "restore": "node tools/backup-restore.mjs"
   },

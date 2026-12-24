@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { usableCoupon, activeEvents, balances, callPoints, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, giftFeeRateFor, grade, memberFee, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612240030';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612241807';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -146,7 +146,7 @@ function overview(state, me) {
       ${panel('최근 거래', table(state, rows.slice(0, 6), me), button('전체 내역', '#app/user/activity', 'text-btn', 'chevron'))}
       ${panel('연결된 웹하드', linked.length ? `<ul class="link-list">${linked.map(item => `<li><span class="partner-logo ${item.color} sm">${escape(item.initials)}</span><div><strong>${escape(item.name)}</strong><small>${escape(me.links[item.id].loginId)}</small></div><b>${item.flow !== 'pull' ? (unconfirmedFor(state, me.id, item.id) ? '미확정 ' + format(unconfirmedFor(state, me.id, item.id)) + ' P' : '연결됨') : partnerAvailable(state, me.id, item.id) === null ? '승인 시 확인' : format(partnerAvailable(state, me.id, item.id)) + ' P'}</b></li>`).join('')}</ul>` : blank('연결된 웹하드가 없습니다.', 'link'), button('관리', '#app/user/exchange', 'text-btn', 'chevron'))}
     </div>
-    ${picks.length ? panel(affordable.length ? '지금 바꿀 수 있는 쿠폰' : '조금만 더 모으면 받을 수 있어요', `<div class="card-grid product-grid">${picks.map(productCard).join('')}</div>`, button('쇼핑 전체 보기', '#app/user/shop', 'text-btn', 'chevron')) : ''}
+    ${picks.length ? panel(affordable.length ? '지금 바꿀 수 있는 쿠폰' : '조금만 더 모으면 받을 수 있어요', `<div class="card-grid four product-grid">${picks.map(productCard).join('')}</div>`, button('쇼핑 전체 보기', '#app/user/shop', 'text-btn', 'chevron')) : ''}
     ${panel('공지사항', announcementList(state.announcements.slice(0, 3)))}`;
 }
 
@@ -403,7 +403,7 @@ export function profilePage(state, me) {
         <label for="profile-email">이메일</label><input id="profile-email" value="${escape(shownEmail(me))}" disabled>
         ${isUser && (me.bank || me.bankRequest) ? '<p class="muted small">출금 계좌를 등록해 이름은 바꿀 수 없습니다.</p>' : ''}
         <button class="btn primary sm" type="submit">저장</button></form></section>
-      ${isUser ? `<section class="panel"><h2>알림 설정</h2><form class="stack" data-form="notify">${notifyOptions(state).map(([k, l, note, off]) => `<label class="switch"><input type="checkbox" name="${k}" ${me.notify?.[k] && !off ? 'checked' : ''} ${off ? 'disabled' : ''} data-autosubmit><i></i>${l}${note ? ` <small class="muted">${note}</small>` : ''}</label>`).join('')}</form>
+      ${isUser ? `<section class="panel"><h2>알림 설정</h2><form class="stack" data-form="notify">${notifyOptions(state).map(([k, l, note, off]) => `<label class="switch"><input type="checkbox" name="${k}" ${me.notify?.[k] && !off ? 'checked' : ''} ${off ? 'disabled' : ''} data-autosubmit><i></i><span class="switch-text"><span>${l}</span>${note ? `<small class="muted">${note}</small>` : ''}</span></label>`).join('')}</form>
         <p class="muted small">앱 안 알림(종 모양)은 설정과 관계없이 항상 받습니다.</p></section>
       <section class="panel"><h2>출금 계좌</h2>${me.bank ? `<p><b>${escape(me.bank.bank)}</b> ${maskAccount(me.bank.number)} ${pill('인증', 'complete')}</p>` : '<p class="muted small">등록된 계좌가 없습니다.</p>'}${button(me.bank ? '계좌 관리' : '계좌 등록', '#app/user/withdrawal', 'text-btn', 'chevron')}</section>` : ''}
       <section class="panel"><h2>로그인 · 보안</h2><p class="muted small">가입 방법 <b>${providerName(me.provider)}</b>${me.lastLogin ? ' · 최근 로그인 ' + showTime(me.lastLogin) : ''}</p>

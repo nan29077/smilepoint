@@ -178,7 +178,7 @@ export function transactionLabel(state, row) {
   if (row.type === 'reversal') return escape(partnerName(state, row.partner)) + ' 교환 회수 · ' + escape(row.memo ?? '');
   if (row.type === 'coupon') return escape(productName(state, row.product));
   if (row.type === 'withdrawal') return escape(row.bank ?? '등록 계좌') + ' · 실수령 ' + format(row.points - (row.fee ?? 0)) + '원';
-  if (row.type === 'gift_out' || row.type === 'gift_in') return (row.type === 'gift_out' ? '받는 분 ' : '보낸 분 ') + escape(row.counterpartName ?? '');
+  if (row.type === 'gift_out' || row.type === 'gift_in') return (row.type === 'gift_out' ? '받는 분 ' : '보낸 분 ') + escape(row.counterpartName ?? account(state, row.counterpart)?.name ?? '');
   return escape(row.memo ?? '');
 }
 const signed = row => (direction(row) === 'in' ? '+' : '−') + format(Math.abs(row.points)) + ' P';
@@ -196,7 +196,7 @@ export function table(state, rows, viewer, { actions = true, showUpdate = false,
   const named = rows.slice(0, limit).map(row => row.counterpart ? { ...row, counterpartName: account(state, row.counterpart)?.name } : row);
   return `<div class="table-scroll"><table><thead><tr>${select ? '<th scope="col"><input type="checkbox" data-select-all aria-label="전체 선택"></th>' : ''}<th scope="col">거래</th>${showUser ? '<th scope="col">회원</th>' : ''}<th scope="col">신청일</th><th scope="col" class="numeric">포인트</th><th scope="col">상태</th>${showUpdate ? '<th scope="col">최종 변경</th>' : ''}${actions ? '<th scope="col"><span class="sr-only">상세 및 처리</span></th>' : ''}</tr></thead>
     <tbody>${named.map(row => `<tr>${select ? `<td>${row.status === 'pending' && !(viewer.role === 'partner' && row.partnerApproved) ? `<input type="checkbox" data-select value="${escape(row.id)}" aria-label="${escape(row.id)} 선택">` : ''}</td>` : ''}
-      <td><strong>${types[row.type]} · ${transactionLabel(state, row)}</strong><small>${escape(row.id)}</small></td>
+      <td class="tx"><strong>${types[row.type]} · ${transactionLabel(state, row)}</strong><small>${escape(row.id)}</small></td>
       ${showUser ? `<td>${escape(account(state, row.userId)?.name ?? '—')}</td>` : ''}<td>${showTime(row.date)}</td>
       <td class="numeric ${signed(row)[0] === '+' ? 'plus' : 'minus'}">${signed(row)}</td><td>${statusPill(row, viewer)}</td>
       ${showUpdate ? `<td>${row.updated ? showTime(row.updated) : '—'}</td>` : ''}

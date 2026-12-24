@@ -2118,7 +2118,7 @@ export function updateSettings(state, adminId, input) {
     next.legal = { effective, final };
   }
   state.settings = next;
-  log(state, adminId, '설정 변경', '운영 설정', `출금 수수료 ${percent(next.withdrawFeeRate)}(부가세 포함)${next.gradeFeeDiscount ? ' · 등급 할인' : ''}${next.giftFeeRate ? ` · 선물 수수료 ${percent(next.giftFeeRate)}` : ''} · 최소 출금 ${next.withdrawalMinimum.toLocaleString('ko-KR')} P · 충전 ${next.chargeEnabled ? `${next.chargeMinimum.toLocaleString('ko-KR')}~${next.chargeMaximum.toLocaleString('ko-KR')} P` : '중지'} · 출석 ${next.attendancePoints} P · 선물 한도 ${next.dailyGiftLimit} P · 지급 ${next.payoutMode === 'api' ? '지급대행 API' + (next.payoutAutoLimit ? ` (자동 승인 ${next.payoutAutoLimit.toLocaleString('ko-KR')} P 이하)` : '') : '수동'}${next.maintenance ? ' · 점검 모드' : ''}`);
+  log(state, adminId, '설정 변경', '운영 설정', `출금 수수료 ${percent(next.withdrawFeeRate)}(부가세 포함)${next.gradeFeeDiscount ? ' · 등급 할인' : ''}${next.giftFeeRate ? ` · 선물 수수료 ${percent(next.giftFeeRate)}` : ''} · 최소 출금 ${next.withdrawalMinimum.toLocaleString('ko-KR')} P · 충전 ${next.chargeEnabled ? `${next.chargeMinimum.toLocaleString('ko-KR')}~${next.chargeMaximum.toLocaleString('ko-KR')} P` : '중지'} · 출석 ${next.attendancePoints} P · 선물 한도 ${next.dailyGiftLimit.toLocaleString('ko-KR')} P · 지급 ${next.payoutMode === 'api' ? '지급대행 API' + (next.payoutAutoLimit ? ` (자동 승인 ${next.payoutAutoLimit.toLocaleString('ko-KR')} P 이하)` : '') : '수동'}${next.maintenance ? ' · 점검 모드' : ''}`);
 }
 // 사업자 정보 항목과 최대 길이
 export const businessFields = { company: 40, ceo: 20, bizNo: 12, mailOrderNo: 40, address: 100, email: 60, phone: 20, privacyOfficer: 60, hosting: 40 };

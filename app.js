@@ -1,15 +1,15 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612240030';
-import { statementDetail } from './views/settle.js?v=r2612240030';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612240030';
-import { legalBody } from './views/legal.js?v=r2612240030';
-import { appearance, findTheme, themes } from './views/themes.js?v=r2612240030';
-import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612240030';
-import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612240030';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612240030';
-import { notificationList, shopLocked } from './views/user.js?v=r2612240030';
+import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612241807';
+import { statementDetail } from './views/settle.js?v=r2612241807';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612241807';
+import { legalBody } from './views/legal.js?v=r2612241807';
+import { appearance, findTheme, themes } from './views/themes.js?v=r2612241807';
+import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612241807';
+import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612241807';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612241807';
+import { notificationList, shopLocked } from './views/user.js?v=r2612241807';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -37,7 +37,10 @@ const live = () => server.mode === 'server';
 
 // ───────── 데이터 계층: 서버가 있으면 API, 없으면(GitHub Pages 등) 브라우저 저장소 ─────────
 async function api(path, body) {
-  const response = await fetch(path, body === undefined ? { credentials: 'same-origin' } : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-SmilePoint': '1' }, body: JSON.stringify(body) });
+  let response;
+  // 연결이 끊겼을 때 브라우저의 영문 오류(Failed to fetch) 대신 안내 문구를 보여 준다.
+  try { response = await fetch(path, body === undefined ? { credentials: 'same-origin' } : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-SmilePoint': '1' }, body: JSON.stringify(body) }); }
+  catch { throw Object.assign(new Error('서버에 연결하지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.'), { status: 0 }); }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(data.error || data.message || '요청을 처리하지 못했습니다.'), { status: response.status, need: data.need });
   return data;
@@ -859,7 +862,13 @@ document.addEventListener('click', event => {
   const trigger = event.target.closest('[data-action]');
   if (trigger?.dataset.busy) return;
   // 오류는 한 곳에서 안내로 보여 준다 (finally를 따로 붙이면 같은 오류가 '처리되지 않은 오류'로 한 번 더 남는다).
-  const task = onAction(event).catch(error => notify(error.message, 'error'));
+  // 다른 탭·다른 운영진이 먼저 처리해 화면의 대상이 사라진 경우(자바스크립트 오류)는 영문 오류 대신 안내하고 최신 데이터로 다시 그린다.
+  const task = onAction(event).catch(error => {
+    if (!(error instanceof TypeError || error instanceof ReferenceError)) return notify(error.message, 'error');
+    console.warn(error);
+    notify('화면 정보가 최신이 아닙니다. 새로 불러왔으니 다시 시도해 주세요.', 'error');
+    resync();
+  });
   if (trigger && trigger.isConnected && !['close', 'ui', 'site-menu', 'dash-menu', 'slide', 'prev', 'next', 'category', 'qty', 'fill', 'template', 'toggle-password'].includes(trigger.dataset.action)) {
     trigger.dataset.busy = '1';
     trigger.setAttribute('aria-busy', 'true');
@@ -1081,11 +1090,20 @@ app.addEventListener('touchend', event => {
 
 // 화면은 즉시 바꾸고, 서버 모드면 최신 데이터를 받아 달라진 경우에만 다시 그린다.
 let navSeq = 0;
+// 서버의 최신 데이터를 받아 다시 그린다 (실패하면 지금 화면 그대로).
+async function resync() {
+  if (!live()) { render(true); return; }
+  try { state = withServer((await api('./api/state')).state); } catch {}
+  if (modal.open) modal.close();
+  render(true);
+}
 window.addEventListener('hashchange', async () => {
   if (!state) return;
   if (modal.open) modal.close();
   closeMenus();
   dirty = false;
+  // 다른 탭에서 로그인한 뒤 이 탭에서 대시보드로 옮겨 온 경우: 로그인 화면으로 보내기 전에 서버의 로그인 상태를 먼저 확인한다.
+  if (live() && !me() && getRoute().view === 'dashboard') { try { state = withServer((await api('./api/state')).state); } catch {} }
   render();
   if (!live()) return;
   const seq = ++navSeq;

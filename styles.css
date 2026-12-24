@@ -12,7 +12,8 @@
   --radius: 21px;
 }
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 300px; }
+/* 한글은 띄어쓰기 단위로 줄을 바꾼다 (낱말 중간에서 끊기지 않게). 자리가 정말 모자랄 때만 낱말 안에서 끊는다. */
+body { margin: 0; min-width: 300px; word-break: keep-all; overflow-wrap: anywhere; }
 a { color: inherit; text-decoration: none; }
 button, input, textarea, select { font: inherit; }
 button { color: inherit; }
@@ -241,6 +242,9 @@ thead { background: #f3f7f2; color: #4b6455; }
 th, td { padding: 11px 12px; white-space: nowrap; }
 tbody tr + tr { border-top: 1px solid #edf0ec; }
 td strong, td small { display: block; }
+/* 거래 이름 칸은 자리가 모자라면 줄을 바꾼다 (좁은 패널에서 상태·상세 칸이 가로 스크롤 뒤로 숨지 않게). */
+td.tx { white-space: normal; min-width: 170px; }
+td.tx strong { word-break: keep-all; overflow-wrap: anywhere; }
 td small { margin-top: 4px; color: var(--muted); }
 .numeric { font-weight: 800; font-variant-numeric: tabular-nums; }
 .empty { min-height: 120px; display: grid; place-content: center; justify-items: center; color: var(--muted); font-size: 14px; }
@@ -640,8 +644,8 @@ dialog.wide { max-width: min(720px, calc(100% - 28px)); }
 .link-list b { color: var(--green); }
 .mini-dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 12px; padding: 10px; border-radius: 11px; background: #f5f8f4; }
 .partner-card.admin .mini-dl { grid-template-columns: repeat(3, 1fr); }
-.mini-dl dt { font-size: 12px; color: var(--muted); }
-.mini-dl dd { margin: 2px 0 0; font-size: 13px; font-weight: 800; }
+.mini-dl dt { font-size: 12px; color: var(--muted); word-break: keep-all; }
+.mini-dl dd { margin: 2px 0 0; font-size: 13px; font-weight: 800; word-break: keep-all; }
 .partner-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .partner-card.linked { border-color: #a8cdb3; box-shadow: var(--shadow); }
 .partner-card.inactive { opacity: .6; }
@@ -708,6 +712,8 @@ dialog.wide { max-width: min(720px, calc(100% - 28px)); }
 .summary-strip > div + div { border-left: 1px solid var(--line); }
 .summary-strip span { display: block; font-size: 12px; color: var(--muted); }
 .summary-strip strong { font-size: 19px; letter-spacing: -.03em; }
+/* 값 아래의 보충 설명은 다음 줄에 둔다 (값 바로 옆에 붙어 '33,600 P혜택…'처럼 보이지 않게). */
+.summary-strip > div > small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
 .summary-strip.compact { margin: 12px 0; } .summary-strip.compact > div { padding: 10px 13px; }
 .plus { color: #1c7a47; } .minus { color: #b2453f; }
 td.wrap { white-space: normal; min-width: 220px; }
@@ -723,6 +729,9 @@ td code, .endpoint-list code { background: #f1f5f1; padding: 2px 6px; border-rad
 .contact-card { display: grid; gap: 8px; align-content: start; }
 .switch { display: flex !important; align-items: center; gap: 10px; font-size: 14px !important; font-weight: 600 !important; cursor: pointer; }
 .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+/* 이름과 설명이 함께 있는 스위치: 이름 아래에 설명을 둔다 (한 줄에 나란히 두면 이름이 글자 단위로 꺾인다). */
+.switch-text { display: grid; gap: 2px; min-width: 0; }
+.switch-text small { font-weight: 500; line-height: 1.45; }
 .switch i { width: 42px; height: 24px; border-radius: 24px; background: #cfd9d1; position: relative; flex-shrink: 0; transition: background .2s; }
 .switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 1px 3px #0003; }
 .switch input:checked + i { background: var(--green); }
@@ -739,9 +748,10 @@ td code, .endpoint-list code { background: #f1f5f1; padding: 2px 6px; border-rad
 /* 웹하드 관리자 */
 .bulk-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .status-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
-.status-list li { display: flex; align-items: center; gap: 9px; font-size: 14px; }
+.status-list li { display: flex; align-items: center; gap: 9px; font-size: 14px; word-break: keep-all; }
+.status-list li > i { flex: none; }
 .status-list i { width: 9px; height: 9px; border-radius: 50%; background: #3cb371; box-shadow: 0 0 0 4px #3cb37122; }
-.status-list small { margin-left: auto; color: var(--muted); }
+.status-list small { margin-left: auto; color: var(--muted); text-align: right; }
 .endpoint-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 9px; }
 .endpoint-list li { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 2px 8px; align-items: center; }
 /* 긴 API 경로·본문 예시는 좁은 칸(노트북 화면의 오른쪽 열)에서도 칸 안에서 줄바꿈한다 */
