@@ -274,7 +274,10 @@ function dailyLedgerCheck() {
   } catch (error) { console.error('[원장 점검] 실행 오류:', error.message); }
 }
 dailyLedgerCheck();
-setInterval(() => { const before = db.ledgerCheck?.at; dailyLedgerCheck(); if (db.ledgerCheck?.at !== before) persist(); uploadBackup().catch(() => {}); }, 3600000).unref();
+// 쿠폰 만료 임박 알림 (7일 전·하루 전): 시작할 때와 1시간마다 확인한다.
+const couponReminders = () => { try { return S.couponExpiryReminders(db); } catch (error) { console.error('[쿠폰] 만료 알림 오류:', error.message); return 0; } };
+couponReminders();
+setInterval(() => { const before = db.ledgerCheck?.at; dailyLedgerCheck(); const reminded = couponReminders(); if (db.ledgerCheck?.at !== before || reminded) persist(); uploadBackup().catch(() => {}); }, 3600000).unref();
 persist();
 if (revokeAtBoot.size) persistSessions();
 
@@ -311,10 +314,13 @@ function startSession(accountId, remember = true) {
 }
 function revokeSessions(accountId, exceptToken = '') {
   const keep = exceptToken ? tokenKey(exceptToken) : '';
-  let changed = false;
-  for (const [key, entry] of Object.entries(sessions)) if (entry.accountId === accountId && key !== keep) { delete sessions[key]; changed = true; }
-  if (changed) persistSessions();
+  let count = 0;
+  for (const [key, entry] of Object.entries(sessions)) if (entry.accountId === accountId && key !== keep) { delete sessions[key]; count++; }
+  if (count) persistSessions();
+  return count;
 }
+// 이 계정으로 로그인해 있는 기기 수 (만료된 세션 제외)
+const sessionCount = accountId => { const now = Date.now(); return Object.values(sessions).filter(entry => entry.accountId === accountId && entry.expires > now).length; };
 function endSession(request) {
   const token = cookies(request).sp_sid;
   if (token) { delete sessions[tokenKey(token)]; persistSessions(); }
@@ -471,6 +477,7 @@ async function handleOAuth(request, response, url) {
     }
     // 이메일 소유가 확인되지 않았던 계정을 소셜 로그인으로 넘겨받은 경우: 그 계정에 남아 있던 로그인을 모두 끊는다.
     if (db.session?.revokeOthers) revokeSessions(account.id);
+    S.noteLogin(db, account.id, { ip: ip(request), ua: request.headers['user-agent'] ?? '' });
     persist();
     redirect(`/#app/${account.role}/overview`, { 'Set-Cookie': [startSession(account.id), clear] });
   } catch (error) {
@@ -797,6 +804,66 @@ async function runCall(op, userId, payload, started) {
   if (status === 'unknown') return { result: { pending: true, exCode: attempt.id, message: `${partner.name}에서 응답을 받지 못해 결과를 확인하고 있어요. 포인트가 차감됐다면 되돌린 뒤 알려 드릴게요.` } };
   return { result: done.result.row };
 }
+// ───────── 호출 방식 웹하드 연결 테스트 (최고 관리자 > 제휴사 관리) ─────────
+// 테스트용 웹하드 아이디·비밀번호로 포인트 조회를 한 번 부르고, 어디에서 막히는지 단계별로 알려 준다:
+//   호출 주소 → 주소 조회(DNS) → 접속·응답 → 디코딩 주소 호출(웹하드가 우리에게) → 결과 코드
+// 포인트는 움직이지 않는다 (조회만 한다). 비밀번호는 이 호출에만 쓰고 저장·기록하지 않는다.
+const probes = new Map(); // partnerId → { hits: [{ ip, allowed }] } : 테스트 중 들어온 디코딩 호출
+const probeFailures = {
+  ENOTFOUND: ['주소를 찾지 못했습니다 (DNS).', '호출 주소의 도메인 철자를 확인해 주세요.'],
+  EAI_AGAIN: ['주소 조회가 일시적으로 실패했습니다 (DNS).', '잠시 뒤 다시 시도해 주세요. 계속되면 도메인의 DNS 설정을 확인해 주세요.'],
+  ECONNREFUSED: ['접속이 거부되었습니다.', '웹하드 서버가 켜져 있는지, 주소의 포트가 맞는지 확인해 주세요.'],
+  EHOSTUNREACH: ['웹하드 서버에 닿지 못했습니다.', '웹하드 서버 상태와 네트워크 경로를 확인해 주세요.'],
+  ENETUNREACH: ['웹하드 서버에 닿지 못했습니다.', '우리 서버의 외부 통신과 웹하드 서버 상태를 확인해 주세요.'],
+  ECONNRESET: ['응답 도중 연결이 끊겼습니다.', '웹하드 방화벽·보안 장비가 연결을 끊었을 수 있습니다. 웹하드가 우리 서버 IP를 허용했는지 확인해 주세요.'],
+  TIMEOUT: [`${CALL_TIMEOUT / 1000}초 안에 응답이 없었습니다.`, '웹하드 방화벽이 우리 서버 IP를 허용했는지 확인해 주세요. 허용 전에는 보통 응답 없이 시간만 지납니다.'],
+  BLOCKED_PRIVATE_ADDRESS: ['내부망 주소라 호출하지 않았습니다.', '외부에서 접속할 수 있는 공인 주소를 등록해 주세요.'],
+  HTTPS_ONLY: ['허용되지 않는 주소 형식입니다.', 'https:// 또는 http:// 로 시작하는 주소를 등록해 주세요.'],
+};
+async function runProbe(payload, started) {
+  const partner = db.partners.find(item => item.id === String(payload.partnerId ?? ''));
+  const adapter = adapterFor(partner);
+  const steps = [];
+  const finish = (extra = {}) => ({ result: { partner: partner.id, live: true, ok: steps.every(step => step.ok !== false) && extra.code === '00', steps, ...extra } });
+  let url = null;
+  try { url = new URL(partner.callUrl); } catch { /* 아래에서 안내 */ }
+  steps.push({ name: '호출 주소', ok: !!url, detail: url ? `${url.protocol}//${url.host}${url.pathname}` : '주소 형식이 올바르지 않습니다.', hint: !url ? '정책 수정에서 웹하드 호출 주소를 다시 입력해 주세요.' : url.protocol === 'http:' ? 'http 주소입니다. 아이디·비밀번호는 암호화해 보내지만, 가능하면 https 주소를 권합니다.' : '' });
+  if (!url) return finish();
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const addresses = isIP(host) ? [host] : await new Promise(resolve => lookup(host, { all: true }, (error, list) => resolve(error ? [] : list.map(item => item.address))));
+  const inner = addresses.some(address => S.isPrivateIp(address)) || S.isPrivateHost(host);
+  steps.push({ name: '주소 조회 (DNS)', ok: addresses.length > 0 && !inner, detail: addresses.length ? addresses.slice(0, 3).join(', ') : '조회 실패', hint: !addresses.length ? '도메인 철자와 DNS 등록을 확인해 주세요.' : inner ? '내부망 주소로는 호출하지 않습니다. 외부에서 접속할 수 있는 주소를 등록해 주세요.' : '' });
+  const probe = { hits: [] };
+  probes.set(partner.id, probe);
+  const began = Date.now();
+  let out;
+  try { out = await callWebhard(partner, 'balance', { loginId: started.loginId, password: String(payload.password ?? '') }); }
+  finally { setTimeout(() => { if (probes.get(partner.id) === probe) probes.delete(partner.id); }, 3000).unref(); }
+  const ms = Date.now() - began;
+  // 주소 조회는 실패했는데 호출은 연결된 경우(프록시 등을 거치는 환경): 실패로 보지 않고 참고로만 남긴다.
+  if (!addresses.length && (out.code || out.status)) steps[1] = { name: '주소 조회 (DNS)', ok: null, detail: '조회 결과를 직접 확인하지 못했습니다 (호출은 연결됨).', hint: '' };
+  if (out.unknown) {
+    const cert = /^(CERT_|ERR_TLS_|UNABLE_TO_|SELF_SIGNED|DEPTH_ZERO)/.test(out.error ?? '');
+    const [detail, hint] = cert ? ['https 인증서를 확인하지 못했습니다.', '웹하드의 https 인증서(만료·도메인 불일치·사설 인증서)를 확인해 주세요.']
+      : probeFailures[out.error] ?? (out.status ? [`${out.error}`, '호출 주소의 경로가 맞는지, 포인트리 연동 규격(XML: <information><result>…)으로 응답하는지 확인해 주세요.'] : [`응답을 받지 못했습니다 (${out.error}).`, '웹하드 서버 상태와 방화벽(우리 서버 IP 허용)을 확인해 주세요.']);
+    steps.push({ name: '접속 · 응답', ok: false, detail: `${detail} · ${ms.toLocaleString('ko-KR')}ms`, hint });
+  } else steps.push({ name: '접속 · 응답', ok: true, detail: `HTTP ${out.status} · ${ms.toLocaleString('ko-KR')}ms`, hint: ms > 5000 ? '응답이 느립니다. 회원 요청은 ' + CALL_TIMEOUT / 1000 + '초까지만 기다립니다.' : '' });
+  // 웹하드가 암호화 값을 풀려고 우리 디코딩 주소를 불렀는지 (접속이 된 경우에만 의미가 있다)
+  const allowedHits = probe.hits.filter(hit => hit.allowed), refusedIps = [...new Set(probe.hits.filter(hit => !hit.allowed).map(hit => hit.ip))];
+  if (!out.unreached && (probe.hits.length || !out.unknown)) {
+    const decodeUrl = `${publicUrl}/api/v1/dec`;
+    if (allowedHits.length) steps.push({ name: '디코딩 주소 호출', ok: true, detail: `${allowedHits.length}번 · ${[...new Set(allowedHits.map(hit => hit.ip))].join(', ')}`, hint: refusedIps.length ? `등록되지 않은 IP(${refusedIps.join(', ')})에서 온 호출은 거절했습니다.` : '' });
+    else if (refusedIps.length) steps.push({ name: '디코딩 주소 호출', ok: false, detail: `등록되지 않은 IP에서 호출: ${refusedIps.join(', ')}`, hint: `웹하드 서버가 맞다면 정책 수정의 웹하드 서버 IP에 ${refusedIps.join(', ')} 을(를) 추가해 주세요. 거절하면 웹하드는 아이디·비밀번호 오류로 답합니다.` });
+    else steps.push({ name: '디코딩 주소 호출', ok: out.code === '00' ? null : false, detail: '웹하드가 디코딩 주소를 부르지 않았습니다.', hint: out.code === '00' ? '' : `웹하드 쪽 디코딩 주소가 ${decodeUrl} 로 바뀌었는지, 웹하드 서버에서 이 주소로 나가는 통신이 되는지 확인해 주세요.` });
+  }
+  if (out.code) {
+    const point = out.code === '00' && Number.isSafeInteger(out.point) ? out.point : null;
+    steps.push({ name: '결과 코드', ok: out.code === '00', detail: out.code === '00' ? `00 정상${point === null ? '' : ` · 웹하드 보유 포인트 ${point.toLocaleString('ko-KR')} P`}` : `${out.code} · ${adapter.message?.(out.code) ?? '웹하드에서 요청을 처리하지 못했습니다.'}`,
+      hint: out.code === '00' ? '' : (out.code === '01' || out.code === '02') && !allowedHits.length ? '디코딩이 되지 않으면 웹하드는 아이디·비밀번호 오류로 답합니다. 위의 디코딩 단계를 먼저 해결해 주세요.' : (out.code === '01' || out.code === '02') ? '테스트 아이디·비밀번호가 맞는지 확인해 주세요.' : '결과 코드의 뜻은 연동 매뉴얼의 결과 코드 표를 참고해 주세요.' });
+    return finish({ code: out.code, ...(point === null ? {} : { balance: point }) });
+  }
+  return finish();
+}
 // '호출 중'에 머문 전환 시도(서버 재시작 등)는 30초마다 확인해 결과 불명으로 넘기고 웹하드에 취소를 보낸다.
 setInterval(() => { try { if (S.sweepCallAttempts(db)) persist(); } catch (error) { console.error('[호출 방식] 전환 시도 정리 오류:', error); } }, 30000).unref();
 
@@ -826,6 +893,7 @@ function handleDecode(request, response, url) {
   const enforceIp = env.ENFORCE_PARTNER_IP === 'on' || (!demo && env.ENFORCE_PARTNER_IP !== 'off');
   const allowed = !enforceIp || (!!owner.ip && S.ipAllowed(owner, who));
   S.apiLog(db, { partner: owner.id, method: 'GET', path: `${url.pathname} (디코딩 ${values.length}건)`, status: allowed ? 200 : 403, ms: Date.now() - started, source: 'partner-api', ip: who });
+  probes.get(owner.id)?.hits.push({ ip: who, allowed }); // 연결 테스트 중이면 어느 IP에서 디코딩을 불렀는지 진단에 쓴다
   // 거절은 바로 저장해 기록을 남긴다. 성공은 회원 요청 하나에 여러 번 불리므로 따로 저장하지 않는다 (그 요청이 끝날 때 호출 기록과 함께 저장된다).
   if (!allowed) {
     // 웹하드가 등록한 것과 다른 서버에서 디코딩을 부르면 회원에게는 '아이디·비밀번호 오류'처럼 보인다. 운영팀이 원인을 바로 알 수 있게 알린다 (제휴사당 1시간에 한 번).
@@ -1245,6 +1313,7 @@ function view(viewer) {
   if (viewer) { viewer = S.account(db, viewer.id); if (viewer?.status !== 'active') viewer = null; }
   const snap = S.snapshot(db, viewer, { demo });
   if (viewer?.role === 'admin') snap.serverInfo = health(true);
+  if (viewer) snap.sessionCount = sessionCount(viewer.id); // 프로필의 '로그인해 있는 기기 수'
   snap.accounts = snap.accounts.map(account => account.photo ? { ...account, photo: '', photoUrl: `./api/photo/${account.id}?v=${createHash('sha1').update(account.photo).digest('hex').slice(0, 10)}` } : account);
   return snap;
 }
@@ -1387,6 +1456,8 @@ async function handleApi(request, response, url) {
     // 웹하드 비밀번호 확인에 여러 번 실패하면 잠시 막는다 (우리 서버를 거친 비밀번호 대입 방지).
     if (viewer && callOps.has(op) && limited('callpw:' + viewer.id, 5)) return json(response, 429, { error: '웹하드 아이디·비밀번호 확인에 여러 번 실패했습니다. 10분 뒤 다시 시도해 주세요.' });
     // 조회·신청은 한 번마다 웹하드 서버를 부르므로 회원당 10분에 30번까지만 받는다.
+    // 연결 테스트는 실제 웹하드를 부르므로 관리자당 10분에 10번까지
+    if (viewer && op === 'probePartner') { if (limited('probe:' + viewer.id, 10)) return json(response, 429, { error: '연결 테스트는 10분에 10번까지 할 수 있습니다. 잠시 뒤 다시 시도해 주세요.' }); failed('probe:' + viewer.id); }
     if (viewer && callOps.has(op)) { if (limited('callrate:' + viewer.id, 30)) return json(response, 429, { error: '요청이 너무 많습니다. 10분 뒤 다시 시도해 주세요.' }); failed('callrate:' + viewer.id); }
     // 이체 재시도 전에 지급대행사에 실제 송금 여부를 먼저 조회한다 (응답 없음 → 실제로는 송금된 경우 이중 송금 방지).
     let payoutCheck;
@@ -1402,7 +1473,7 @@ async function handleApi(request, response, url) {
     db.session = null;
     backup = JSON.stringify(db); // 처리 중 오류가 나면 이 시점으로 되돌린다 (백업~저장 사이에 await가 없어 다른 요청과 섞이지 않음)
     let result;
-    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, backupRun, coupon: couponLive, couponSkus: S.supplierSkus(db, connectors.skus), emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg, callLive }); }
+    try { result = dispatch(db, viewer?.id ?? null, op, payload, { demo, takeSocial, payoutCheck, backupRun, coupon: couponLive, couponSkus: S.supplierSkus(db, connectors.skus), emailVerify: emailVerifyOn(), pg: pg ? pgCheckout : null, pgCancel: !!pg, callLive, client: { ip: who, ua: request.headers['user-agent'] ?? '' } }); }
     catch (error) {
       if (op === 'login') for (const key of loginKeys) failed(key, key.startsWith('login-email') ? 15 * 60000 : 10 * 60000);
       if (codeOps.includes(op)) failed(`code:${who}`);
@@ -1423,6 +1494,8 @@ async function handleApi(request, response, url) {
     }
     if (op === 'signup') failed('signup:' + who, 3600000);
     if (op === 'logout') { headers['Set-Cookie'] = endSession(request); next = null; }
+    // 다른 기기 모두 로그아웃: 지금 쓰는 기기의 로그인만 남긴다.
+    if (op === 'logoutOthers' && viewer) result = { count: revokeSessions(viewer.id, cookies(request).sp_sid) };
     // 비밀번호가 바뀌거나 계정이 정지·탈퇴되면 다른 기기의 로그인을 끊는다.
     if (sessionOps[op]) {
       if (op === 'changePassword') revokeSessions(viewer.id, cookies(request).sp_sid);
@@ -1445,6 +1518,11 @@ async function handleApi(request, response, url) {
         return json(response, out.status ?? 400, { error: out.error, state: view(next) }, headers);
       }
       result = out.result;
+    }
+    if (op === 'probePartner' && viewer && result?.calling) {
+      // 연결 테스트: 웹하드를 실제로 불러 단계별 결과를 돌려준다 (포인트는 움직이지 않는다).
+      result = (await runProbe(payload, result)).result;
+      persist();
     }
     if (op === 'setBank' && viewer) {
       // 1원 송금 결과를 기다렸다가 회원에게 바로 알린다. 업체가 거절하면 인증 요청을 닫는다.

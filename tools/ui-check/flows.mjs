@@ -166,6 +166,23 @@ export async function checkFlows(browser, base, width = 1366, { verbose = false 
       await form.locator('[name=message]').fill('E2E 점검 문의입니다. 출금 일정이 궁금합니다.');
       await form.locator('button[type=submit]').click();
     });
+    // 로그인 기록 · 다른 기기 모두 로그아웃
+    await go('app/user/profile');
+    ok('프로필에 로그인 기록(기기·시각) 표시', (await page.locator('main .login-list li').count()) >= 1 && /Chrome|브라우저/.test(await page.locator('main .login-list li').first().innerText()), await page.locator('main .login-list').innerText().catch(() => '없음'));
+    {
+      const other = await browser.newContext({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1' });
+      const phone = await other.newPage();
+      await phone.goto(base + '/', { waitUntil: 'networkidle' });
+      await phone.evaluate(async () => { await fetch('./api/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SmilePoint': '1' }, body: JSON.stringify({ op: 'loginAs', payload: { id: 'u1' } }) }); });
+      await page.reload({ waitUntil: 'networkidle' });
+      await go('app/user/profile');
+      const panel = await page.locator('main section:has(.login-list)').innerText();
+      ok('다른 기기에서 로그인하면 기록과 기기 수가 보인다', /iPhone · Safari/.test(panel) && /다른 기기 1곳 로그인 중/.test(panel), panel.replace(/\s+/g, ' ').slice(0, 200));
+      ok('처음 보는 기기 로그인 알림', (await state()).notifications.some(item => /새 기기에서 로그인했습니다 \(iPhone · Safari/.test(item.text)));
+      await expectToast('다른 기기 모두 로그아웃', /다른 기기 1곳에서 로그아웃/, async () => { await click('main [data-action="logout-others"]'); await confirmYes(); });
+      ok('다른 기기는 로그아웃되고 이 기기는 유지', (await phone.evaluate(async () => (await (await fetch('./api/state')).json()).state.session)) === null && (await state()).session?.accountId === 'u1');
+      await other.close();
+    }
     // 알림·거래 내역
     await click('.dash-tools [data-action="notifications"]');
     ok('알림 창 열림', await page.evaluate(() => document.getElementById('modal').open && document.getElementById('modal').innerText.length > 10));

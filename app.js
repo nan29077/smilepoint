@@ -1,15 +1,15 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, productForm } from './views/admin.js?v=r2612241807';
-import { statementDetail } from './views/settle.js?v=r2612241807';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612241807';
-import { legalBody } from './views/legal.js?v=r2612241807';
-import { appearance, findTheme, themes } from './views/themes.js?v=r2612241807';
-import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612241807';
-import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612241807';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612241807';
-import { notificationList, shopLocked } from './views/user.js?v=r2612241807';
+import { issuedKey, memberDetail, partnerForm, probeResult, productForm } from './views/admin.js?v=r2612242328';
+import { statementDetail } from './views/settle.js?v=r2612242328';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612242328';
+import { legalBody } from './views/legal.js?v=r2612242328';
+import { appearance, findTheme, themes } from './views/themes.js?v=r2612242328';
+import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612242328';
+import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612242328';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612242328';
+import { notificationList, shopLocked } from './views/user.js?v=r2612242328';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -83,7 +83,7 @@ async function act(op, payload = {}) {
     return data.result;
   }
   const next = S.load();
-  const result = dispatch(next, next.session?.accountId ?? null, op, payload, { demo: true });
+  const result = dispatch(next, next.session?.accountId ?? null, op, payload, { demo: true, client: { ua: navigator.userAgent } });
   S.save(next);
   state = withServer(next);
   scheduleMockPayouts();
@@ -595,6 +595,12 @@ async function onAction(event) {
     case 'toggle-password': { const input = trigger.previousElementSibling; input.type = input.type === 'password' ? 'text' : 'password'; trigger.setAttribute('aria-label', input.type === 'password' ? '비밀번호 표시' : '비밀번호 숨기기'); break; }
     case 'find-password': dialog('비밀번호 찾기', `<form class="stack" data-form="find"><p class="muted">가입한 이메일로 비밀번호 재설정 링크를 보내 드립니다.</p><label for="find-email">이메일</label><input id="find-email" name="email" type="email" required><button class="btn primary" type="submit">재설정 링크 받기</button></form>`, 'narrow'); break;
     case 'logout': await act('logout'); ui = {}; go('#home'); notify('로그아웃했습니다.'); break;
+    case 'logout-others': {
+      if (!(await askConfirm('다른 기기를 모두 로그아웃할까요? 지금 쓰는 이 기기만 로그인 상태로 남고, 다른 기기에서는 다시 로그인해야 합니다.', '모두 로그아웃'))) break;
+      const done = await act('logoutOthers');
+      await refresh(done?.count ? `다른 기기 ${done.count}곳에서 로그아웃했습니다.` : '다른 기기에 남아 있는 로그인이 없습니다.');
+      break;
+    }
     case 'exchange': exchangeDialog(id); break;
     case 'confirm': confirmDialog(id); break;
     case 'simulate': simulateDialog(id); break;
@@ -796,6 +802,16 @@ async function onAction(event) {
     case 'member-status':
       if (value === 'suspended' && !(await askConfirm('이 회원의 이용을 정지할까요? 정지하면 바로 로그아웃되고, 해제할 때까지 로그인·교환·출금·구매를 할 수 없습니다.', '이용 정지', 'danger'))) break;
       await act('setMemberStatus', { userId: id, status: value }); refresh(value === 'active' ? '이용 정지를 해제했습니다.' : '이용을 정지했습니다.'); break;
+    case 'partner-probe': {
+      const item = state.partners.find(p => p.id === id);
+      if (!item) break;
+      dialog(`${escape(item.name)} 연결 테스트`, `<p class="muted">웹하드에서 받은 <b>테스트 계정</b>으로 포인트 조회를 한 번 불러, 회원이 쓰는 것과 같은 경로가 열려 있는지 단계별로 확인합니다. 포인트는 움직이지 않습니다.</p>
+        <form class="stack" data-form="probe" data-id="${escape(id)}"><div class="field-grid"><div><label for="probe-id">테스트 아이디</label><input id="probe-id" name="loginId" required minlength="2" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+        <div><label for="probe-pw">테스트 비밀번호</label><input id="probe-pw" name="password" type="password" required maxlength="100" autocomplete="off"></div></div>
+        <p class="muted small">${icon('lock', 14)} 아이디·비밀번호는 이 호출에만 쓰고 <b>저장하지 않습니다.</b> 테스트한 사실은 감사 기록에 남습니다.</p>
+        <button class="btn primary" type="submit">${icon('refresh', 17)} 테스트 실행</button></form><div id="probe-result" aria-live="polite"></div>`);
+      break;
+    }
     case 'partner-edit': dialog(`${escape(state.partners.find(p => p.id === id).name)} 정책 수정`, partnerForm(state.partners.find(p => p.id === id), state.server?.demo !== false, state.server ?? {}), 'narrow'); break;
     case 'product-edit': dialog(escape(state.products.find(p => p.id === id).name), productForm(state.products.find(p => p.id === id)), 'narrow'); break;
     case 'partner-key': {
@@ -1016,6 +1032,19 @@ async function submitForm(form, kind) {
       case 'memo': { await act('addMemo', { userId: form.dataset.id, text: data.text }); render(true); dialog('회원 상세', memberDetail(state, me(), form.dataset.id), 'wide'); notify('메모를 추가했습니다.'); break; }
       case 'confirm-reject': await act('rejectConfirm', { id: form.dataset.id, reason: data.reason }); refresh('확정 요청을 거절했습니다. 포인트는 회원의 미확정으로 돌아갔어요.'); break;
       case 'partner-transfer': { const r = await act('partnerTransfer', { transferId: data.transferId, member: data.member, source: Number(data.source), points: Number(data.points) }); form.reset(); refresh(r.duplicate ? '이미 등록된 거래번호입니다. 다시 적립하지 않았어요.' : '전환을 등록했습니다. 회원에게 미확정 포인트로 적립되었어요.'); break; }
+      case 'probe': {
+        const box = document.getElementById('probe-result');
+        if (box) box.innerHTML = '<p class="muted small">웹하드를 부르는 중입니다…</p>';
+        try {
+          const result = await act('probePartner', { partnerId: form.dataset.id, loginId: data.loginId, password: data.password });
+          // 창을 닫지 않고 결과를 그 자리에 보여 준다 (설정을 고친 뒤 바로 다시 실행할 수 있게).
+          const target = document.getElementById('probe-result');
+          if (target) target.innerHTML = probeResult(result);
+          const field = modal.querySelector('#probe-pw');
+          if (field) field.value = '';
+        } catch (error) { if (box?.isConnected) box.innerHTML = ''; throw error; }
+        break;
+      }
       case 'call-link': {
         const link = await act('callLink', { partnerId: form.dataset.id, loginId: data.loginId, password: data.password });
         const partner = state.partners.find(p => p.id === form.dataset.id);

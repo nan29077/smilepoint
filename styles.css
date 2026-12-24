@@ -691,7 +691,8 @@ dialog.wide { max-width: min(720px, calc(100% - 28px)); }
 .barcode-large .barcode { height: 90px; }
 .barcode-large code { font-size: 18px; }
 .calendar { display: grid; gap: 6px; }
-.cal-head, .cal-body { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.cal-head, .cal-body { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 360px) { .cal-head, .cal-body { gap: 3px; } .cal-body span { font-size: 12px; border-radius: 9px; } }
 .cal-head span { text-align: center; font-size: 12px; color: var(--muted); font-weight: 800; }
 .cal-head span:first-child { color: #c94545; } .cal-head span:last-child { color: #3d5aa6; }
 .cal-body span { position: relative; aspect-ratio: 1; border-radius: 12px; background: #f5f8f4; display: grid; place-items: center; font-size: 14px; }
@@ -784,6 +785,12 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .member-head h3 { margin: 0 0 4px; display: flex; gap: 8px; align-items: center; }
 .mini-tx li { display: flex; gap: 10px; font-size: 13px; padding: 7px 0; border-bottom: 1px solid #eef2ee; }
 .mini-tx span { flex: 1; } .mini-tx small { color: var(--muted); }
+/* 로그인 기록 */
+.login-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; }
+.login-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid #eef2ee; font-size: 13px; }
+.login-list li:last-child { border-bottom: 0; }
+.login-list span { min-width: 0; } .login-list small { display: block; margin-top: 2px; color: var(--muted); }
+.login-list time { flex: none; color: var(--muted); font-size: 12px; }
 .adjust-form { margin-top: 14px; padding: 14px; border-radius: 13px; background: #f5f8f4; }
 .adjust-form h4, .dialog-inner h4 { margin: 14px 0 8px; font-size: 15px; }
 .adjust-form h4 { margin-top: 0; }
@@ -971,6 +978,7 @@ tr.row-on td { background: #f1f8ee; }
   .flow strong { font-size: 12px; }
   .event-card { flex-wrap: wrap; }
   .profile-character { flex-wrap: wrap; }
+  .profile-character div { flex: 1 1 150px; } /* 글 칸이 너무 좁아지면 배지를 아래 줄로 내린다 */
 }
 
 /* ───────── 웹하드 포인트 전환·확정 · 포인트 충전 ───────── */
@@ -1109,6 +1117,17 @@ small { font-size: max(12px, .83em); }
 .key-issue .btn { flex: none; }
 @media (max-width: 520px) { .key-issue { flex-direction: column; align-items: stretch; } }
 /* 연동 상태: 설정 점검 목록 */
+/* 웹하드 연결 테스트 결과 */
+#probe-result:not(:empty) { margin-top: 14px; }
+.probe-steps { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
+.probe-steps li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.probe-steps li > i { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; margin-top: 1px; background: #eef2ee; color: var(--muted); }
+.probe-steps li.pass > i { background: #dff3e6; color: #17713a; }
+.probe-steps li.fail > i { background: #fde4e1; color: #b3261e; }
+.probe-steps li.fail { border-color: #f3c2bd; background: #fff8f7; }
+.probe-steps li div { min-width: 0; display: grid; gap: 2px; font-size: 14px; }
+.probe-steps li span { color: var(--ink, inherit); overflow-wrap: anywhere; }
+.probe-steps li small { color: #8a4b00; line-height: 1.5; }
 .check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .check-list li { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: #fff6e5; color: #7a4a00; font-size: 14px; line-height: 1.5; }
 .check-list li svg { flex: none; margin-top: 3px; }

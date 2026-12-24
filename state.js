@@ -249,6 +249,35 @@ export function login(state, email, password, otp = '') {
   }
   return startSession(state, target, 'email');
 }
+// ───────── 로그인 기록 ─────────
+// 계정마다 최근 로그인 20건(시각·방법·기기·IP)을 남겨 본인이 프로필에서 확인할 수 있게 한다.
+// 처음 보는 기기(운영체제 + 브라우저)에서 로그인하면 본인에게 알린다 — IP는 이동통신망에서 수시로 바뀌므로 알림 기준으로 쓰지 않는다.
+export function deviceLabel(ua) {
+  const text = String(ua ?? '').slice(0, 400);
+  if (!text) return '알 수 없는 기기';
+  const os = /iPhone|iPod/.test(text) ? 'iPhone' : /iPad/.test(text) ? 'iPad' : /Android/.test(text) ? 'Android' : /Windows/.test(text) ? 'Windows' : /Mac OS X|Macintosh/.test(text) ? 'Mac' : /CrOS/.test(text) ? 'ChromeOS' : /Linux/.test(text) ? 'Linux' : '기타';
+  const browser = /KAKAOTALK/i.test(text) ? '카카오톡' : /NAVER\(/i.test(text) ? '네이버 앱' : /SamsungBrowser/.test(text) ? '삼성 인터넷' : /Whale\//.test(text) ? '웨일' : /Edg(e|A|iOS)?\//.test(text) ? 'Edge' : /OPR\/|Opera/.test(text) ? 'Opera' : /Firefox\/|FxiOS/.test(text) ? 'Firefox' : /Chrome\/|CriOS/.test(text) ? 'Chrome' : /Safari\//.test(text) ? 'Safari' : '브라우저';
+  return `${os} · ${browser}`;
+}
+// 화면에 보여 줄 IP: 뒤쪽을 가린다 (211.234.•••.•••). IPv6는 앞 두 묶음만.
+export function maskIp(ip) {
+  const text = String(ip ?? '').replace(/^::ffff:/, '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(text)) return text.split('.').slice(0, 2).join('.') + '.•••.•••';
+  return text.includes(':') ? text.split(':').slice(0, 2).join(':') + ':••••' : '';
+}
+const loginMethods = { email: '이메일', test: '테스트 로그인', kakao: '카카오', naver: '네이버', google: '구글', apple: '애플' };
+export const loginMethodName = method => loginMethods[method] ?? '소셜 로그인';
+export function noteLogin(state, accountId, { ip = '', ua = '' } = {}) {
+  const target = account(state, accountId);
+  if (!target) return null;
+  const device = deviceLabel(ua);
+  const list = Array.isArray(target.logins) ? target.logins : [];
+  const fresh = list.length > 0 && !list.some(item => item.device === device);
+  const entry = { at: new Date().toISOString(), method: String(state.session?.method ?? '').slice(0, 20), device, ip: String(ip ?? '').replace(/^::ffff:/, '').slice(0, 45) };
+  target.logins = [entry, ...list].slice(0, 20);
+  if (fresh) notify(state, accountId, `새 기기에서 로그인했습니다 (${device}${maskIp(entry.ip) ? ' · ' + maskIp(entry.ip) : ''}). 본인이 아니라면 내 프로필에서 비밀번호를 바꾸고 다른 기기를 모두 로그아웃해 주세요.`, `app/${target.role}/profile`);
+  return { fresh, entry };
+}
 export function loginAs(state, id) {
   const target = account(state, id) ?? fail('테스트 계정을 찾을 수 없습니다.');
   return startSession(state, target, 'test');
@@ -892,6 +921,26 @@ const callPartnerOf = (state, partnerId) => {
   if (partner.flow !== 'call') fail(`${partner.name}은(는) 아이디·비밀번호 방식으로 연동된 웹하드가 아닙니다.`);
   return partner;
 };
+// 호출 방식 웹하드 연결 테스트 (최고 관리자): 테스트용 웹하드 아이디·비밀번호로 포인트 조회를 한 번 불러 본다.
+// 여기서는 입력을 확인하고 감사 기록만 남긴다. 실제 호출과 단계별 진단은 서버(server.mjs runProbe)가 한다. 비밀번호는 저장·기록하지 않는다.
+export function probeStart(state, adminId, partnerId, loginId, password) {
+  const actor = account(state, adminId);
+  if (actor?.role !== 'admin') fail('최고 관리자만 연결 테스트를 할 수 있습니다.', 403);
+  const partner = callPartnerOf(state, partnerId);
+  const id = String(loginId ?? '').trim();
+  if (!CALL_ID.test(id)) fail('테스트할 웹하드 아이디를 확인해 주세요. (영문·숫자 2~30자)');
+  const pass = String(password ?? '');
+  if (!pass || pass.length > 100) fail('테스트할 웹하드 비밀번호를 입력해 주세요.');
+  log(state, adminId, '웹하드 연결 테스트', partner.name, `테스트 아이디 ${id.slice(0, 2)}${'•'.repeat(Math.max(1, id.length - 2))}`);
+  return { loginId: id, partner };
+}
+// 실제 호출을 할 수 없을 때(데모 · 호출 주소 미등록)의 결과: 설정 상태만 알려 준다.
+export function probeOffline(partner, demo) {
+  const steps = [{ name: '호출 주소', ok: !!partner.callUrl, detail: partner.callUrl ? partner.callUrl.replace(/\?.*$/, '') : '등록되지 않음', hint: partner.callUrl ? '' : '정책 수정에서 웹하드 호출 주소를 입력해 주세요.' },
+    { name: '웹하드 서버 IP', ok: !!partner.ip, detail: partner.ip || '등록되지 않음', hint: partner.ip ? '' : '운영 모드에서는 등록한 IP에서 온 디코딩 호출에만 답합니다. 정책 수정에서 웹하드 서버 IP를 입력해 주세요.' },
+    { name: '웹하드 호출', ok: null, detail: demo && partner.callUrl ? '데모에서는 실제 웹하드를 부르지 않습니다.' : demo ? '데모: 호출 주소를 등록한 뒤 서버를 실행하면 실제로 불러 봅니다.' : '호출 주소가 없어 부르지 못했습니다.', hint: '' }];
+  return { partner: partner.id, live: false, ok: false, steps };
+}
 // 웹하드 비밀번호는 호출에만 쓰고 어디에도 저장하지 않는다. 형식만 확인한다.
 export function callPassword(value) {
   const password = String(value ?? '');
@@ -1730,6 +1779,31 @@ export function order(state, userId, productId, quantity = 1, supplierSku = null
 }
 export function usableCoupon(row, now = Date.now()) {
   return row.type === 'coupon' && row.status === 'complete' && !row.coupon?.used && Date.parse(row.coupon?.expires) > now;
+}
+// 쿠폰 만료 임박 알림: 쓰지 않은 쿠폰의 유효기간이 7일 이내·1일 이내로 남으면 회원에게 한 번씩 알린다 (서버가 1시간마다 확인).
+// 같은 회원의 쿠폰이 여러 장이면 한 번에 묶어 알린다. 알린 단계는 쿠폰에 남겨 다시 알리지 않는다.
+export function couponExpiryReminders(state, now = Date.now()) {
+  const groups = new Map();
+  for (const row of state.transactions) {
+    if (!usableCoupon(row, now)) continue;
+    const left = Date.parse(row.coupon.expires) - now;
+    const stage = left <= day ? 1 : left <= 7 * day ? 7 : 0;
+    if (!stage || (row.coupon.reminded && row.coupon.reminded <= stage)) continue;
+    row.coupon.reminded = stage;
+    const key = row.userId + ':' + stage;
+    if (!groups.has(key)) groups.set(key, { userId: row.userId, stage, rows: [] });
+    groups.get(key).rows.push(row);
+  }
+  let sent = 0;
+  for (const { userId, stage, rows } of groups.values()) {
+    if (account(state, userId)?.status !== 'active') continue;
+    const first = rows.reduce((a, b) => (Date.parse(a.coupon.expires) <= Date.parse(b.coupon.expires) ? a : b));
+    const name = state.products.find(item => item.id === first.product)?.name ?? '쿠폰';
+    const until = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric' }).format(new Date(first.coupon.expires));
+    notify(state, userId, `${name}${rows.length > 1 ? ` 외 ${rows.length - 1}장` : ''} 쿠폰의 유효기간이 ${stage === 1 ? '하루도 남지 않았어요' : '7일 이내로 남았어요'} (${until}까지). 기간이 지나면 쓸 수 없으니 잊지 말고 사용해 주세요.`, 'app/user/coupons');
+    sent++;
+  }
+  return sent;
 }
 export function setCouponUsed(state, userId, id, used = true) {
   const row = state.transactions.find(item => item.id === id && item.userId === userId && item.type === 'coupon' && item.status === 'complete') ?? fail('쿠폰을 찾을 수 없습니다.');
@@ -2947,7 +3021,7 @@ export function deleteAccount(state, userId, { password, confirm } = {}) {
   for (const [partnerId, link] of Object.entries(target.links ?? {})) if (link.verified) queueWebhook(state, partnerId, 'member.unlinked', { member: link.loginId });
   for (const row of state.transactions) if (row.userId === userId && row.hold && row.status === 'pending') row.status = 'canceled';
   Object.assign(target, { status: 'deleted', deletedAt: new Date().toISOString(), name: '탈퇴 회원', email: `deleted+${userId}@deleted.invalid`, phone: '', password: '', photo: '', bank: null, links: {}, referral: null, notify: { email: false, sms: false, marketing: false } });
-  for (const key of ['bankRequest', 'social', 'totp', 'lastLogin', 'linkTries', 'bankTries', 'consent', 'fees']) delete target[key];
+  for (const key of ['bankRequest', 'social', 'totp', 'lastLogin', 'logins', 'linkTries', 'bankTries', 'consent', 'fees']) delete target[key];
   delete state.attendance[userId];
   state.resets = (state.resets ?? []).filter(item => item.accountId !== userId);
   // 이메일이 남아 있는 인증 요청·발송 대기 메일도 함께 파기한다.

@@ -1,12 +1,12 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, actorName, balances, businessFields, callAttemptLabels, direction, feePercent, feeRateFor, giftFeeRateFor, grade, memberFee, percent, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612241807';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612241807';
-import { designPanel } from './design.js?v=r2612241807';
-import { appearance, findTheme } from './themes.js?v=r2612241807';
-import { bannerSlides } from './site.js?v=r2612241807';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612241807';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612241807';
+import { statementsPage } from './settle.js?v=r2612242328';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612242328';
+import { designPanel } from './design.js?v=r2612242328';
+import { appearance, findTheme } from './themes.js?v=r2612242328';
+import { bannerSlides } from './site.js?v=r2612242328';
+import { activityFilters, applyFilters, confirmationTable, loginRows } from './user.js?v=r2612242328';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612242328';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -164,6 +164,7 @@ export function memberDetail(state, me, id) {
     ${u.bankRequest ? `<div class="notice-bar warn">${icon('bank', 18)}<span><b>계좌 인증 대기</b> ${escape(u.bankRequest.bank)} ${escape(u.bankRequest.masked ?? '••••' + String(u.bankRequest.number ?? '').slice(-4))} · 예금주 <b>${escape(u.bankRequest.holder ?? u.name)}</b>${u.bankRequest.holder && u.bankRequest.holder !== u.name ? ` <small>(승인하면 회원 이름이 이 이름으로 확정됩니다)</small>` : ''} · ${showTime(u.bankRequest.requestedAt)} 요청${u.bankRequest.delayed ? ' · 1원 송금 지연' : ''} · 예금주 명의를 확인한 뒤 승인하세요.</span>${action('명의 확인 후 승인', 'bank-approve', `data-id="${u.id}"`, 'btn primary sm', 'check')}</div>` : ''}
     <div class="panel-head"><h4>최근 거래</h4>${action('전체 거래 보기', 'member-tx', `data-id="${u.id}"`, 'text-btn', 'chevron')}</div>${rows.length ? `<ul class="mini-tx">${rows.slice(0, 6).map(r => `<li><span>${transactionLabel(state, r)} · ${statusPill(r)}</span><small>${showDate(r.date)}</small><b>${direction(r) === 'in' ? '+' : '−'}${format(Math.abs(r.points))} P</b></li>`).join('')}</ul>` : blank('거래가 없습니다.')}
     ${(state.confirmations ?? []).some(c => c.userId === id) ? `<h4>포인트 확정 요청</h4>${confirmationTable(state, (state.confirmations ?? []).filter(c => c.userId === id).slice(0, 5), { actions: true, resend: true })}` : ''}
+    ${!deleted && u.logins?.length ? `<h4>최근 로그인 <small class="muted">(기기 · IP 일부)</small></h4>${loginRows(u.logins, 3)}` : ''}
     <h4>관리 메모 <small class="muted">(운영진만 볼 수 있어요)</small></h4>
     ${memos.length ? `<ul class="memo-list">${memos.map(m => `<li><p>${escape(m.text)}</p><small>${escape(m.byName ?? '')} · ${showTime(m.at)}</small>${action('삭제', 'memo-delete', `data-id="${escape(m.id)}" data-key="${u.id}"`, 'text-btn')}</li>`).join('')}</ul>` : '<p class="muted small">메모가 없습니다.</p>'}
     ${deleted ? '' : `<form class="stack adjust-form" data-form="member-fees" data-id="${u.id}"><h4>개별 수수료 <small class="muted">(이 회원에게만 적용 · 비우면 전체 설정)</small></h4>
@@ -187,7 +188,7 @@ function partners(state) {
     return `<article class="partner-card admin"><div class="partner-top"><span class="partner-logo ${p.color}">${escape(p.initials)}</span>${pill(p.active ? '운영 중' : '일시 중지', p.active ? 'complete' : 'rejected')}</div>
       <h3>${escape(p.name)}</h3><p class="muted small">${escape(p.type)} · 담당 ${manager ? escape(manager.name) : '미지정'}</p>${manager ? '' : `<p class="small muted">담당자 계정이 없어도 웹하드 서버 연동(API 키)은 동작합니다. 웹하드 담당자가 대시보드를 써야 하면 운영진 계정에서 만들어 주세요.</p>`}
       <dl class="mini-dl"><div><dt>연동 방식</dt><dd>${p.flow === 'call' ? '웹하드 호출' : p.flow === 'pull' ? '교환 신청' : '웹하드 전환'}</dd></div>${p.flow === 'call' ? `<div><dt>호출 주소</dt><dd>${p.callUrl ? '등록됨' : '미등록'}</dd></div>` : `<div><dt>웹훅</dt><dd>${p.webhook ? '등록됨' : '미등록'}</dd></div>`}<div><dt>전환 수수료</dt><dd>${feePercent(p)}%</dd></div><div><dt>확정 대기</dt><dd>${(state.confirmations ?? []).filter(c => c.partner === p.id && c.status === 'pending').length}건</dd></div><div><dt>정산 주기</dt><dd>${escape((settleCycles[p.settleCycle ?? 'monthly'] ?? '').split(' (')[0])}</dd></div><div><dt>받을 정산금</dt><dd>${(() => { const r = receivables(state, p.id); return format(r.issued + r.unissued) + '원'; })()}</dd></div><div><dt>신용 한도</dt><dd>${p.creditLimit ? `${format(unsettledFor(state, p.id))} / ${format(p.creditLimit)}원` : '제한 없음'}</dd></div><div><dt>교환 비율</dt><dd>${p.flow === 'call' ? '수수료 ' + feePercent(p) + '%' : p.divisor + ':1'}</dd></div><div><dt>최소</dt><dd>${format(p.min)} P</dd></div><div><dt>대기</dt><dd>${rows.filter(r => r.status === 'pending').length}건</dd></div><div><dt>누적 적립</dt><dd>${format(done.filter(r => !r.reversed).reduce((s, r) => s + r.points, 0))} P</dd></div><div><dt>연결 회원</dt><dd>${state.accounts.filter(a => a.links?.[p.id]?.verified).length}명</dd></div><div><dt>승인 시간</dt><dd>${escape(p.approval)}</dd></div><div><dt>일일 한도</dt><dd>${p.dailyLimit ? format(p.dailyLimit) + ' P' : '없음'}</dd></div><div><dt>2차 승인</dt><dd>${p.reviewOver ? format(p.reviewOver) + ' P 초과' : '없음'}</dd></div></dl>
-      <div class="partner-actions">${action('정책 수정', 'partner-edit', `data-id="${p.id}"`, 'btn outline sm', 'edit')}</div></article>`;
+      <div class="partner-actions">${action('정책 수정', 'partner-edit', `data-id="${p.id}"`, 'btn outline sm', 'edit')}${p.flow === 'call' ? action('연결 테스트', 'partner-probe', `data-id="${p.id}"`, 'btn outline sm', 'refresh') : ''}</div></article>`;
   }).join('')}</div>`;
 }
 
@@ -512,3 +513,12 @@ export function adminPage(state, me, page, ui, { profilePage, supportPage }) {
   }
 }
 export { money };
+
+// 호출 방식 웹하드 연결 테스트 결과: 단계마다 통과(✓)·실패(✗)·참고(–)와 해결 방법을 보여 준다.
+export function probeResult(result) {
+  const steps = Array.isArray(result?.steps) ? result.steps : [];
+  const head = result?.ok ? `<div class="notice-bar ok">${icon('check', 18)}<span><b>연결 정상</b> 회원의 계정 연결·전환 신청과 같은 경로로 웹하드가 응답했습니다.${typeof result.balance === 'number' ? ` 테스트 계정 보유 포인트 ${format(result.balance)} P.` : ''}</span></div>`
+    : result?.live ? `<div class="notice-bar warn">${icon('alert', 18)}<span><b>확인이 필요합니다.</b> 아래에서 ✗ 표시된 단계의 안내를 따라 주세요.</span></div>`
+    : `<div class="notice-bar">${icon('alert', 18)}<span>실제 웹하드를 부르지 않았습니다. 등록된 설정만 확인했습니다.</span></div>`;
+  return `${head}<ol class="probe-steps">${steps.map(step => `<li class="${step.ok === true ? 'pass' : step.ok === false ? 'fail' : 'skip'}"><i>${icon(step.ok === true ? 'check' : step.ok === false ? 'close' : 'minus', 15)}</i><div><b>${escape(step.name)}</b><span>${escape(step.detail ?? '')}</span>${step.hint ? `<small>${escape(step.hint)}</small>` : ''}</div></li>`).join('')}</ol>`;
+}

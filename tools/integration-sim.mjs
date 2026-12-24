@@ -952,6 +952,34 @@ async function main() {
       check('디코딩 주소는 GET만 받는다', res.status === 405, res.status);
     }
     check('비밀번호는 데이터 파일·서버 기록 어디에도 남지 않는다', !dbText().includes(wh.accounts.seller01.pass) && !dbText().includes('wrong-pass') && !serverLog.includes(wh.accounts.seller01.pass));
+    // 연결 테스트 (최고 관리자 > 제휴사 관리): 테스트 계정으로 포인트 조회를 불러 단계별로 진단한다
+    {
+      const stepNames = '호출 주소|주소 조회 (DNS)|접속 · 응답|디코딩 주소 호출|결과 코드';
+      const pointBefore = wh.accounts.seller01.point, exchangesBefore = wh.exchanges.size;
+      r = await admin.call('probePartner', { partnerId: pd.id, loginId: 'seller01', password: wh.accounts.seller01.pass });
+      check('연결 테스트: 정상이면 모든 단계 통과 · 테스트 계정 보유 포인트 표시', r.status === 200 && r.result?.ok === true && r.result.balance === 100000 && r.result.steps.map(step => step.name).join('|') === stepNames && r.result.steps.every(step => step.ok !== false) && r.result.steps.slice(2).every(step => step.ok === true), r.result ?? r.error);
+      check('연결 테스트는 포인트를 움직이지 않는다 (조회만)', wh.accounts.seller01.point === pointBefore && wh.exchanges.size === exchangesBefore && callsOf('C').at(-1)?.result === '00');
+      r = await admin.call('probePartner', { partnerId: pd.id, loginId: 'seller01', password: 'probe-wrong-pw' });
+      const last = r.result?.steps.at(-1);
+      check('연결 테스트: 틀린 비밀번호 → 결과 코드 02와 확인 안내 (접속·디코딩 단계는 통과)', r.status === 200 && r.result.ok === false && r.result.code === '02' && last?.ok === false && /02 · /.test(last.detail) && /테스트 아이디·비밀번호/.test(last.hint) && r.result.steps.slice(0, 4).every(step => step.ok !== false) && r.result.steps.slice(2, 4).every(step => step.ok === true), r.result ?? r.error);
+      const realIp = wh.ip;
+      wh.ip = '203.0.113.99'; // 웹하드가 등록한 것과 다른 서버에서 디코딩을 부르는 경우
+      r = await admin.call('probePartner', { partnerId: pd.id, loginId: 'seller01', password: wh.accounts.seller01.pass });
+      wh.ip = realIp;
+      const dec = r.result?.steps.find(step => step.name === '디코딩 주소 호출');
+      check('연결 테스트: 등록되지 않은 IP의 디코딩 호출 → 그 IP와 등록 안내를 보여 준다', r.status === 200 && r.result.ok === false && dec?.ok === false && /203\.0\.113\.99/.test(dec.detail) && /웹하드 서버 IP에 203\.0\.113\.99/.test(dec.hint), r.result ?? r.error);
+      wh.mode = 'down';
+      r = await admin.call('probePartner', { partnerId: pd.id, loginId: 'seller01', password: wh.accounts.seller01.pass });
+      wh.mode = 'ok';
+      const reach = r.result?.steps.find(step => step.name === '접속 · 응답');
+      check('연결 테스트: 규격에 맞지 않는 응답(점검 페이지 등) → 접속·응답 단계에서 안내', r.status === 200 && r.result.ok === false && reach?.ok === false && /HTTP 503/.test(reach.detail) && /호출 주소의 경로|규격/.test(reach.hint), r.result ?? r.error);
+      r = await c1.call('probePartner', { partnerId: pd.id, loginId: 'seller01', password: 'x' });
+      check('연결 테스트는 최고 관리자만 할 수 있다', r.status === 403, r);
+      const greenProbe = await admin.call('probePartner', { partnerId: partners.alpha.id, loginId: 'seller01', password: 'x' });
+      check('호출 방식이 아닌 제휴사는 연결 테스트 대상이 아니다', greenProbe.status === 400 && /아이디·비밀번호 방식/.test(greenProbe.error ?? ''), greenProbe);
+      const audit = (await admin.state()).state.audit.filter(item => item.action === '웹하드 연결 테스트');
+      check('연결 테스트는 감사 기록에 남고, 비밀번호는 어디에도 남지 않는다', audit.length === 4 && audit.every(item => !item.detail.includes('seller01')) && !dbText().includes('probe-wrong-pw') && !serverLog.includes('probe-wrong-pw') && !dbText().includes(wh.accounts.seller01.pass));
+    }
     r = await c2.call('callLink', { partnerId: pd.id, loginId: 'seller01', password: wh.accounts.seller01.pass });
     check('다른 회원이 연결한 아이디는 연결할 수 없다 (웹하드를 부르기 전에 거절)', r.status >= 400 && /다른 회원/.test(r.error ?? ''), r);
 

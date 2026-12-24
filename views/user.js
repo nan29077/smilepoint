@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
-import { usableCoupon, activeEvents, balances, callPoints, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, giftFeeRateFor, grade, memberFee, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612241807';
+import { usableCoupon, activeEvents, balances, callPoints, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, giftFeeRateFor, grade, loginMethodName, maskIp, memberFee, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612242328';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -408,9 +408,22 @@ export function profilePage(state, me) {
       <section class="panel"><h2>출금 계좌</h2>${me.bank ? `<p><b>${escape(me.bank.bank)}</b> ${maskAccount(me.bank.number)} ${pill('인증', 'complete')}</p>` : '<p class="muted small">등록된 계좌가 없습니다.</p>'}${button(me.bank ? '계좌 관리' : '계좌 등록', '#app/user/withdrawal', 'text-btn', 'chevron')}</section>` : ''}
       <section class="panel"><h2>로그인 · 보안</h2><p class="muted small">가입 방법 <b>${providerName(me.provider)}</b>${me.lastLogin ? ' · 최근 로그인 ' + showTime(me.lastLogin) : ''}</p>
         ${me.password ? `<form class="stack" data-form="password"><label for="pw-now">현재 비밀번호</label><input id="pw-now" name="before" type="password" autocomplete="current-password" required><label for="pw-new">새 비밀번호</label><input id="pw-new" name="after" type="password" autocomplete="new-password" required placeholder="영문+숫자 8자 이상"><button class="btn outline sm" type="submit">비밀번호 변경</button></form>` : `<p class="muted small">${escape(providers[me.provider]?.name ?? '')} 계정으로 로그인합니다.</p>`}</section>
+      ${loginPanel(state, me)}
       ${!isUser && me.password ? totpPanel(state, me) : ''}
       ${isUser ? deletePanel(state, me) : ''}
     </div></div>`;
+}
+
+// 로그인 기록 · 기기 관리: 최근 로그인(시각·기기·IP 일부)과 다른 기기 모두 로그아웃
+export const loginRows = (list, limit = 8) => `<ul class="login-list">${list.slice(0, limit).map((item, index) => `<li><span><b>${escape(item.device || '알 수 없는 기기')}</b>${index === 0 ? ' ' + pill('최근', 'complete') : ''}<small>${escape(loginMethodName(item.method))}${maskIp(item.ip) ? ' · ' + escape(maskIp(item.ip)) : ''}</small></span><time>${showTime(item.at)}</time></li>`).join('')}</ul>`;
+function loginPanel(state, me) {
+  const list = Array.isArray(me.logins) ? me.logins : [];
+  const live = state.server?.mode === 'server';
+  const others = Math.max(0, (state.sessionCount ?? 1) - 1);
+  return `<section class="panel"><div class="panel-head"><h2>로그인 기록</h2>${live ? pill(others ? `다른 기기 ${others}곳 로그인 중` : '이 기기만 로그인 중', others ? 'pending' : 'complete') : ''}</div>
+    ${list.length ? loginRows(list) : '<p class="muted small">아직 기록이 없습니다. 다음 로그인부터 기기와 시각이 남습니다.</p>'}
+    <p class="muted small">처음 보는 기기에서 로그인하면 알림으로 알려 드려요. 모르는 기록이 있으면 비밀번호를 바꾸고 다른 기기를 모두 로그아웃해 주세요.</p>
+    ${live ? action('다른 기기 모두 로그아웃', 'logout-others', others ? '' : 'disabled', 'btn outline sm', 'logout') : ''}</section>`;
 }
 
 // 운영진 2단계 인증 (Google Authenticator·Microsoft Authenticator 등 OTP 앱)

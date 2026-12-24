@@ -1,6 +1,6 @@
 {
   "name": "smilepoint",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,8 @@
     "fuzz": "node tools/fuzz.mjs",
     "fuzz:input": "node tools/type-fuzz.mjs",
     "ui": "node tools/ui-check/run.mjs",
+    "check:race": "node tools/race-check.mjs",
+    "check:crash": "node tools/crash-check.mjs",
     "ledger": "node tools/ledger-check.mjs",
     "restore": "node tools/backup-restore.mjs"
   },

@@ -1,7 +1,7 @@
 import { icon } from '../catalog.js';
 import { current } from '../state.js';
-import { appearance, findTheme, themes, motionLevels } from './themes.js?v=r2612241807';
-import { header, footer, landing, hero } from './site.js?v=r2612241807';
+import { appearance, findTheme, themes, motionLevels } from './themes.js?v=r2612242328';
+import { header, footer, landing, hero } from './site.js?v=r2612242328';
 
 const kindNames = { classic: '일반형', building: '건물형' };
 const intensities = { off:'끄기', low:'약하게', medium:'보통', high:'강하게' };

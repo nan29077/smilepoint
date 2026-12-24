@@ -30,6 +30,14 @@ export const ops = {
   }, { auth: true }),
   signup: open((s, _, p) => S.signup(s, { ...p, provider: 'email' }), { auth: true }),
   logout: open(s => S.logout(s)),
+  // 다른 기기 모두 로그아웃: 로그인 세션은 서버가 관리하므로 실제로 끊는 일은 server.mjs가 한다 (서버 없는 데모에는 다른 기기가 없다).
+  logoutOthers: anyone(() => ({ count: 0 })),
+  // 호출 방식 웹하드 연결 테스트: 서버가 실제로 부를 수 있으면 calling을 돌려주고 server.mjs가 이어서 진단한다.
+  probePartner: admin((s, a, p, o) => {
+    const started = S.probeStart(s, a.id, p.partnerId, p.loginId, p.password);
+    if (o.callLive?.(p.partnerId)) return { calling: true, loginId: started.loginId };
+    return S.probeOffline(started.partner, o.demo);
+  }),
   requestReset: open((s, _, p) => S.requestReset(s, p.email)),
   resetWithToken: open((s, _, p) => S.resetWithToken(s, p.token, p.password)),
   checkResetToken: open((s, _, p) => S.resetTokenValid(s, p.token)),
@@ -203,7 +211,7 @@ export const ops = {
 const maintenanceBlocked = new Set(['callLink', 'callBalance', 'callExchange', 'cancelMyTransfer', 'exchange', 'requestConfirm', 'requestConfirmAll', 'simulateTransfer', 'charge', 'linkPartner', 'confirmLink', 'unlinkPartner', 'withdraw', 'setBank', 'confirmBank', 'order', 'cancelCoupon', 'attend', 'gift', 'cancel']);
 
 // 운영 모드에서 2단계 인증을 켜지 않은 운영진이 할 수 있는 일 (인증 설정과 계정 기본 관리만)
-const totpExempt = new Set(['logout', 'setupTotp', 'enableTotp', 'changePassword', 'updateProfile', 'setPhoto', 'readAll']);
+const totpExempt = new Set(['logout', 'logoutOthers', 'setupTotp', 'enableTotp', 'changePassword', 'updateProfile', 'setPhoto', 'readAll']);
 
 // 요청 값 정리: 객체 안의 toString·valueOf·__proto__·constructor 같은 이름은 지운다.
 // 글자·숫자가 올 자리에 { "toString": 1 } 같은 객체를 보내면 String()·Number()가 '서버 오류'(500)로 끝나므로,
@@ -234,7 +242,10 @@ export function dispatch(state, actorId, op, payload = {}, options = {}) {
     if (state.settings?.maintenance && actor.role === 'user' && maintenanceBlocked.has(op)) throw new S.AppError('서비스 점검 중이라 잠시 이용할 수 없습니다. 점검이 끝난 뒤 다시 시도해 주세요.', 503);
   }
   if (state.settings?.maintenance && op === 'signup') throw new S.AppError('서비스 점검 중에는 회원가입을 할 수 없습니다.', 503);
-  return spec.run(state, actor, payload && typeof payload === 'object' && !Array.isArray(payload) ? sanitizeInput(payload) : {}, { ...options, demo });
+  const result = spec.run(state, actor, payload && typeof payload === 'object' && !Array.isArray(payload) ? sanitizeInput(payload) : {}, { ...options, demo });
+  // 로그인에 성공하면 로그인 기록을 남긴다 (서버는 접속 IP·브라우저 정보를, 서버 없는 데모는 브라우저 정보만 넘긴다).
+  if (spec.auth && state.session?.accountId) S.noteLogin(state, state.session.accountId, options.client ?? {});
+  return result;
 }
 
 // 응답에 비밀번호 해시 등이 섞이지 않도록 정리한다.
