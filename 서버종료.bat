@@ -3,7 +3,7 @@ chcp 65001 >nul
 title 스마일포인트 서버 종료
 cd /d "%~dp0"
 
-set "PORT=3070"
+set "PORT=2001"
 if exist ".env" (
   for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"PORT=" ".env"') do set "PORT=%%b"
 )

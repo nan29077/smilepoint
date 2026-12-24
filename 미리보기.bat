@@ -6,7 +6,7 @@ cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 goto :nonode
 
-set "PORT=3070"
+set "PORT=2001"
 if exist ".env" (
   for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"PORT=" ".env"') do set "PORT=%%b"
 )
@@ -51,7 +51,7 @@ exit /b 0
 :busy
 echo.
 echo [안내] 포트 %PORT% 를 스마일포인트가 아닌 다른 프로그램이 쓰고 있어 서버를 시작할 수 없습니다.
-echo   서버종료.bat 으로 종료하거나, .env 파일에 PORT=3071 처럼 다른 포트를 지정해 주세요.
+echo   서버종료.bat 으로 종료하거나, .env 파일에 PORT=2002 처럼 다른 포트를 지정해 주세요.
 pause
 exit /b 1
 

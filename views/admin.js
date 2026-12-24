@@ -1,12 +1,12 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, actorName, balances, businessFields, callAttemptLabels, direction, feePercent, feeRateFor, giftFeeRateFor, grade, memberFee, percent, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612242328';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612242328';
-import { designPanel } from './design.js?v=r2612242328';
-import { appearance, findTheme } from './themes.js?v=r2612242328';
-import { bannerSlides } from './site.js?v=r2612242328';
-import { activityFilters, applyFilters, confirmationTable, loginRows } from './user.js?v=r2612242328';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612242328';
+import { statementsPage } from './settle.js?v=r2612250110';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612250110';
+import { designPanel } from './design.js?v=r2612250110';
+import { appearance, findTheme } from './themes.js?v=r2612250110';
+import { bannerSlides } from './site.js?v=r2612250110';
+import { activityFilters, applyFilters, confirmationTable, loginRows } from './user.js?v=r2612250110';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612250110';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -473,7 +473,7 @@ function integrations(state) {
       const tone = { delivered: 'complete', failed: 'rejected', retry: 'pending', queued: 'pending' };
       return panel('최근 웹훅 전송', hooks.length ? `<div class="table-scroll"><table><thead><tr><th>시각</th><th>제휴사</th><th>이벤트</th><th>결과</th><th>시도</th><th>응답</th></tr></thead><tbody>${hooks.map(h => `<tr><td>${showTime(h.date)}</td><td>${escape(state.partners.find(p => p.id === h.partner)?.name ?? h.partner)}</td><td><code>${escape(h.event)}</code></td><td>${pill(label[h.status] ?? escape(h.status), tone[h.status] ?? 'canceled')}${h.decision ? ` <small class="muted">응답으로 ${h.decision === 'approve' ? '승인' : '거절'}</small>` : ''}</td><td>${h.attempts ?? 0}회</td><td>${h.code ? 'HTTP ' + escape(String(h.code)) + (h.error ? ' · ' + escape(h.error) : '') : escape(h.error ?? '—')}</td></tr>`).join('')}</tbody></table></div>` : blank('전송 기록이 없습니다.', 'send'));
     })()}
-    <section class="panel"><h2>서버 실행 방법</h2><pre class="code-sample">npm run dev            # http://localhost:3070
+    <section class="panel"><h2>서버 실행 방법</h2><pre class="code-sample">npm run dev            # http://localhost:2001
 cp .env.example .env   # 소셜 로그인 키, 운영 옵션 설정
 DEMO_MODE=off          # 운영 모드 (외부 주소로 열면 자동으로 운영 모드)</pre></section>`;
 }

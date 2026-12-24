@@ -1,7 +1,7 @@
 ﻿# 스마일포인트 미리보기 서버 관리 (미리보기.bat · 서버종료.bat에서 호출)
 #   -Action status : 포트를 쓰는 프로세스 확인 → 0 비어 있음 / 2 스마일포인트 서버 실행 중 / 3 다른 프로그램이 사용 중
 #   -Action stop   : 포트를 쓰는 프로세스를 모두 종료하고, 정말 꺼졌는지 다시 확인 (권한 부족이면 관리자 권한으로 재시도)
-param([string]$Action = 'status', [int]$Port = 3070, [switch]$Elevated)
+param([string]$Action = 'status', [int]$Port = 2001, [switch]$Elevated)
 $ErrorActionPreference = 'Continue'
 
 function Get-Listeners {

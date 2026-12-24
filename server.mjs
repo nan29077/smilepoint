@@ -1,5 +1,5 @@
 // 스마일 포인트 서버
-// - 정적 파일 제공 (미리보기 포트 3070)
+// - 정적 파일 제공 (미리보기 포트 2001)
 // - /api/*      : 로그인 세션(HttpOnly 쿠키) 기반 서비스 API. 데이터는 data/db.json에 저장한다.
 // - /api/v1/*   : 웹하드 제휴사 서버용 API (X-Api-Key 인증)
 // - /auth/*     : 카카오·네이버·구글 OAuth (.env에 키가 있을 때만 동작)
@@ -26,7 +26,7 @@ import * as S from './state.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 loadEnv(join(root, '.env'));
 const env = process.env;
-const port = Number(env.PORT || 3070);
+const port = Number(env.PORT || 2001);
 const host = env.HOST || '127.0.0.1';
 // 설정이 잘못돼 시작하지 못할 때는 긴 오류 추적 대신 이유 한 줄만 보여 준다 (시작한 뒤의 오류는 그대로 기록하고 종료).
 let booted = false;

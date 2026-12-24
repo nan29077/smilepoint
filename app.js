@@ -1,15 +1,15 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, probeResult, productForm } from './views/admin.js?v=r2612242328';
-import { statementDetail } from './views/settle.js?v=r2612242328';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612242328';
-import { legalBody } from './views/legal.js?v=r2612242328';
-import { appearance, findTheme, themes } from './views/themes.js?v=r2612242328';
-import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612242328';
-import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612242328';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612242328';
-import { notificationList, shopLocked } from './views/user.js?v=r2612242328';
+import { issuedKey, memberDetail, partnerForm, probeResult, productForm } from './views/admin.js?v=r2612250110';
+import { statementDetail } from './views/settle.js?v=r2612250110';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612250110';
+import { legalBody } from './views/legal.js?v=r2612250110';
+import { appearance, findTheme, themes } from './views/themes.js?v=r2612250110';
+import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612250110';
+import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612250110';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612250110';
+import { notificationList, shopLocked } from './views/user.js?v=r2612250110';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
