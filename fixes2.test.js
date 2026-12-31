@@ -24,6 +24,19 @@ const exchange = (state, userId, partnerId, loginId, points, id) => {
   S.approveConfirm(state, 'a1', confirm.id);
 };
 
+// 4주 전에 승인된 교환을 하나 만든다 (그 주는 아직 정산서가 없는 '발행할 기간'이 된다).
+// 데모 데이터만으로는 요일에 따라(토·일요일 등) 발행 전인 지난 기간이 하나도 없어서, 아래 두 테스트가 날짜에 따라 실패했다 (14차 점검).
+let pastSeq = 0;
+const pastExchange = (state, partnerId, points = 3000) => {
+  const loginId = 'past' + ++pastSeq;
+  const created = member(state, partnerId, loginId);
+  S.transferIn(state, partnerId, { transferId: 'PAST' + pastSeq, member: loginId, source: points, points });
+  const confirm = S.requestConfirm(state, created.id, partnerId, points);
+  S.approveConfirm(state, 'a1', confirm.id);
+  const when = S.dayAdd(S.kstDay(), -28) + 'T03:00:00.000Z';
+  for (const row of state.transactions.filter(item => item.confirmId === confirm.id)) row.updated = row.date = when;
+};
+
 test('3-1 입금 전 정산서: 포함된 교환을 회수하면 정산 금액을 다시 계산하고 웹하드에 알린다', () => {
   const state = fresh();
   const statement = state.statements[0];
@@ -44,6 +57,7 @@ test('3-1 입금 전 정산서: 포함된 교환을 회수하면 정산 금액�
 test('3-1 입금 후 정산서: 회수 금액을 다음 정산서에서 차감하고, 정산서를 취소하면 차감도 되돌린다', () => {
   const state = fresh();
   const statement = state.statements[0];
+  pastExchange(state, statement.partner);
   const [row] = S.statementRows(state, statement.partner, statement.from, statement.to);
   S.markStatementPaid(state, 'a1', statement.id, {});
   const paidPoints = statement.points;
@@ -66,6 +80,7 @@ test('3-1 입금 후 정산서: 회수 금액을 다음 정산서에서 차감�
 
 test('3-1 차감할 금액이 정산 금액보다 크면 나머지는 다음으로 넘긴다', () => {
   const state = fresh();
+  pastExchange(state, 'cloud');
   state.settleAdjust = [{ id: 'ADJ-x', partner: 'cloud', exchangeId: 'SP-x', statementId: 'old', points: 99999999, at: new Date().toISOString(), by: 'a1' }];
   const next = S.statementPeriods(state, 'cloud', 12).find(p => !p.current && !p.record && p.live.count);
   const issued = S.issueStatement(state, 'a1', 'cloud', next.from);

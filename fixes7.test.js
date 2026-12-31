@@ -29,7 +29,9 @@ function approved(state, userId, points, day) {
   if (day) for (const row of rows) row.updated = row.date = day + 'T03:00:00.000Z';
   return rows[0];
 }
-const monthStart = (offset = -1) => { const [y, m] = S.kstDay().split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + offset, 1)); return d.toISOString().slice(0, 10); };
+// 정산 테스트는 두 달 전 기간을 쓴다. 데모 데이터의 교환은 최근 2주 안에 있어서, 지난달을 쓰면 매월 초(1~11일쯤)에는
+// 데모 교환이 같은 정산 기간에 섞여 건수·금액이 달라진다 (14차 점검: 날짜를 옮겨 돌려서 발견).
+const monthStart = (offset = -2) => { const [y, m] = S.kstDay().split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + offset, 1)); return d.toISOString().slice(0, 10); };
 
 // ───────── 1. 정산 주기를 바꿔도 같은 교환을 두 번 청구하지 않는다 ─────────
 test('정산: 월 정산서를 발행한 뒤 주 단위로 바꿔도 같은 교환이 다시 청구되지 않는다', () => {
@@ -38,7 +40,7 @@ test('정산: 월 정산서를 발행한 뒤 주 단위로 바꿔도 같은 교�
   const partner = state.partners.find(p => p.id === 'cloud');
   partner.settleCycle = 'monthly';
   const id = member(state);
-  const from = monthStart(-1);
+  const from = monthStart();
   const days = [S.dayAdd(from, 2), S.dayAdd(from, 9), S.dayAdd(from, 16)];
   for (const [i, day] of days.entries()) approved(state, id, (i + 1) * 1000, day);
   const monthly = S.issueStatement(state, 'a1', 'cloud', from);
@@ -62,7 +64,7 @@ test('정산: 정산서를 취소하면 들어 있던 교환을 다시 청구할
   const partner = state.partners.find(p => p.id === 'cloud');
   partner.settleCycle = 'monthly';
   const id = member(state);
-  const from = monthStart(-1);
+  const from = monthStart();
   const row = approved(state, id, 5000, S.dayAdd(from, 3));
   approved(state, id, 2000, S.dayAdd(from, 4));
   const first = S.issueStatement(state, 'a1', 'cloud', from);
@@ -79,7 +81,7 @@ test('정산: 이전 버전 데이터의 정산서는 처음 읽을 때 기간 �
   state.statements = [];
   state.partners.find(p => p.id === 'cloud').settleCycle = 'monthly';
   const id = member(state);
-  const from = monthStart(-1);
+  const from = monthStart();
   approved(state, id, 3000, S.dayAdd(from, 5));
   const statement = S.issueStatement(state, 'a1', 'cloud', from);
   for (const row of state.transactions) delete row.settled;

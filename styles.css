@@ -977,6 +977,7 @@ tr.row-on td { background: #f1f8ee; }
 @media (max-width: 560px) {
   .flow strong { font-size: 12px; }
   .event-card { flex-wrap: wrap; }
+  .event-card div { flex: 1 1 150px; } /* 글 칸이 너무 좁아지면 [교환하러 가기] 버튼을 아래 줄로 내린다 */
   .profile-character { flex-wrap: wrap; }
   .profile-character div { flex: 1 1 150px; } /* 글 칸이 너무 좁아지면 배지를 아래 줄로 내린다 */
 }
@@ -1002,6 +1003,7 @@ tr.row-on td { background: #f1f8ee; }
 @media (max-width: 760px) {
   .summary-strip .strip-action { justify-content: flex-start; }
   .notice-bar { flex-wrap: wrap; }
+  .notice-bar > span { flex: 1 1 190px; } /* 버튼 옆의 글 칸이 너무 좁아지면(낱말마다 줄이 바뀜) 버튼을 아래 줄로 내린다 */
 }
 
 /* ───────── 정산서 · 자금 현황 · 회원 메모 ───────── */

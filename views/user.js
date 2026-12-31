@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { usableCoupon, activeEvents, balances, callPoints, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, giftFeeRateFor, grade, loginMethodName, maskIp, memberFee, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612250110';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612311430';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -99,9 +99,15 @@ function overview(state, me) {
   const today = kstDay();
   const attended = (state.attendance[me.id] ?? []).includes(today);
   const monthKey = today.slice(0, 7);
-  const monthIn = rows.filter(row => row.status === 'complete' && kstDay(row.date).startsWith(monthKey) && ['exchange', 'attendance', 'reward', 'gift_in'].includes(row.type)).reduce((sum, row) => sum + row.points, 0);
-  const daily = series(rows.filter(row => row.status === 'complete' && ['exchange', 'attendance', 'reward', 'gift_in'].includes(row.type)), 14, row => row.points);
-  const prevWeek = daily.slice(0, 7).reduce((s, d) => s + d.value, 0), thisWeek = daily.slice(7).reduce((s, d) => s + d.value, 0);
+  const earned = rows.filter(row => row.status === 'complete' && ['exchange', 'attendance', 'reward', 'gift_in'].includes(row.type));
+  const monthIn = earned.filter(row => kstDay(row.date).startsWith(monthKey)).reduce((sum, row) => sum + row.points, 0);
+  // '이번 달 적립'의 증감은 지난달의 같은 날짜까지와 비교한다 (최근 7일 증감을 붙이면 카드 이름과 맞지 않고, 지난달 전체와 비교하면 월초마다 크게 줄어든 것처럼 보인다).
+  const [year, month, dayOfMonth] = today.split('-').map(Number);
+  const lastMonthKey = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
+  const lastMonthIn = earned.filter(row => { const key = kstDay(row.date); return key.startsWith(lastMonthKey) && Number(key.slice(8)) <= dayOfMonth; }).reduce((sum, row) => sum + row.points, 0);
+  const monthTrend = trend(monthIn, lastMonthIn);
+  const daily = series(earned, 14, row => row.points);
+  const thisWeek = daily.slice(7).reduce((s, d) => s + d.value, 0);
   const spentBy = type => rows.filter(row => row.type === type && ['complete', 'pending'].includes(row.status)).reduce((sum, row) => sum + row.points, 0);
   const linked = state.partners.filter(item => me.links[item.id]?.verified);
   const active = rows.filter(row => ['pending', 'processing'].includes(row.status) && ['exchange', 'withdrawal'].includes(row.type)).slice(0, 3);
@@ -119,7 +125,7 @@ function overview(state, me) {
       ${metric('사용 가능', money(bal.available), 'wallet', bal.charged || bal.bonus || bal.locked ? `출금 가능 ${format(bal.withdrawable)} P · 쿠폰 전용 ${format(bal.charged + bal.bonus)} P${bal.locked ? ` · 출금 대기 ${format(bal.locked)} P` : ''}` : '출금·쇼핑·선물에 사용', 0)}
       ${metric('미확정', money(bal.unconfirmed + bal.confirming), 'clock', bal.confirming ? `웹하드 승인 대기 ${format(bal.confirming)} P` : '확정하면 사용 가능', 1)}
       ${metric('처리 중', money(bal.reserved), 'bank', `출금 ${money(bal.withdrawalReserved)} · 쿠폰 주문 ${money(bal.couponReserved)}`, 2)}
-      ${metric('이번 달 적립', money(monthIn), 'star', '교환·출석·이벤트 합계', 3, trend(thisWeek, prevWeek))}
+      ${metric('이번 달 적립', money(monthIn), 'star', monthTrend ? '교환·출석·이벤트 · 지난달 같은 기간 대비' : '교환·출석·이벤트 합계', 3, monthTrend)}
     </div>
     ${active.length ? panel('진행 중인 신청', `<div class="track-list">${active.map(row => trackCard(state, row)).join('')}</div>`, pill(active.length + '건 진행 중', 'pending')) : ''}
     <div class="dash-grid three">
@@ -139,7 +145,7 @@ function overview(state, me) {
       </section>
     </div>
     <div class="dash-grid two-one">
-      ${panel('최근 14일 적립', barChart(daily), `<span class="muted small">이번 주 ${format(thisWeek)} P</span>`)}
+      ${panel('최근 14일 적립', barChart(daily), `<span class="muted small">최근 7일 ${format(thisWeek)} P</span>`)}
       ${panel('포인트 사용처', donut([{ label: '계좌 출금', value: spentBy('withdrawal'), color: '#18563e' }, { label: '쿠폰 구매', value: spentBy('coupon'), color: '#f0a43a' }, { label: '포인트 선물', value: spentBy('gift_out'), color: '#6f86d6' }], `<strong>${format(bal.spent + bal.reserved)}</strong><small>사용 P</small>`))}
     </div>
     <div class="dash-grid two-one">
