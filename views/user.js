@@ -1,6 +1,6 @@
-import { animals, banks, bonusWhen, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
+import { animals, banks, bonusWhen, config, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { usableCoupon, activeEvents, balances, callPoints, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, giftFeeRateFor, grade, loginMethodName, maskIp, memberFee, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612311430';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612311925';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -99,7 +99,8 @@ function overview(state, me) {
   const today = kstDay();
   const attended = (state.attendance[me.id] ?? []).includes(today);
   const monthKey = today.slice(0, 7);
-  const earned = rows.filter(row => row.status === 'complete' && ['exchange', 'attendance', 'reward', 'gift_in'].includes(row.type));
+  // 적립된 날은 완료(확정 승인·보너스 지급)된 날이다. 12월에 넘어온 포인트를 1월에 확정하면 1월 적립으로 센다.
+  const earned = rows.filter(row => row.status === 'complete' && ['exchange', 'attendance', 'reward', 'gift_in'].includes(row.type)).map(row => ({ ...row, date: row.updated ?? row.date }));
   const monthIn = earned.filter(row => kstDay(row.date).startsWith(monthKey)).reduce((sum, row) => sum + row.points, 0);
   // '이번 달 적립'의 증감은 지난달의 같은 날짜까지와 비교한다 (최근 7일 증감을 붙이면 카드 이름과 맞지 않고, 지난달 전체와 비교하면 월초마다 크게 줄어든 것처럼 보인다).
   const [year, month, dayOfMonth] = today.split('-').map(Number);
@@ -108,7 +109,7 @@ function overview(state, me) {
   const monthTrend = trend(monthIn, lastMonthIn);
   const daily = series(earned, 14, row => row.points);
   const thisWeek = daily.slice(7).reduce((s, d) => s + d.value, 0);
-  const spentBy = type => rows.filter(row => row.type === type && ['complete', 'pending'].includes(row.status)).reduce((sum, row) => sum + row.points, 0);
+  const spentBy = type => rows.filter(row => row.type === type && ['complete', 'pending', 'processing'].includes(row.status)).reduce((sum, row) => sum + row.points, 0);
   const linked = state.partners.filter(item => me.links[item.id]?.verified);
   const active = rows.filter(row => ['pending', 'processing'].includes(row.status) && ['exchange', 'withdrawal'].includes(row.type)).slice(0, 3);
   const sellable = state.products.filter(item => item.active && item.stock > 0);
@@ -131,7 +132,7 @@ function overview(state, me) {
     <div class="dash-grid three">
       <section class="panel attend-card"><div class="panel-head"><h2>오늘의 출석</h2>${pill(streak(state, me.id) + '일 연속', 'complete')}</div>
         <div class="week-dots">${Array.from({ length: 7 }, (_, i) => { const key = kstDay(Date.now() - (6 - i) * 86400000); const on = (state.attendance[me.id] ?? []).includes(key); return `<span class="${on ? 'on' : ''} ${key === today ? 'today' : ''}"><i>${on ? icon('check', 14) : ''}</i><small>${key.slice(8)}</small></span>`; }).join('')}</div>
-        ${attended ? `<p class="muted small">오늘 출석 완료! 내일 또 만나요.</p>${button('출석 달력 보기', '#app/user/attendance', 'btn outline sm block', '')}` : action(`출석하고 ${state.settings.attendancePoints} P 받기`, 'attend', '', 'btn primary block', 'calendar')}
+        ${attended ? `<p class="muted small">오늘 출석 완료! 내일 또 만나요.</p>${button('출석 달력 보기', '#app/user/attendance', 'btn outline sm block', '')}` : action(state.settings.attendancePoints ? `출석하고 ${state.settings.attendancePoints} P 받기` : '출석체크하기', 'attend', '', 'btn primary block', 'calendar')}
       </section>
       <section class="panel grade-card"><div class="panel-head"><h2>회원 등급</h2><span class="grade-badge" style="--c:${level.color}">${icon('trophy', 15)} ${level.name}</span></div>
         <p class="grade-line"><strong>${format(level.exchanged)} P</strong> 누적 교환</p>${progress(level.progress, '다음 등급까지 진행률')}
@@ -146,7 +147,7 @@ function overview(state, me) {
     </div>
     <div class="dash-grid two-one">
       ${panel('최근 14일 적립', barChart(daily), `<span class="muted small">최근 7일 ${format(thisWeek)} P</span>`)}
-      ${panel('포인트 사용처', donut([{ label: '계좌 출금', value: spentBy('withdrawal'), color: '#18563e' }, { label: '쿠폰 구매', value: spentBy('coupon'), color: '#f0a43a' }, { label: '포인트 선물', value: spentBy('gift_out'), color: '#6f86d6' }], `<strong>${format(bal.spent + bal.reserved)}</strong><small>사용 P</small>`))}
+      ${panel('포인트 사용처', donut([{ label: '계좌 출금', value: spentBy('withdrawal'), color: '#18563e' }, { label: '쿠폰 구매', value: spentBy('coupon'), color: '#f0a43a' }, { label: '포인트 선물', value: spentBy('gift_out'), color: '#6f86d6' }], `<strong>${format(spentBy('withdrawal') + spentBy('coupon') + spentBy('gift_out'))}</strong><small>사용 P</small>`))}
     </div>
     <div class="dash-grid two-one">
       ${panel('최근 거래', table(state, rows.slice(0, 6), me), button('전체 내역', '#app/user/activity', 'text-btn', 'chevron'))}
@@ -319,7 +320,7 @@ function attendancePage(state, me) {
     <div class="side-stack"><section class="panel attend-hero"><span class="feature-icon tone-3">${icon('calendar', 26)}</span><h2>${count}일 연속 출석 중</h2>
         <p class="muted small">7일 연속 출석하면 보너스 ${format(state.settings.attendanceBonus)} P를 드려요. ${count && count % 7 === 0 ? '이번 주 보너스를 받았어요!' : `보너스까지 ${7 - (count % 7)}일 남았어요.`}</p>
         ${progress(count && count % 7 === 0 ? 100 : Math.round((count % 7) / 7 * 100))}
-        ${attended ? '<button class="btn outline block" disabled>오늘 출석 완료</button>' : action(`출석하고 ${state.settings.attendancePoints} P 받기`, 'attend', '', 'btn primary block', 'check')}</section>
+        ${attended ? '<button class="btn outline block" disabled>오늘 출석 완료</button>' : action(state.settings.attendancePoints ? `출석하고 ${state.settings.attendancePoints} P 받기` : '출석체크하기', 'attend', '', 'btn primary block', 'check')}</section>
       <section class="panel"><h2>출석 혜택</h2><ul class="fee-list"><li><span>매일 출석</span><b>${state.settings.attendancePoints} P</b></li><li><span>7일 연속 보너스</span><b>+${state.settings.attendanceBonus} P</b></li><li><span>누적 출석</span><b>${set.size}일</b></li></ul>${button('등급·이벤트 보기', '#app/user/benefits', 'btn outline block sm')}</section></div></div>`;
 }
 
@@ -343,7 +344,7 @@ function giftPage(state, me) {
         <p class="muted small">${state.server?.demo !== false ? '데모에서는 haneul@example.com, doyun@example.com 등에게 보낼 수 있어요. ' : ''}선물한 포인트는 되돌릴 수 없습니다.</p></form></section>
     <section class="panel invite-card big"><span class="eyebrow">친구 초대</span><h2>초대하고 함께 ${format(state.settings.referralBonus)} P 받기</h2><p class="muted small">친구가 가입할 때 아래 추천 코드를 입력하면 두 분 모두에게 포인트를 드려요.</p>
       <div class="code-box"><code>${me.referral}</code>${action('복사', 'copy', `data-value="${me.referral}"`, 'btn outline sm', 'copy')}</div>
-      <p class="muted small">초대로 받은 포인트 <b>${format(visibleTransactions(state, me).filter(row => row.type === 'reward' && /추천/.test(row.memo ?? '')).reduce((s, r) => s + r.points, 0))} P</b></p></section></div>
+      <p class="muted small">초대로 받은 포인트 <b>${format(visibleTransactions(state, me).filter(row => row.type === 'reward' && row.status === 'complete' && !row.clawed && /추천/.test(row.memo ?? '')).reduce((s, r) => s + r.points, 0))} P</b></p></section></div>
     ${panel('선물 내역', table(state, history, me, { empty: '주고받은 선물이 없습니다.' }))}`;
 }
 
@@ -390,7 +391,7 @@ export function supportPage(state, me, viewerIsAdmin = false, ui = {}) {
       <div><label for="ticket-transaction">관련 거래 <small class="muted">(선택)</small></label><select name="transaction" id="ticket-transaction"><option value="">선택 안 함</option>${visibleTransactions(state, me).slice(0, 30).map(row => `<option value="${escape(row.id)}">${escape(row.id)} · ${types[row.type]}</option>`).join('')}</select></div></div>
       <label for="ticket-text">문의 내용</label><textarea id="ticket-text" name="message" maxlength="500" rows="5" required placeholder="문의하실 내용을 자세히 적어 주세요."></textarea>
       <button class="btn primary" type="submit">문의 등록 ${icon('send', 16)}</button></form></section>
-    <section class="panel contact-card"><span class="feature-icon tone-1">${icon('help', 24)}</span><h2>고객센터 1588-0000</h2><p class="muted small">평일 10:00 ~ 18:00 (점심 12:00 ~ 13:00)<br>주말·공휴일 휴무 · 1:1 문의는 24시간 접수</p></section></div>
+    <section class="panel contact-card"><span class="feature-icon tone-1">${icon('help', 24)}</span><h2>고객센터 ${escape(state.settings.business?.phone || config.support)}</h2><p class="muted small">평일 10:00 ~ 18:00 (점심 12:00 ~ 13:00)<br>주말·공휴일 휴무 · 1:1 문의는 24시간 접수${state.settings.business?.email ? `<br>${escape(state.settings.business.email)}` : ''}</p></section></div>
     ${panel('내 문의 내역', list)}
     ${panel('자주 묻는 질문', faqList(faqFor(state.settings)))}`;
 }
@@ -457,7 +458,7 @@ export function notificationList(state, me, limit = 30) {
 function benefitsPage(state, me) {
   const level = grade(state, me.id);
   const events = activeEvents(state);
-  const rewards = visibleTransactions(state, me).filter(row => row.status === 'complete' && ['reward', 'attendance'].includes(row.type));
+  const rewards = visibleTransactions(state, me).filter(row => row.status === 'complete' && !row.clawed && ['reward', 'attendance'].includes(row.type));
   const sum = test => rewards.filter(test).reduce((s, row) => s + row.points, 0);
   const s = state.settings;
   return `<section class="panel grade-hero"><div class="panel-head"><h2>내 등급</h2><span class="grade-badge" style="--c:${level.color}">${icon('trophy', 15)} ${level.name}</span></div>

@@ -1,9 +1,9 @@
 import { escape, icon, roles } from '../catalog.js';
 import { usableCoupon, linkRequests, notificationsFor } from '../state.js';
-import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=r2612311430';
-import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=r2612311430';
-import { avatar, brand, setPaging, shownEmail } from './ui.js?v=r2612311430';
-import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=r2612311430';
+import { adminDescriptions, adminMenu, adminPage } from './admin.js?v=r2612311925';
+import { partnerDescriptions, partnerMenu, partnerPage } from './partner.js?v=r2612311925';
+import { avatar, brand, setPaging, shownEmail } from './ui.js?v=r2612311925';
+import { profilePage, supportPage, userDescriptions, userMenu, userPage } from './user.js?v=r2612311925';
 
 export const menus = { user: userMenu, partner: partnerMenu, admin: adminMenu };
 const descriptions = { user: userDescriptions, partner: partnerDescriptions, admin: adminDescriptions };
@@ -15,7 +15,7 @@ function badges(state, me) {
   const asks = (state.confirmations ?? []).filter(item => item.status === 'pending');
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const statements = (state.statements ?? []).filter(item => item.status === 'issued');
-  if (me.role === 'admin') return { statements: statements.filter(item => item.due < today || item.dispute).length, requests: pending.filter(r => r.type === 'exchange').length + asks.length, payouts: pending.filter(r => r.type === 'withdrawal').length + state.transactions.filter(r => r.type === 'withdrawal' && r.status === 'processing' && r.payout?.status === 'failed').length, support: state.tickets.filter(t => t.status === 'open').length, members: state.accounts.filter(a => a.bankRequest).length };
+  if (me.role === 'admin') return { statements: statements.filter(item => item.due < today || item.dispute).length, requests: pending.filter(r => r.type === 'exchange').length + asks.length, payouts: pending.filter(r => r.type === 'withdrawal').length + state.transactions.filter(r => r.type === 'withdrawal' && r.status === 'processing' && ['failed', 'checking'].includes(r.payout?.status)).length, support: state.tickets.filter(t => t.status === 'open').length, members: state.accounts.filter(a => a.bankRequest).length };
   if (me.role === 'partner') return { statements: statements.filter(item => item.partner === me.partnerId && !item.ack && !item.dispute).length, confirms: asks.filter(item => item.partner === me.partnerId).length, requests: pending.filter(r => r.type === 'exchange' && r.partner === me.partnerId && !r.partnerApproved).length + (state.linkRequests ?? linkRequests(state, me.partnerId)).length };
   return { exchange: state.transactions.filter(r => r.userId === me.id && r.type === 'exchange' && r.status === 'held').length, coupons: state.transactions.filter(r => r.userId === me.id && usableCoupon(r)).length, support: state.tickets.filter(t => t.userId === me.id && t.status === 'answered' && !t.seen).length, alerts: notificationsFor(state, me).filter(item => !item.read).length };
 }

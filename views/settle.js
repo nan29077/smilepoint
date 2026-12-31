@@ -1,7 +1,7 @@
 // 웹하드 정산서 화면 — 최고 관리자와 웹하드 관리자가 함께 사용한다.
 import { escape, format, icon } from '../catalog.js';
 import { account, kstDay, pendingAdjust, receivables, settleCycles, statementPeriods, statementRows } from '../state.js';
-import { action, blank, panel, pill, showDate, showTime } from './ui.js?v=r2612311430';
+import { action, blank, panel, pill, showDate, showTime } from './ui.js?v=r2612311925';
 
 const won = value => format(value) + '원';
 
@@ -30,7 +30,7 @@ export function statementsPage(state, viewer, ui = {}) {
   const unissued = periods.filter(p => !p.current && !p.record && p.live.count);
   const rows = periods.map(period => {
     const record = period.record;
-    const key = `${partner.id}:${period.from}`;
+    const key = `${partner.id}:${period.from}:${period.to}`; // 주기를 바꾸면 시작일이 같은 기간이 둘일 수 있어 종료일까지 넣는다
     const buttons = [];
     if (isAdmin && !record && !period.current && period.live.count) buttons.push(action('정산서 발행', 'statement-issue', `data-id="${key}"`, 'btn primary sm'));
     if (isAdmin && record?.status === 'issued') buttons.push(action('입금 확인', 'statement-paid', `data-id="${escape(record.id)}"`, 'btn primary sm'), action('취소', 'statement-cancel', `data-id="${escape(record.id)}"`, 'btn outline sm'));
@@ -63,12 +63,12 @@ export function statementsPage(state, viewer, ui = {}) {
 }
 
 export function statementDetail(state, viewer, key) {
-  const [partnerId, from] = String(key).split(':');
+  const [partnerId, from, to] = String(key).split(':');
   const partner = state.partners.find(p => p.id === partnerId);
   if (!partner) return blank('정산 정보를 찾을 수 없습니다.');
-  const period = statementPeriods(state, partnerId, 24).find(p => p.from === from);
+  const period = statementPeriods(state, partnerId, 24).find(p => p.from === from && (!to || p.to === to));
   if (!period) return blank('정산 기간을 찾을 수 없습니다.');
-  const rows = statementRows(state, partnerId, period.from, period.to).sort((a, b) => (a.updated ?? a.date).localeCompare(b.updated ?? b.date));
+  const rows = statementRows(state, partnerId, period.from, period.to, period.record?.id ?? null).sort((a, b) => (a.updated ?? a.date).localeCompare(b.updated ?? b.date));
   const record = period.record;
   return `<div class="form-summary"><div><span>제휴사</span><strong>${escape(partner.name)}</strong></div><div><span>기간</span><strong>${period.from} ~ ${period.to}</strong></div><div><span>정산서</span><strong>${record ? `${escape(record.id)} · ${showTime(record.issuedAt)} 발행` : period.current ? '진행 중' : '미발행'}</strong></div>${record ? `<div><span>정산 금액</span><strong>${won(record.points)} (${format(record.count)}건)</strong></div>` : ''}${record?.deduct ? `<div><span>회수 차감</span><strong>−${won(record.deduct)} (승인 ${won(record.gross)})</strong></div>` : ''}<div class="total"><span>현재 집계</span><strong>${won(period.live.points)} (${format(period.live.count)}건)</strong></div></div>
     ${record?.adjustments?.length ? `<div class="notice-bar">${icon('alert', 18)}<span><b>발행 후 조정</b> ${record.adjustments.map(item => `${showTime(item.at)} 교환 ${escape(item.exchangeId)} 회수 ${won(item.points)}`).join(' · ')}</span></div>` : ''}

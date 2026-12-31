@@ -1,7 +1,7 @@
 import { bonusWhen, business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
 import { current, publicStats } from '../state.js';
-import { legalBody, legalDocs } from './legal.js?v=r2612311430';
-import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=r2612311430';
+import { legalBody, legalDocs } from './legal.js?v=r2612311925';
+import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=r2612311925';
 
 export const slides = [
   { image: 'hero-exchange-v2', mobileImage: 'hero-exchange-mobile-v3', label: '포인트 교환', title: ['흩어진 포인트,', '한곳에 모으세요.'], copy: '여러 웹하드에 쌓인 포인트를 스마일 포인트로 모아\n계좌로 출금하거나 모바일 쿠폰으로 바꿔 보세요.', button: '포인트 교환하기', page: 'exchange' },
@@ -117,7 +117,7 @@ export function footer(state) {
   const demo = state?.server?.demo !== false;
   return `<footer class="site-footer"><div class="container footer-top">${brand()}
     <nav aria-label="하단 메뉴"><a href="#partners">웹하드 업체</a><a href="#withdraw">계좌 출금</a><a href="#shop">포인트 쇼핑</a><a href="#guide">이용 안내</a><a href="#support">고객센터</a><a href="#login">로그인</a><a href="#signup">회원가입</a></nav>
-    </div><div class="container footer-info"><p>${config.name}(가칭) · 고객센터 ${config.support} (${config.hours}) · 제휴 문의 partner@smilepoint.kr</p>
+    </div><div class="container footer-info"><p>${config.name}(가칭) · 고객센터 ${escape(state?.settings?.business?.phone || config.support)} (${config.hours}) · 제휴 문의 partner@smilepoint.kr</p>
     ${businessInfo(state)}
     ${demo ? '<p>개발 중인 데모 서비스입니다. 제휴사·상품·거래 데이터는 샘플이며 실제 포인트 교환과 지급은 일어나지 않습니다.</p>' : ''}</div>
     <div class="container footer-bottom"><span><a href="#terms">이용약관</a> · <a href="#privacy"><b>개인정보처리방침</b></a></span><span>© ${new Date().getFullYear()} ${config.english}</span></div></footer>`;
@@ -247,7 +247,7 @@ export function landing(state, index, themeId = 'original', intro, floor = '') {
       <div class="cta-actions">${button('회원가입', '#signup', 'btn lime', 'arrow')}<a class="btn ghost" href="#login">로그인</a></div></div></section>
     `}
     ${floor && floor !== 'support' ? '' : `<section class="help-section section" id="support"><div class="container">
-      <div class="section-head">${heading('고객센터', '무엇을 도와드릴까요?', `자주 묻는 질문을 먼저 확인해 보세요. 고객센터 ${config.support} · ${config.hours}`)}${button('1:1 문의하기', '#app/user/support', 'btn outline')}</div>
+      <div class="section-head">${heading('고객센터', '무엇을 도와드릴까요?', `자주 묻는 질문을 먼저 확인해 보세요. 고객센터 ${escape(state?.settings?.business?.phone || config.support)} · ${config.hours}`)}${button('1:1 문의하기', '#app/user/support', 'btn outline')}</div>
       <div class="help-grid"><div class="panel"><h3>자주 묻는 질문</h3>${faqList(faqFor(state.settings))}</div><div class="panel"><h3>공지사항</h3>${announcementList(state.announcements)}</div></div>
     </div></section>
     `}

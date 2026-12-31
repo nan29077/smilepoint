@@ -1,9 +1,9 @@
-import { AppError, account, mobileNumber, notify, queueTransactionAlert } from './state.js';
+import { AppError, account, kstDay, mobileNumber, notify, queueTransactionAlert } from './state.js';
 // 알림톡 템플릿 변수 (공급사에 등록한 템플릿의 #{변수}와 맞춘다)
 function alertParams(state, row, member) {
   const params = { name: member.name, transactionId: row.id, points: row.points, date: row.updated ?? row.date };
   if (row.type === 'withdrawal') Object.assign(params, { amount: row.points - (row.fee ?? 0), bank: row.bank ?? '', ...(row.reason ? { reason: row.reason } : {}) });
-  if (row.type === 'coupon') Object.assign(params, { product: state.products.find(item => item.id === row.product)?.name ?? '', ...(row.coupon?.expires ? { expires: row.coupon.expires.slice(0, 10) } : {}) });
+  if (row.type === 'coupon') Object.assign(params, { product: state.products.find(item => item.id === row.product)?.name ?? '', ...(row.coupon?.expires ? { expires: kstDay(row.coupon.expires) } : {}) });
   return params;
 }
 // 공급사 작업이 이 시간 넘게 끝나지 않으면 운영팀에 한 번 알린다.

@@ -1251,7 +1251,7 @@ export function periodOf(cycle, day) {
 const settledIn = (state, row) => row.settled && (state.statements ?? []).some(item => item.id === row.settled && item.status !== 'canceled') ? row.settled : null;
 // statementId: 그 정산서에 들어간 교환 + 아직 어느 정산서에도 들어가지 않은 교환. 생략하면 그 기간(from)으로 발행된 정산서를 찾아 쓴다. null이면 미청구 교환만.
 export function statementRows(state, partnerId, from, to, statementId) {
-  if (statementId === undefined) statementId = activeStatement(state, partnerId, from)?.id ?? null;
+  if (statementId === undefined) statementId = activeStatement(state, partnerId, from, to)?.id ?? null;
   return state.transactions.filter(row => {
     if (row.type !== 'exchange' || row.partner !== partnerId || row.status !== 'complete' || row.reversed) return false;
     const billed = settledIn(state, row);
@@ -1266,8 +1266,11 @@ export function statementTotals(state, partnerId, from, to, statementId) {
   const rows = statementRows(state, partnerId, from, to, statementId);
   return { count: rows.length, points: rows.reduce((s, r) => s + r.points, 0), source: rows.reduce((s, r) => s + r.source, 0) };
 }
-const activeStatement = (state, partnerId, from) => (state.statements ?? []).find(item => item.partner === partnerId && item.from === from && item.status !== 'canceled');
+// 시작일과 종료일이 모두 같은 정산서만 '그 기간의 정산서'로 본다. 시작일만 보면, 주기를 바꾼 뒤(예: 월 2회 → 월 1회)
+// 1~15일 정산서 때문에 1~말일 기간이 '이미 발행됨'이 되어 16일 이후 교환을 청구할 수 없게 된다.
+const activeStatement = (state, partnerId, from, to) => (state.statements ?? []).find(item => item.partner === partnerId && item.from === from && item.to === to && item.status !== 'canceled');
 // 최근 정산 기간 목록 (진행 중인 기간 포함). 거래도 정산서도 없는 지난 기간은 뺀다.
+// 청구하지 않은 교환이 남은 기간은 count보다 오래됐어도 보여 준다 (발행을 놓친 정산금이 화면과 '받을 돈'에서 사라지지 않게).
 export function statementPeriods(state, partnerId, count = 8) {
   const partner = partnerOf(state, partnerId);
   if (!partner) return [];
@@ -1276,20 +1279,26 @@ export function statementPeriods(state, partnerId, count = 8) {
   const list = [];
   let period = periodOf(cycle, today);
   const changed = (record, live) => !!record && ((record.gross ?? record.points) !== live.points || record.count !== live.count);
-  for (let i = 0; i < count; i++) {
-    const record = activeStatement(state, partnerId, period.from) ?? null;
-    const range = record ? { from: record.from, to: record.to } : period; // 주기를 바꾸기 전에 발행한 정산서는 그 정산서의 기간으로 보여 준다
-    const live = statementTotals(state, partnerId, range.from, range.to);
-    const current = range.to >= today;
-    if (current || live.count || record) list.push({ ...range, cycle: record?.cycle ?? cycle, current, live, record, changed: changed(record, live) });
+  const issued = new Set((state.statements ?? []).filter(item => item.status !== 'canceled').map(item => item.id));
+  let openFrom = today; // 아직 어느 정산서에도 들어가지 않은 가장 오래된 교환의 승인일
+  for (const row of state.transactions) {
+    if (row.type !== 'exchange' || row.partner !== partnerId || row.status !== 'complete' || row.reversed || issued.has(row.settled)) continue;
+    const at = kstDay(row.updated ?? row.date);
+    if (at < openFrom) openFrom = at;
+  }
+  let oldest = today;
+  for (let i = 0; i < count || period.to >= openFrom; i++) {
+    const record = activeStatement(state, partnerId, period.from, period.to) ?? null;
+    const live = statementTotals(state, partnerId, period.from, period.to, record?.id ?? null);
+    const current = period.to >= today;
+    if (current || live.count || (record && i < count)) { list.push({ ...period, cycle: record?.cycle ?? cycle, current, live, record, changed: changed(record, live) }); if (i < count) oldest = period.from; }
     period = periodOf(cycle, dayAdd(period.from, -1));
   }
-  // 정산 주기를 바꾸면 이전 주기로 발행한 정산서의 시작일이 새 주기와 맞지 않아 목록에서 빠진다.
+  // 정산 주기를 바꾸면 이전 주기로 발행한 정산서의 기간이 새 주기와 맞지 않아 목록에서 빠진다.
   // 입금 전 정산서는 기간과 관계없이, 입금 끝난 정산서는 목록 기간 안이면 함께 보여 준다 (입금 확인·이의 제기를 계속할 수 있게).
-  const oldest = list.at(-1)?.from ?? today;
   for (const record of (state.statements ?? []).filter(item => item.partner === partnerId && item.status !== 'canceled')) {
     if (list.some(item => item.record === record) || (record.status !== 'issued' && record.to < oldest)) continue;
-    const live = statementTotals(state, partnerId, record.from, record.to);
+    const live = statementTotals(state, partnerId, record.from, record.to, record.id);
     list.push({ from: record.from, to: record.to, cycle: record.cycle ?? cycle, current: false, live, record, changed: changed(record, live) });
   }
   return list.sort((a, b) => b.from.localeCompare(a.from) || b.to.localeCompare(a.to));
@@ -1320,7 +1329,7 @@ export function issueStatement(state, adminId, partnerId, from) {
   const period = periodOf(cycle, from);
   if (period.from !== from) fail('정산 주기와 맞지 않는 기간입니다. 화면을 새로 고친 뒤 다시 시도해 주세요.');
   if (period.to >= kstDay()) fail('정산 기간이 끝난 뒤에 발행할 수 있습니다.');
-  if (activeStatement(state, partnerId, from)) fail('이미 발행한 정산서가 있습니다.');
+  if (activeStatement(state, partnerId, period.from, period.to)) fail('이미 발행한 정산서가 있습니다.');
   const rows = statementRows(state, partnerId, period.from, period.to, null); // 다른 정산서에 들어가지 않은 교환만
   const totals = { count: rows.length, points: rows.reduce((s, r) => s + r.points, 0), source: rows.reduce((s, r) => s + r.source, 0) };
   if (!totals.count) fail('이 기간에 정산할 거래가 없습니다.');
@@ -1734,6 +1743,7 @@ export function completePayoutManually(state, adminId, id) {
   const now = new Date().toISOString();
   Object.assign(row, { status: 'complete', updated: now, handler: adminId });
   Object.assign(row.payout, { status: 'paid', method: 'manual', paidAt: now });
+  queueTransactionAlert(state, row, 'payout_paid');
   notify(state, row.userId, `출금 ${row.points.toLocaleString('ko-KR')} P가 ${row.bank ?? '등록 계좌'}로 지급되었습니다.`, 'app/user/withdrawal');
   log(state, adminId, '출금 지급', row.id, `${account(state, row.userId)?.name} · ${row.points.toLocaleString('ko-KR')} P · 수동 지급`);
   return row;
@@ -1837,8 +1847,10 @@ export function attend(state, userId, now = new Date()) {
   if (list.includes(today)) fail('오늘은 이미 출석했어요. 내일 다시 만나요!');
   list.push(today);
   const count = streak(state, userId, now);
-  const rows = [credit(state, userId, 'attendance', state.settings.attendancePoints, '출석체크')];
-  if (count % 7 === 0) rows.push(credit(state, userId, 'reward', state.settings.attendanceBonus, `${count}일 연속 출석 보너스`));
+  // 적립 포인트를 0으로 설정했으면 출석만 기록한다 (0 P 거래를 남기면 원장 점검에서 오류로 잡힌다).
+  const rows = [];
+  if (state.settings.attendancePoints > 0) rows.push(credit(state, userId, 'attendance', state.settings.attendancePoints, '출석체크'));
+  if (count % 7 === 0 && state.settings.attendanceBonus > 0) rows.push(credit(state, userId, 'reward', state.settings.attendanceBonus, `${count}일 연속 출석 보너스`));
   return { count, points: rows.reduce((sum, row) => sum + row.points, 0) };
 }
 export function giftedToday(state, userId) {
@@ -1928,7 +1940,10 @@ export function update(state, actorId, id, status, reason = '') {
   row.updated = new Date().toISOString();
   row.handler = actorId;
   if (reason) row.reason = clip(reason, 100);
-  if (status === 'complete' && row.type === 'withdrawal') row.payout = { status: 'paid', method: 'manual', paidAt: row.updated };
+  if (status === 'complete' && row.type === 'withdrawal') {
+    row.payout = { status: 'paid', method: 'manual', paidAt: row.updated };
+    queueTransactionAlert(state, row, 'payout_paid'); // 수동 지급도 지급대행과 같이 입금 완료 알림톡을 보낸다
+  }
   if (status === 'canceled' && row.type === 'exchange') queueWebhook(state, row.partner, 'exchange.canceled', { exchangeId: row.id });
   // 최고 관리자가 교환을 처리하면 제휴사가 장부를 맞출 수 있도록 알린다.
   if (viewer.role === 'admin' && row.type === 'exchange') queueWebhook(state, row.partner, status === 'complete' ? 'exchange.completed' : 'exchange.rejected', { exchangeId: row.id, member: row.member ?? null, amount: row.source, points: row.points, by: 'admin', ...(row.reason ? { reason: row.reason } : {}) });
@@ -2375,7 +2390,7 @@ export function createProduct(state, adminId, { name, brand, category, cost, sto
   cost = int(Number(cost)); stock = int(Number(stock));
   if (!name || name.length > 40 || !brand || brand.length > 20) fail('상품명(40자)과 브랜드(20자)를 입력해 주세요.');
   if (!['카페', '외식', '편의점', '디저트', '문화', '상품권'].includes(category)) fail('분류를 선택해 주세요.');
-  if (!(cost >= 100) || !(stock >= 0)) fail('판매 포인트와 재고를 확인해 주세요.');
+  if (!(cost >= 100 && cost <= 10000000) || !(stock >= 0 && stock <= 1000000)) fail('판매 포인트와 재고를 확인해 주세요.');
   const product = { id: timeId('g', state.products), name, brand, category, cost, stock, active: true, supplyPrice: supplyOf(supplyPrice, cost) ?? defaultSupply(cost), sku: skuOf(sku) ?? '' };
   state.products.push(product);
   log(state, adminId, '상품 등록', name, `${cost.toLocaleString('ko-KR')} P · 공급가 ${product.supplyPrice.toLocaleString('ko-KR')}원 · 재고 ${stock}`);

@@ -1134,3 +1134,21 @@ small { font-size: max(12px, .83em); }
 .check-list li { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: #fff6e5; color: #7a4a00; font-size: 14px; line-height: 1.5; }
 .check-list li svg { flex: none; margin-top: 3px; }
 .check-list li span { min-width: 0; overflow-wrap: anywhere; }
+
+/* ───────── 15차 점검: 잘려 보이던 칸 ───────── */
+/* 열이 많은 표는 옆 칸과 나란히 두면 오른쪽 버튼·금액이 잘려 보인다 → 넓은 화면이 아니면 표를 한 줄 전체로 편다 */
+@media (max-width: 1640px) { .dash-grid.two-one.roomy { grid-template-columns: minmax(0, 1fr); } }
+/* 날짜 입력 칸이 좁은 칸 밖으로 넘치지 않게 */
+.field-grid input, .field-grid select { min-width: 0; max-width: 100%; }
+.field-grid > div { grid-template-columns: minmax(0, 1fr); }
+.field-grid + .switch, .field-grid + p.muted { margin-top: 12px; }
+/* 왼쪽 메뉴를 스크롤할 때 하단 프로필 아래로 메뉴 글자가 비쳐 보이지 않게 */
+.side-foot { bottom: -12px; margin-bottom: -12px; padding-bottom: 12px; }
+@media (max-width: 760px) {
+  /* 거래 필터: 검색 칸을 한 줄로 두고 선택 칸에 글자가 보일 만큼 자리를 준다 */
+  .filters .search-field { flex: 1 1 100%; }
+  .filters select { flex: 1 1 96px; min-width: 96px; padding-left: 10px; padding-right: 4px; font-size: 14px; }
+  table.card-table td:empty { display: none; }
+}
+@media (min-width: 761px) and (max-width: 1400px) { .dash-content th, .dash-content td { padding-left: 7px; padding-right: 7px; } .dash-content td.tx { min-width: 130px; } }
+.panel > .switch, .panel form > .switch { margin-top: 10px; }

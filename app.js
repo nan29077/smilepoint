@@ -1,15 +1,15 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, probeResult, productForm } from './views/admin.js?v=r2612311430';
-import { statementDetail } from './views/settle.js?v=r2612311430';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612311430';
-import { legalBody } from './views/legal.js?v=r2612311430';
-import { appearance, findTheme, themes } from './views/themes.js?v=r2612311430';
-import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612311430';
-import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612311430';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612311430';
-import { notificationList, shopLocked } from './views/user.js?v=r2612311430';
+import { issuedKey, memberDetail, partnerForm, probeResult, productForm } from './views/admin.js?v=r2612311925';
+import { statementDetail } from './views/settle.js?v=r2612311925';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612311925';
+import { legalBody } from './views/legal.js?v=r2612311925';
+import { appearance, findTheme, themes } from './views/themes.js?v=r2612311925';
+import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612311925';
+import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612311925';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612311925';
+import { notificationList, shopLocked } from './views/user.js?v=r2612311925';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -617,9 +617,9 @@ async function onAction(event) {
     case 'confirm-resend': await act('resendConfirm', { id }); refresh('웹하드로 사용 요청을 다시 보냈습니다.'); if (modal.open && viewer.role === 'admin') { const owner = state.confirmations.find(c => c.id === id)?.userId; if (owner) dialog('회원 상세', memberDetail(state, me(), owner), 'wide'); } break;
     case 'statement': dialog('정산 상세', statementDetail(state, viewer, id), 'wide'); break;
     case 'statement-issue': {
-      const [partnerId, from] = id.split(':');
+      const [partnerId, from, to] = id.split(':');
       const partnerName = state.partners.find(p => p.id === partnerId)?.name ?? '웹하드';
-      if (!(await askConfirm(`${partnerName}의 ${from}부터 기간 정산서를 발행할까요? 발행하면 웹하드에 통지되고, 취소하려면 별도로 취소 처리해야 합니다.`, '정산서 발행'))) break;
+      if (!(await askConfirm(`${partnerName}의 ${from} ~ ${to} 정산서를 발행할까요? 발행하면 웹하드에 통지되고, 취소하려면 별도로 취소 처리해야 합니다.`, '정산서 발행'))) break;
       const r = await act('issueStatement', { partnerId, from }); refresh(`정산서를 발행했습니다. ${format(r.points)}원 · 입금 기한 ${r.due}`); break; }
     case 'statement-paid': {
       const item = state.statements.find(s => s.id === id);
@@ -1071,7 +1071,8 @@ async function submitForm(form, kind) {
       case 'ticket': await act('openTicket', data); refresh('문의를 등록했습니다. 답변이 등록되면 알려 드릴게요.'); break;
       case 'reply': await act('replyTicket', { id: form.dataset.id, reply: data.reply }); refresh('답변을 등록했습니다.'); break;
       case 'profile': await act('updateProfile', { name: data.name, phone: data.phone }); refresh('프로필을 저장했습니다.'); break;
-      case 'notify': await act('updateProfile', { notify: { email: checked('email'), sms: checked('sms'), alimtalk: checked('alimtalk'), marketing: checked('marketing') } }); dirty = false; notify('알림 설정을 저장했습니다.'); break;
+      case 'notify': dirty = false; try { await act('updateProfile', { notify: { email: checked('email'), sms: checked('sms'), alimtalk: checked('alimtalk'), marketing: checked('marketing') } }); } catch (error) { render(true); throw error; } // 저장하지 못했으면 스위치를 원래대로 되돌려 보여 준다
+        notify('알림 설정을 저장했습니다.'); break;
       case 'password': await act('changePassword', { before: data.before, after: data.after }); form.reset(); dirty = false; notify('비밀번호를 변경했습니다.'); break;
       case 'adjust': await act('adjust', { userId: form.dataset.id, amount, reason: data.reason }); refresh('포인트를 조정했습니다.'); break;
       case 'partner': {

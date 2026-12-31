@@ -1,12 +1,12 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
 import { account, actorName, balances, businessFields, callAttemptLabels, direction, feePercent, feeRateFor, giftFeeRateFor, grade, memberFee, percent, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612311430';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612311430';
-import { designPanel } from './design.js?v=r2612311430';
-import { appearance, findTheme } from './themes.js?v=r2612311430';
-import { bannerSlides } from './site.js?v=r2612311430';
-import { activityFilters, applyFilters, confirmationTable, loginRows } from './user.js?v=r2612311430';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612311430';
+import { statementsPage } from './settle.js?v=r2612311925';
+import { pendingQueue, settlementTable } from './partner.js?v=r2612311925';
+import { designPanel } from './design.js?v=r2612311925';
+import { appearance, findTheme } from './themes.js?v=r2612311925';
+import { bannerSlides } from './site.js?v=r2612311925';
+import { activityFilters, applyFilters, confirmationTable, loginRows } from './user.js?v=r2612311925';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612311925';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -54,7 +54,7 @@ function financePanel(state, users, money$) {
       ${cell('쿠폰 주문 처리 중', format(totals.couponReserved) + ' P', '발행·취소 확인 중')}
       ${cell('미확정 · 승인 대기', `${format(totals.unconfirmed)} · ${format(totals.confirming)} P`, '확정·승인 전 (정산 대상 아님)')}
       ${cell('웹하드 받을 정산금', format(money$.issued + money$.unissued) + '원', `발행 ${format(money$.issued)} · 발행 대기 ${format(money$.unissued)} · 진행 중 ${format(money$.current)}`, money$.issued + money$.unissued ? 'minus' : '')}
-      ${cell('이번 달 수익', format(fee + margin) + '원', `출금 수수료 ${format(fee)} · 쿠폰 마진 ${format(margin)}`)}
+      ${cell('이번 달 수익', format(fee + margin) + '원', `출금·선물 수수료 ${format(fee)} · 쿠폰 마진 ${format(margin)}`)}
       ${cell('이번 달 카드 충전', format(charged) + '원', `정산 입금 ${format(money$.paidThisMonth)}원`)}
     </div></section>`;
 }
@@ -358,14 +358,16 @@ function report(state) {
   const net = r => r.points - (r.fee ?? 0);
   const total = (list, pick = r => r.points) => list.reduce((s, r) => s + pick(r), 0);
   const months = 6;
+  // 완료된 날을 기준으로 달을 나눈다 (운영 개요의 '이번 달 수익'과 같은 기준: 12월에 신청해 1월에 지급한 출금은 1월)
+  const done = list => list.map(r => ({ ...r, date: r.updated ?? r.date }));
   const cols = {
     signup: monthly(everyone.map(u => ({ date: u.createdAt })), months, () => 1),
-    exchange: monthly(of('exchange'), months, r => r.points),
-    payout: monthly(of('withdrawal'), months, net),
-    coupon: monthly(of('coupon'), months, r => r.points),
-    fee: monthly([...of('withdrawal'), ...of('gift_out')], months, r => r.fee ?? 0), // 출금 수수료 + 선물 수수료
-    margin: monthly(of('coupon'), months, r => marginOf(state, r)),
-    charge: monthly(of('charge'), months, r => r.points),
+    exchange: monthly(done(of('exchange')), months, r => r.points),
+    payout: monthly(done(of('withdrawal')), months, net),
+    coupon: monthly(done(of('coupon')), months, r => r.points),
+    fee: monthly(done([...of('withdrawal'), ...of('gift_out')]), months, r => r.fee ?? 0), // 출금 수수료 + 선물 수수료
+    margin: monthly(done(of('coupon')), months, r => marginOf(state, r)),
+    charge: monthly(done(of('charge')), months, r => r.points),
   };
   const feeTotal = total([...of('withdrawal'), ...of('gift_out')], r => r.fee ?? 0);
   const marginTotal = total(of('coupon'), r => marginOf(state, r));
@@ -380,15 +382,15 @@ function report(state) {
       ${metric('회원 보유 포인트', format(liability) + ' P', 'wallet', '지급 의무가 있는 포인트(부채)', 0)}
       ${metric('누적 포인트 발행', format(issued) + ' P', 'star', `교환 ${format(total(of('exchange')))} P 포함`, 1)}
       ${metric('누적 포인트 소진', format(used) + ' P', 'shop', `출금 ${format(total(of('withdrawal')))} P · 쿠폰 ${format(total(of('coupon')))} P`, 2)}
-      ${metric('누적 수익', format(feeTotal + marginTotal) + '원', 'bank', `출금 수수료 ${format(feeTotal)} · 쿠폰 마진 ${format(marginTotal)}`, 3)}
+      ${metric('누적 수익', format(feeTotal + marginTotal) + '원', 'bank', `출금·선물 수수료 ${format(feeTotal)} · 쿠폰 마진 ${format(marginTotal)}`, 3)}
     </div>
     <div class="dash-grid two-one">
       ${panel('월별 교환 적립 · 출금 지급', barChart(chart, { stacked: true }) + '<div class="chart-legend"><span><i class="green"></i>교환 적립(P)</span><span><i class="extra"></i>출금 지급(원)</span></div>')}
       ${panel('회원 등급 분포', donut(byGrade, `<strong>${users.length}</strong><small>회원</small>`))}
     </div>
-    <div class="dash-grid two-one">
+    <div class="dash-grid two-one roomy">
       <section class="panel" data-csv><div class="panel-head"><h2>월별 집계 (최근 ${months}개월)</h2>${action('CSV', 'csv', 'data-name="월별리포트"', 'btn outline sm', 'download')}</div>
-        <div class="table-scroll"><table><thead><tr><th>월</th><th class="numeric">신규 가입</th><th class="numeric">교환 적립(P)</th><th class="numeric">출금 지급(원)</th><th class="numeric">쿠폰 판매(P)</th><th class="numeric">카드 충전(P)</th><th class="numeric">출금 수수료(원)</th><th class="numeric">쿠폰 마진(원)</th></tr></thead>
+        <div class="table-scroll"><table><thead><tr><th>월</th><th class="numeric">신규 가입</th><th class="numeric">교환 적립(P)</th><th class="numeric">출금 지급(원)</th><th class="numeric">쿠폰 판매(P)</th><th class="numeric">카드 충전(P)</th><th class="numeric">출금·선물 수수료(원)</th><th class="numeric">쿠폰 마진(원)</th></tr></thead>
         <tbody>${cols.signup.map((m, i) => `<tr><td>${m.key}</td><td class="numeric">${m.value}명</td><td class="numeric">${format(cols.exchange[i].value)}</td><td class="numeric">${format(cols.payout[i].value)}</td><td class="numeric">${format(cols.coupon[i].value)}</td><td class="numeric">${format(cols.charge[i].value)}</td><td class="numeric">${format(cols.fee[i].value)}</td><td class="numeric">${format(cols.margin[i].value)}</td></tr>`).reverse().join('')}</tbody></table></div></section>
       ${panel('가입 경로', donut(byProvider, `<strong>${users.length}</strong><small>회원</small>`))}
     </div>`;
@@ -404,7 +406,7 @@ function audit(state, ui) {
 function staff(state, me) {
   const list = state.accounts.filter(a => a.role !== 'user');
   const roleName = a => a.role === 'admin' ? '최고 관리자' : (state.partners.find(p => p.id === a.partnerId)?.name ?? '') + ' 담당자';
-  return `<div class="dash-grid two-one"><section class="panel" data-csv><div class="panel-head"><h2>운영진 ${list.length}명</h2>${action('CSV', 'csv', 'data-name="운영진"', 'btn outline sm', 'download')}</div>
+  return `<div class="dash-grid two-one roomy"><section class="panel" data-csv><div class="panel-head"><h2>운영진 ${list.length}명</h2>${action('CSV', 'csv', 'data-name="운영진"', 'btn outline sm', 'download')}</div>
     <div class="table-scroll"><table><thead><tr><th>계정</th><th>역할</th><th>상태</th><th>2단계 인증</th><th>최근 로그인</th><th><span class="sr-only">관리</span></th></tr></thead><tbody>${list.map(a => `<tr><td><div class="cell-user">${avatar(a, 'sm')}<span><strong>${escape(a.name)}${a.id === me.id ? ' <small class="muted">(나)</small>' : ''}</strong><small>${escape(a.email)}</small></span></div></td><td>${pill(escape(roleName(a)), a.role === 'admin' ? 'p-apple' : 'p-google')}</td><td>${pill(a.status === 'active' ? '활성' : '정지', a.status === 'active' ? 'complete' : 'rejected')}</td><td>${a.totp ? pill('사용', 'complete') : pill('꺼짐', a.role === 'admin' ? 'rejected' : 'plain')}</td><td>${a.lastLogin ? showTime(a.lastLogin) : '—'}</td>
       <td class="row-actions">${a.id === me.id ? '' : `${action(a.status === 'active' ? '정지' : '활성화', 'staff-status', `data-id="${a.id}" data-value="${a.status === 'active' ? 'suspended' : 'active'}"`, 'text-btn')}${action('비밀번호 초기화', 'reset-password', `data-id="${a.id}"`, 'text-btn')}`}</td></tr>`).join('')}</tbody></table></div></section>
     <section class="panel"><h2>운영진 계정 만들기</h2><form class="stack" data-form="staff-create">
@@ -423,6 +425,7 @@ function integrations(state) {
   const status = (ok, on = '연동됨', off = '데모') => pill(ok ? on : off, ok ? 'complete' : 'pending');
   const lastCall = id => (state.apiLogs ?? []).find(item => item.partner === id && (item.source === 'partner-api' || item.source === 'call'));
   const pay = payoutInfo(state);
+  const linked = state.products.filter(p => p.sku || server.couponProducts?.includes(p.id)).length;
   const rows = [
     ['server', '서비스 서버', live ? '서버 API · 파일 DB(data/db.json) · HttpOnly 세션 쿠키 · scrypt 비밀번호' : '브라우저 저장소로 동작 중 (GitHub Pages 등 정적 호스팅)', status(live, '서버 연결', '브라우저 데모')],
     ['users', '카카오 로그인', `.env의 KAKAO_CLIENT_ID / KAKAO_CLIENT_SECRET · Redirect URI: /auth/kakao/callback${live ? ` · 탈퇴 시 연결 끊기 ${server.kakaoUnlink ? '사용(KAKAO_ADMIN_KEY)' : '미설정(KAKAO_ADMIN_KEY)'}` : ''}`, status(server.oauth?.kakao)],
@@ -438,7 +441,6 @@ function integrations(state) {
     ['bank', '계좌 1원 인증', live ? (server.bankVerify ? '.env의 BANK_VERIFY_URL로 1원 송금 요청 → 회원이 입금자명 숫자 입력' : 'BANK_VERIFY_URL 미설정 · 회원 관리에서 관리자가 명의 확인 후 승인') : '데모: 화면에 인증 숫자 표시', status(live && server.bankVerify, '연동됨', live ? '관리자 승인' : '데모')],
     ['shield', '본인 확인', '휴대폰 본인인증(PASS 등)으로 실명·명의 확인 (계약 후 가입 단계에 연결)', status(false, '', '계약 전')],
   ];
-  const linked = state.products.filter(p => p.sku || server.couponProducts?.includes(p.id)).length;
   const warnings = [...(server.warnings ?? []), ...(server.coupon && linked < state.products.filter(p => p.active).length ? [`쿠폰 공급사: 판매 중인 상품 ${state.products.filter(p => p.active).length}종 가운데 ${linked}종만 공급사 상품 코드가 연결돼 있습니다. 나머지는 구매할 수 없습니다 (상품 관리에서 코드 입력).`] : [])];
   const check = state.ledgerCheck;
   const ledger = `<section class="panel"><div class="panel-head"><h2>원장 점검</h2>${action('지금 점검', 'ledger-check', '', 'btn outline sm', 'refresh')}</div>

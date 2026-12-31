@@ -1,8 +1,8 @@
 import { escape, format, icon } from '../catalog.js';
 import { account, callPoints, feePercent, kstDay, linkRequests, monthly, series, settleCycles, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612311430';
-import { statementsPage } from './settle.js?v=r2612311430';
-import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612311430';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612311925';
+import { statementsPage } from './settle.js?v=r2612311925';
+import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612311925';
 
 export const partnerMenu = [
   ['업무', [['overview', 'home', '자사 개요'], ['confirms', 'check', '포인트 확정 요청'], ['requests', 'exchange', '회원 연결·교환'], ['activity', 'file', '거래 내역'], ['members', 'users', '회원 현황']]],
@@ -192,7 +192,7 @@ function memberStats(rows) {
   for (const row of rows) {
     const item = map.get(row.userId) ?? { userId: row.userId, member: row.member ?? '', count: 0, done: 0, rejected: 0, pending: 0, source: 0, first: row.date, last: row.date };
     item.count++;
-    if (row.status === 'complete') { item.done++; item.source += row.source; }
+    if (row.status === 'complete') { item.done++; if (!row.reversed) item.source += row.source; }
     if (row.status === 'rejected') item.rejected++;
     if (row.status === 'pending') item.pending++;
     if (row.date > item.last) item.last = row.date;
@@ -221,19 +221,22 @@ function reportPage(state, me, partner) {
   const done = rows.filter(row => row.status === 'complete');
   const rejected = rows.filter(row => row.status === 'rejected').length;
   const decided = done.length + rejected;
-  const byMonth = monthly(done, 6, row => row.source);
+  // 금액은 회수된 교환을 빼고, 승인된 날의 달로 나눈다. 정산 금액은 실제로 적립한 스마일 포인트 합계(정산서와 같은 기준)다.
+  const billed = done.filter(row => !row.reversed).map(row => ({ ...row, date: row.updated ?? row.date }));
+  const byMonth = monthly(billed, 6, row => row.source);
+  const payMonth = monthly(billed, 6, row => row.points);
   const countMonth = monthly(rows, 6, () => 1);
   const days = ['일', '월', '화', '수', '목', '금', '토'].map((label, i) => ({ label, value: rows.filter(row => kst(row.date).getUTCDay() === i).length }));
   const slots = [['새벽 (0~6시)', 0], ['오전 (6~12시)', 6], ['오후 (12~18시)', 12], ['저녁 (18~24시)', 18]].map(([label, from]) => [label, rows.filter(row => { const h = kst(row.date).getUTCHours(); return h >= from && h < from + 6; }).length]);
   const busiest = Math.max(1, ...slots.map(([, count]) => count));
   const top = memberStats(rows).slice(0, 5);
-  return `<div class="summary-strip"><div><span>누적 신청</span><strong>${rows.length}건</strong></div><div><span>승인율</span><strong>${decided ? Math.round(done.length / decided * 100) : 0}%</strong></div><div><span>평균 처리 시간</span><strong>${elapsed(rows)}</strong></div><div><span>누적 차감 포인트</span><strong>${format(done.reduce((s, r) => s + r.source, 0))} P</strong></div><div><span>누적 정산 금액</span><strong>${format(done.reduce((s, r) => s + r.points, 0))}원</strong></div></div>
+  return `<div class="summary-strip"><div><span>누적 신청</span><strong>${rows.length}건</strong></div><div><span>승인율</span><strong>${decided ? Math.round(done.length / decided * 100) : 0}%</strong></div><div><span>평균 처리 시간</span><strong>${elapsed(rows)}</strong></div><div><span>누적 차감 포인트</span><strong>${format(billed.reduce((s, r) => s + r.source, 0))} P</strong></div><div><span>누적 정산 금액</span><strong>${format(billed.reduce((s, r) => s + r.points, 0))}원</strong></div></div>
     <div class="dash-grid two-one">
       ${panel('월별 승인 포인트 (최근 6개월)', barChart(byMonth, { tone: 'blue' }))}
       ${panel('요일별 신청 건수', barChart(days, { unit: '건', height: 150 }))}
     </div>
     <div class="dash-grid two-one">
-      <section class="panel" data-csv><div class="panel-head"><h2>월별 집계</h2>${action('CSV', 'csv', 'data-name="월별집계"', 'btn outline sm', 'download')}</div><div class="table-scroll"><table><thead><tr><th>월</th><th class="numeric">신청 건</th><th class="numeric">승인 차감 포인트</th><th class="numeric">정산 금액(원)</th></tr></thead><tbody>${byMonth.map((m, i) => `<tr><td>${m.key}</td><td class="numeric">${countMonth[i].value}</td><td class="numeric">${format(m.value)}</td><td class="numeric">${format(Math.floor(m.value / partner.divisor))}</td></tr>`).reverse().join('')}</tbody></table></div></section>
+      <section class="panel" data-csv><div class="panel-head"><h2>월별 집계</h2>${action('CSV', 'csv', 'data-name="월별집계"', 'btn outline sm', 'download')}</div><div class="table-scroll"><table><thead><tr><th>월</th><th class="numeric">신청 건</th><th class="numeric">승인 차감 포인트</th><th class="numeric">정산 금액(원)</th></tr></thead><tbody>${byMonth.map((m, i) => `<tr><td>${m.key}</td><td class="numeric">${countMonth[i].value}</td><td class="numeric">${format(m.value)}</td><td class="numeric">${format(payMonth[i].value)}</td></tr>`).reverse().join('')}</tbody></table></div></section>
       <div class="side-stack">
         <section class="panel"><h2>시간대별 신청</h2><ul class="bar-list">${slots.map(([label, count]) => `<li><span>${label}</span><i><b style="width:${count / busiest * 100}%"></b></i><strong>${count}건</strong></li>`).join('')}</ul></section>
         ${panel('교환 상위 회원', top.length ? `<ul class="link-list">${top.map(item => { const a = account(state, item.userId); return `<li>${a ? avatar(a, 'sm') : ''}<div><strong>${escape(a?.name ?? '탈퇴 회원')}</strong><small>${escape(item.member)} · ${item.done}건</small></div><b>${format(item.source)} P</b></li>`; }).join('')}</ul>` : blank('교환 내역이 없습니다.'), button('회원 현황', '#app/partner/members', 'text-btn', 'chevron'))}
@@ -247,11 +250,11 @@ function confirmsPage(state, me, partner, ui) {
   const rows = visibleTransactions(state, me).filter(row => row.flow === 'push');
   const sum = status => rows.filter(row => row.status === status).reduce((s, row) => s + row.points, 0);
   const demo = state.server?.demo !== false;
-  return `<div class="summary-strip"><div><span>승인 대기</span><strong class="${pending.length ? 'minus' : ''}">${pending.length}건 · ${format(pending.reduce((s, r) => s + r.points, 0))} P</strong></div><div><span>회원 미확정 보유</span><strong>${format(sum('held'))} P</strong></div><div><span>확정 완료(정산 대상)</span><strong>${format(sum('complete'))} P</strong></div><div><span>승인 방식</span><strong>${demo ? (partner.demoAutoApprove ? '자동 승인(데모)' : '담당자 승인') : 'API 승인'}</strong></div></div>
+  return `<div class="summary-strip"><div><span>승인 대기</span><strong class="${pending.length ? 'minus' : ''}">${pending.length}건 · ${format(pending.reduce((s, r) => s + r.points, 0))} P</strong></div><div><span>회원 미확정 보유</span><strong>${format(sum('held'))} P</strong></div><div><span>확정 완료(정산 대상)</span><strong>${format(sum('complete'))} P</strong></div><div><span>승인 방식</span><strong>${partner.flow === 'call' ? (partner.autoApprove ? '자동 승인' : '담당자 승인') : demo ? (partner.demoAutoApprove ? '자동 승인(데모)' : '담당자 승인') : 'API 승인'}</strong></div></div>
     ${panel('사용 승인 대기', confirmationTable(state, pending, { actions: true }), pending.length > 1 ? action(`${pending.length}건 모두 승인`, 'confirm-approve-all', `data-ids="${pending.map(c => c.id).join(',')}"`, 'btn outline sm', 'check') : pill(pending.length + '건', pending.length ? 'pending' : 'complete'))}
     <p class="muted small">${partner.flow === 'call' ? (partner.autoApprove ? '회원이 확정을 누르면 <b>자동으로 승인</b>되고, 고액·한도 초과 건만 운영팀 2차 승인을 거칩니다. 승인 결과는 귀사 호출 주소로 매체승인·교환완료 통지가 갑니다.' : '회원이 확정을 누르면 이 화면에서 승인해 주세요. 승인하면 귀사 호출 주소로 매체승인·교환완료 통지가 갑니다.') : '보통은 자사 서버가 웹훅 <code>points.confirm_requested</code>를 받아 <code>POST /api/v1/confirmations/{id}/approve</code>로 자동 승인합니다. 이 화면은 수동 확인·장애 대응용입니다.'}</p>
     <section class="panel" data-csv><div class="panel-head"><h2>확정 처리 내역</h2>${action('CSV', 'csv', 'data-name="확정처리내역"', 'btn outline sm', 'download')}</div>${confirmationTable(state, list.filter(item => item.status !== 'pending'))}</section>
-    <div class="dash-grid two-one">
+    <div class="dash-grid two-one roomy">
       ${panel('스마일 포인트로 보낸 전환', table(state, rows.slice(0, 30), me, { showUser: true, showUpdate: true, empty: '보낸 전환이 없습니다.' }))}
       <details class="panel create-box" ${partner.flow === 'call' ? 'hidden' : ''} ${ui.transferOpen ? 'open' : ''}><summary>${icon('plus', 18)} 전환 직접 등록</summary><form class="stack" data-form="partner-transfer">
         <p class="muted small">API 대신 화면에서 전환을 등록합니다. 회원 포인트를 자사에서 먼저 차감한 뒤 등록하세요.</p>

@@ -4,8 +4,10 @@ import { account, chargeMethods, direction, isPlaceholderEmail, payoutLabels, pe
 export const shownEmail = profile => isPlaceholderEmail(profile?.email) ? '이메일 미제공 (소셜 로그인)' : /@deleted\.invalid$/.test(profile?.email ?? '') ? '—' : (profile?.email ?? '');
 
 export const money = value => `${format(value)} <small>${config.point}</small>`;
-export const showDate = value => new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium' }).format(new Date(value));
-export const showTime = value => new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
+// 날짜가 비어 있거나 잘못된 값이면 '—'로 보여 준다 (예: 발행되지 않고 환불된 쿠폰의 유효기간). 오류를 내면 화면 전체가 열리지 않는다.
+const dateText = options => { const formatter = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', ...options }); return value => { const date = new Date(value || NaN); return Number.isNaN(date.getTime()) ? '—' : formatter.format(date); }; };
+export const showDate = dateText({ dateStyle: 'medium' });
+export const showTime = dateText({ dateStyle: 'short', timeStyle: 'short' });
 export const ago = value => {
   const minutes = Math.round((Date.now() - new Date(value)) / 60000);
   if (minutes < 1) return '방금 전';
@@ -47,8 +49,8 @@ export function metric(label, value, glyph, hint, tone = 0, trend = '') {
   return `<article class="metric"><div class="metric-top"><span class="feature-icon tone-${tone % 4}">${icon(glyph)}</span>${trend}</div><span>${label}</span><strong>${value}</strong><small>${hint}</small></article>`;
 }
 export function trend(now, before) {
-  if (!before && !now) return '';
-  const rate = before ? Math.round((now - before) / before * 100) : 100;
+  if (!before) return ''; // 비교할 이전 값이 없으면 증감률을 낼 수 없다 (예전에는 ▲100%로 표시해 두 배로 는 것처럼 보였다)
+  const rate = Math.round((now - before) / before * 100);
   return `<span class="trend ${rate >= 0 ? 'up' : 'down'}">${rate >= 0 ? '▲' : '▼'} ${Math.abs(rate)}%</span>`;
 }
 
@@ -175,6 +177,7 @@ export function filteredProducts(state, category, query = '') {
 export function transactionLabel(state, row) {
   if (row.type === 'exchange') return escape(partnerName(state, row.partner)) + ' · ' + format(row.source) + ' P' + (row.flow === 'push' ? ' 전환' : '');
   if (row.type === 'charge') return escape(chargeMethods[row.method] ?? row.memo ?? '충전');
+  if (row.type === 'reversal' && !row.partner) return escape(row.memo ?? '회수'); // 추천 보너스 회수처럼 웹하드와 관계없는 회수
   if (row.type === 'reversal') return escape(partnerName(state, row.partner)) + ' 교환 회수 · ' + escape(row.memo ?? '');
   if (row.type === 'coupon') return escape(productName(state, row.product));
   if (row.type === 'withdrawal') return escape(row.bank ?? '등록 계좌') + ' · 실수령 ' + format(row.points - (row.fee ?? 0)) + '원';
@@ -213,7 +216,7 @@ export function details(state, row, viewer) {
     ${row.type === 'exchange' ? (row.call && row.source ? `<div><span>전환 수수료</span><strong>${percent((1 - row.points / row.source) * 100)} (${format(row.source - row.points)} P)</strong></div>` : `<div><span>교환 비율</span><strong>${row.rate}:1</strong></div>`) : ''}
     ${row.type === 'exchange' && row.flow === 'push' ? `<div><span>웹하드 거래번호</span><strong>${escape(row.transferId ?? '—')}</strong></div><div><span>웹하드 차감</span><strong>${format(row.source)} P</strong></div>${row.confirmId ? `<div><span>확정 요청</span><strong>${escape(row.confirmId)}</strong></div>` : ''}` : ''}
     ${row.type === 'charge' ? `<div><span>결제 수단</span><strong>${escape(chargeMethods[row.method] ?? '—')}</strong></div><div><span>사용처</span><strong>쿠폰·상품권 구매 전용 (출금 불가)</strong></div>${staff && row.pg?.ref ? `<div><span>결제 거래번호</span><strong>${escape(row.pg.provider ?? '')} ${escape(row.pg.ref)}</strong></div>` : ''}` : ''}
-    ${row.type === 'coupon' && row.paid?.charge ? `<div><span>결제 구성</span><strong>충전 ${format(row.paid.charge)} P${row.paid.point ? ' + 포인트 ' + format(row.paid.point) + ' P' : ''}</strong></div>` : ''}
+    ${row.type === 'coupon' && (row.paid?.charge || row.paid?.bonus) ? `<div><span>결제 구성</span><strong>${[['충전', row.paid.charge], ['혜택', row.paid.bonus], ['일반', row.paid.point]].filter(([, value]) => value).map(([label, value]) => `${label} ${format(value)} P`).join(' + ')}</strong></div>` : ''}
     <div><span>거래 포인트</span><strong>${money(Math.abs(row.points))}</strong></div>
     ${row.type === 'withdrawal' ? `<div><span>수수료${row.feeRate !== undefined ? ` (${percent(row.feeRate)}, 부가세 포함)` : ''}</span><strong>${money(row.fee ?? 0)}</strong></div><div><span>실수령액</span><strong>${format(row.points - (row.fee ?? 0))}원</strong></div>` : ''}
     ${row.type === 'gift_out' && row.fee ? `<div><span>선물 수수료${row.feeRate !== undefined ? ` (${percent(row.feeRate)})` : ''}</span><strong>${money(row.fee)}</strong></div><div><span>받는 분 수령</span><strong>${money(row.points - row.fee)}</strong></div>` : ''}
