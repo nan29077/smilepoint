@@ -1,8 +1,8 @@
 import { escape, format, icon } from '../catalog.js';
 import { account, callPoints, feePercent, kstDay, linkRequests, monthly, series, settleCycles, settlementStatus, unsettledFor, visibleTransactions } from '../state.js';
-import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2612312134';
-import { statementsPage } from './settle.js?v=r2612312134';
-import { action, ago, avatar, barChart, blank, button, donut, metric, money, panel, pill, showTime, table, trend } from './ui.js?v=r2612312134';
+import { activityFilters, applyFilters, confirmationTable } from './user.js?v=r2701010039';
+import { statementsPage } from './settle.js?v=r2701010039';
+import { action, ago, avatar, barChart, blank, button, donut, metric, money, moreButton, pageSize, panel, pill, showTime, table, trend } from './ui.js?v=r2701010039';
 
 export const partnerMenu = [
   ['업무', [['overview', 'home', '자사 개요'], ['confirms', 'check', '포인트 확정 요청'], ['requests', 'exchange', '회원 연결·교환'], ['activity', 'file', '거래 내역'], ['members', 'users', '회원 현황']]],
@@ -209,10 +209,11 @@ function membersPage(state, me, ui) {
   const list = all.filter(item => !q || ((account(state, item.userId)?.name ?? '') + item.member).toLowerCase().includes(q));
   const month = kstDay().slice(0, 7);
   const total = all.reduce((sum, item) => sum + item.source, 0);
+  const limit = pageSize(ui);
   return `<div class="summary-strip"><div><span>교환 회원</span><strong>${all.length}명</strong></div><div><span>이번 달 신규</span><strong>${all.filter(item => kstDay(item.first).startsWith(month)).length}명</strong></div><div><span>재교환 회원</span><strong>${all.filter(item => item.count > 1).length}명</strong></div><div><span>회원당 평균 차감</span><strong>${format(all.length ? Math.round(total / all.length) : 0)} P</strong></div></div>
     <div class="filters"><label class="search-field">${icon('search', 18)}<span class="sr-only">회원 검색</span><input type="search" data-ui="q" value="${escape(ui.q ?? '')}" placeholder="회원 이름, 웹하드 아이디"></label>${action('CSV', 'csv', 'data-name="교환회원"', 'btn outline sm', 'download')}</div>
     <section class="panel" data-csv>${list.length ? `<div class="table-scroll"><table><thead><tr><th>회원</th><th>웹하드 아이디</th><th class="numeric">신청</th><th class="numeric">승인</th><th class="numeric">반려</th><th class="numeric">누적 차감</th><th>최근 신청</th></tr></thead>
-      <tbody>${list.map(item => { const a = account(state, item.userId); return `<tr><td><div class="cell-user">${a ? avatar(a, 'sm') : ''}<span><strong>${escape(a?.name ?? '탈퇴 회원')}</strong>${item.pending ? `<small>대기 ${item.pending}건</small>` : ''}</span></div></td><td><code>${escape(item.member || '—')}</code></td><td class="numeric">${item.count}</td><td class="numeric">${item.done}</td><td class="numeric ${item.rejected ? 'minus' : ''}">${item.rejected}</td><td class="numeric">${format(item.source)} P</td><td>${showTime(item.last)}</td></tr>`; }).join('')}</tbody></table></div>` : blank('조건에 맞는 회원이 없습니다.', 'users')}</section>`;
+      <tbody>${list.slice(0, limit).map(item => { const a = account(state, item.userId); return `<tr><td><div class="cell-user">${a ? avatar(a, 'sm') : ''}<span><strong>${escape(a?.name ?? '탈퇴 회원')}</strong>${item.pending ? `<small>대기 ${item.pending}건</small>` : ''}</span></div></td><td><code>${escape(item.member || '—')}</code></td><td class="numeric">${item.count}</td><td class="numeric">${item.done}</td><td class="numeric ${item.rejected ? 'minus' : ''}">${item.rejected}</td><td class="numeric">${format(item.source)} P</td><td>${showTime(item.last)}</td></tr>`; }).join('')}</tbody></table></div>${moreButton(list.length, limit)}` : blank('조건에 맞는 회원이 없습니다.', 'users')}</section>`;
 }
 
 const kst = value => new Date(Date.parse(value) + 9 * 3600000);

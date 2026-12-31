@@ -256,6 +256,7 @@ export function clean(result, role) {
   if (result && typeof result === 'object') {
     const { password, apiKey, webhookSecret, totp, bankRequest, ...rest } = result;
     if (rest.row && typeof rest.row === 'object') rest.row = clean(rest.row, role);
+    if (role === 'user' && Array.isArray(rest.transfers) && Array.isArray(rest.rows)) return S.memberConfirm(rest); // 포인트 확정 요청
     return role === 'user' ? S.memberRow(rest) : rest;
   }
   return result ?? null;

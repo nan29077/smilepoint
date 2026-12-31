@@ -1166,3 +1166,11 @@ small { font-size: max(12px, .83em); }
 @media (min-width: 761px) { .dash-content :is(th, td).numeric + :is(th, td):not(.numeric) { padding-left: 22px; } }
 /* 모바일 카드형 표: 현재 등급 줄의 배경을 칸이 아니라 카드 전체에 칠한다 */
 @media (max-width: 760px) { table.card-table tr.row-on, table.card-table tbody tr.row-on:hover { background: #f1f8ee; } table.card-table tr.row-on td { background: none; } }
+
+/* ───────── 17차 점검: 이름·이메일이 아주 길 때 ───────── */
+/* 왼쪽 메뉴 하단 프로필이 메뉴 폭 밖으로 밀려 화살표가 잘리지 않게 (긴 글자는 …로 줄인다) */
+.sidebar nav, .side-foot { grid-template-columns: minmax(0, 1fr); }
+.role-label { overflow-wrap: anywhere; }
+.role-label svg { flex: none; }
+.cell-user { min-width: 0; } .cell-user > span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { table.card-table td .pill { white-space: normal; overflow-wrap: anywhere; } }

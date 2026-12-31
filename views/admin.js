@@ -1,12 +1,12 @@
 import { business, escape, format, grades, icon } from '../catalog.js';
-import { account, actorName, balances, businessFields, callAttemptLabels, direction, feePercent, feeRateFor, giftFeeRateFor, grade, memberFee, percent, kstDay, monthly, receivables, series, settleCycles, unsettledFor } from '../state.js';
-import { statementsPage } from './settle.js?v=r2612312134';
-import { pendingQueue, settlementTable } from './partner.js?v=r2612312134';
-import { designPanel } from './design.js?v=r2612312134';
-import { appearance, findTheme } from './themes.js?v=r2612312134';
-import { bannerSlides } from './site.js?v=r2612312134';
-import { activityFilters, applyFilters, confirmationTable, loginRows } from './user.js?v=r2612312134';
-import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2612312134';
+import { account, actorName, balances, businessFields, callAttemptLabels, direction, feePercent, feeRateFor, giftFeeRateFor, grade, memberFee, percent, kstDay, monthly, receivables, rowsByUser, series, settleCycles, unsettledFor } from '../state.js';
+import { statementsPage } from './settle.js?v=r2701010039';
+import { pendingQueue, settlementTable } from './partner.js?v=r2701010039';
+import { designPanel } from './design.js?v=r2701010039';
+import { appearance, findTheme } from './themes.js?v=r2701010039';
+import { bannerSlides } from './site.js?v=r2701010039';
+import { activityFilters, applyFilters, confirmationTable, loginRows } from './user.js?v=r2701010039';
+import { action, announcementList, avatar, barChart, blank, button, donut, maskAccount, metric, money, moreButton, pageSize, panel, pill, productVisual, providerName, showDate, shownEmail, showTime, statusPill, table, trend, transactionLabel } from './ui.js?v=r2701010039';
 
 export const adminMenu = [
   ['대시보드', [['overview', 'home', '운영 개요'], ['report', 'activity', '통계 리포트']]],
@@ -38,9 +38,9 @@ export const adminDescriptions = {
 };
 
 // 자금 현황: 회원에게 줄 포인트(부채)와 웹하드에서 받을 정산금, 이번 달 수익
-function financePanel(state, users, money$) {
+function financePanel(state, users, money$, owned) {
   const totals = { available: 0, withdrawable: 0, charged: 0, bonus: 0, locked: 0, unconfirmed: 0, confirming: 0, withdrawalReserved: 0, couponReserved: 0 };
-  for (const u of users) if (u.status !== 'deleted') { const b = balances(state, u.id); for (const k of Object.keys(totals)) totals[k] += b[k]; }
+  for (const u of users) if (u.status !== 'deleted') { const b = balances(state, u.id, owned.of(u.id)); for (const k of Object.keys(totals)) totals[k] += b[k]; }
   const month = kstDay().slice(0, 7);
   const thisMonth = row => row.status === 'complete' && kstDay(row.updated ?? row.date).slice(0, 7) === month;
   const fee = state.transactions.filter(r => (r.type === 'withdrawal' || r.type === 'gift_out') && thisMonth(r)).reduce((s, r) => s + (r.fee ?? 0), 0); // 출금 수수료 + 선물 수수료
@@ -73,7 +73,8 @@ function overview(state, me) {
   const weekNow = exSeries.slice(7).reduce((s, d) => s + d.value, 0), weekBefore = exSeries.slice(0, 7).reduce((s, d) => s + d.value, 0);
   const colors = { green: '#18563e', blue: '#4f6fbf', peach: '#e08a4c', violet: '#8b62c9' };
   const byPartner = state.partners.map(p => ({ label: p.name, color: colors[p.color], value: rows.filter(r => r.type === 'exchange' && r.partner === p.id && r.status === 'complete' && !r.reversed).reduce((s, r) => s + r.points, 0) })); // 회수된 교환·회수 기록은 뺀다
-  const liability = users.filter(u => u.status !== 'deleted').reduce((s, u) => { const b = balances(state, u.id); return s + b.available + b.reserved; }, 0);
+  const owned = rowsByUser(state);
+  const liability = users.filter(u => u.status !== 'deleted').reduce((s, u) => { const b = balances(state, u.id, owned.of(u.id)); return s + b.available + b.reserved; }, 0);
   const openTickets = state.tickets.filter(t => t.status === 'open').length;
   const lowStock = state.products.filter(p => p.active && p.stock < 30);
   const secondReview = pendingEx.filter(r => r.partnerApproved).length;
@@ -116,7 +117,7 @@ function overview(state, me) {
       ${metric('출금 심사 대기', pendingOut.length + '건', 'bank', `${format(pendingOut.reduce((s, r) => s + r.points, 0))} P · 이체 중 ${transferring.length}건`, 2)}
       ${metric('7일 교환 적립', format(weekNow) + ' P', 'activity', `오늘 쿠폰 ${couponToday.length}건 판매`, 3, trend(weekNow, weekBefore))}
     </div>
-    ${financePanel(state, users, money$)}
+    ${financePanel(state, users, money$, owned)}
     <div class="dash-grid two-one">
       ${panel('최근 14일 거래 추이', barChart(chart, { stacked: true }) + '<div class="chart-legend"><span><i class="green"></i>교환 적립</span><span><i class="extra"></i>출금 신청</span></div>')}
       ${panel('제휴사별 교환 비중', donut(byPartner, `<strong>${state.partners.length}</strong><small>제휴사</small>`))}
@@ -282,7 +283,7 @@ function settings(state) {
       <p class="muted small">현재 10,000 P 출금 시 수수료 ${format(Math.round(10000 * s.withdrawFeeRate / 100))} P · 실수령 ${format(10000 - Math.round(10000 * s.withdrawFeeRate / 100))}원. 신용카드 등으로 충전한 포인트는 출금할 수 없습니다.${s.rewardCashout ? '' : ' 혜택 포인트도 쿠폰·상품권 구매에만 쓸 수 있습니다.'}</p></section>
     <section class="panel"><h2>포인트 충전</h2><div class="field-grid three">${field('chargeMinimum', '1회 최소 충전', '100 P 단위')}${field('chargeMaximum', '1회 최대 충전', '')}${field('dailyChargeLimit', '1인 하루 충전 한도', '결제 대기 포함')}</div>
       <label class="switch"><input type="checkbox" name="chargeEnabled" ${s.chargeEnabled ? 'checked' : ''}><i></i>포인트 충전 사용 (충전 포인트는 쿠폰·상품권 구매 전용)</label>
-      <p class="muted small">운영 환경의 카드 결제는 PG 계약 후 연동합니다. 그 전에는 데모(모의 결제)에서만 충전됩니다.</p></section>
+      <p class="muted small">${state.server?.demo === false ? '카드 결제는 PG 계약·연동 후 이용할 수 있습니다. 연동 전에는 회원이 충전할 수 없습니다.' : '운영 환경의 카드 결제는 PG 계약 후 연동합니다. 그 전에는 데모(모의 결제)에서만 충전됩니다.'}</p></section>
     <section class="panel"><div class="panel-head"><h2>출금 지급 방식</h2>${payoutBadge(state)}</div><div class="field-grid three">
       <div><label for="set-payoutMode">지급 방식</label><select id="set-payoutMode" name="payoutMode"><option value="manual" ${s.payoutMode === 'api' ? '' : 'selected'}>수동 지급 (송금 후 완료 처리)</option><option value="api" ${s.payoutMode === 'api' ? 'selected' : ''}>지급대행 API (승인 시 자동 이체)</option></select><small class="muted">자동 이체는 지급대행 API 키가 필요합니다</small></div>
       ${field('payoutAutoLimit', '자동 승인 한도', '이 금액 이하는 심사 없이 바로 이체 · 0이면 모두 심사')}</div>
@@ -373,8 +374,10 @@ function report(state) {
   const marginTotal = total(of('coupon'), r => marginOf(state, r));
   const issued = total(rows.filter(r => direction(r) === 'in' && r.type !== 'gift_in'), r => Math.abs(r.points)); // 선물은 회원 간 이동이라 제외
   const used = total(rows.filter(r => direction(r) === 'out' && !['gift_out'].includes(r.type)), r => Math.abs(r.points));
-  const liability = users.reduce((s, u) => { const b = balances(state, u.id); return s + b.available + b.reserved; }, 0);
-  const byGrade = grades.map(g => ({ label: g.name, color: g.color, value: users.filter(u => grade(state, u.id).id === g.id).length }));
+  const owned = rowsByUser(state);
+  const gradeIds = users.map(u => grade(state, u.id, owned.of(u.id)).id);
+  const liability = users.reduce((s, u) => { const b = balances(state, u.id, owned.of(u.id)); return s + b.available + b.reserved; }, 0);
+  const byGrade = grades.map(g => ({ label: g.name, color: g.color, value: gradeIds.filter(id => id === g.id).length }));
   const providerColors = { email: '#18563e', kakao: '#e5b800', naver: '#1faa55', google: '#4f6fbf', apple: '#333' };
   const byProvider = Object.keys(providerColors).map(k => ({ label: providerName(k), color: providerColors[k], value: users.filter(u => u.provider === k).length })).filter(x => x.value);
   const chart = cols.exchange.map((m, i) => ({ ...m, extra: cols.payout[i].value }));
@@ -422,7 +425,7 @@ function staff(state, me) {
 function integrations(state) {
   const server = state.server ?? { mode: 'demo' };
   const live = server.mode === 'server';
-  const status = (ok, on = '연동됨', off = '데모') => pill(ok ? on : off, ok ? 'complete' : 'pending');
+  const status = (ok, on = '연동됨', off = server.demo === false ? '미연동' : '데모') => pill(ok ? on : off, ok ? 'complete' : 'pending');
   const lastCall = id => (state.apiLogs ?? []).find(item => item.partner === id && (item.source === 'partner-api' || item.source === 'call'));
   const pay = payoutInfo(state);
   const linked = state.products.filter(p => p.sku || server.couponProducts?.includes(p.id)).length;

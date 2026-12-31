@@ -22,8 +22,8 @@ export const defaultSupply = cost => Math.round(cost * 0.92 / 10) * 10;
 
 // ───────── 공통 유틸 ─────────
 // 날짜 형식기는 한 번만 만들어 다시 쓴다 (거래마다 새로 만들면 목록·집계·원장 점검이 거래 수에 비례해 크게 느려진다).
-const kstFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' });
-export const kstDay = (value = new Date()) => kstFormat.format(new Date(value));
+// 한국은 서머타임이 없어(1989년 이후) 9시간을 더한 날짜와 같다 — 형식기보다 훨씬 빨라 거래가 많아도 리포트가 바로 열린다.
+export const kstDay = (value = new Date()) => new Date(new Date(value).getTime() + 9 * 3600000).toISOString().slice(0, 10);
 export const hashPassword = text => {
   let h = 2166136261;
   for (const char of 'smilepoint:' + text) { h ^= char.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
@@ -224,7 +224,7 @@ export function save(state, storage = globalThis.localStorage) { storage.setItem
 export const account = (state, id) => state.accounts.find(item => item.id === id);
 export const current = state => state.session ? account(state, state.session.accountId) ?? null : null;
 const byEmail = (state, email) => state.accounts.find(item => item.email.toLowerCase() === String(email).trim().toLowerCase());
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const emailPattern = /^(?=.{5,254}$)[^\s@]+@[^\s@]+\.[^\s@]{2,}$/; // 이메일 주소는 최대 254자
 
 function startSession(state, target, method) {
   if (target.status !== 'active') fail(target.status === 'deleted' ? '탈퇴한 계정입니다.' : '이용이 정지된 계정입니다. 고객센터로 문의해 주세요.');
@@ -398,6 +398,8 @@ export function updateProfile(state, id, { name, phone, notify: prefs }) {
     const value = String(phone).trim();
     if (!/^[0-9+\-\s()]{0,20}$/.test(value)) fail('연락처는 숫자와 - 만 20자 이내로 입력해 주세요.');
     target.phone = value;
+    // 휴대폰 번호를 지우거나 유선 번호로 바꾸면 알림톡을 보낼 수 없으므로 스위치도 끈다 (켜진 채로 알림이 오지 않는 일이 없게).
+    if (target.notify?.alimtalk && !mobileNumber(value)) target.notify = { ...target.notify, alimtalk: false };
   }
   if (prefs && typeof prefs === 'object') {
     const next = { ...(target.notify ?? {}) };
@@ -422,14 +424,20 @@ export const direction = row => credits.has(row.type) || (row.type === 'adjust' 
 // charged: 남은 충전 포인트(쿠폰·상품권 구매 전용) · bonus: 남은 혜택 포인트(출석·이벤트·가입·추천 — 운영 설정에 따라 쿠폰 전용)
 // locked: 확정 직후 출금 대기 시간(운영 설정) 안에 있는 포인트 · withdrawable: 출금·선물 가능 = 사용 가능 − 충전 − 혜택 − 출금 대기
 export const bonusTypes = new Set(['attendance', 'reward']);
-export function balances(state, userId) {
+// rows: 여러 회원을 한꺼번에 계산할 때 rowsByUser로 미리 나눈 그 회원의 거래 (회원마다 전체 원장을 다시 훑지 않게)
+export function rowsByUser(state) {
+  const map = new Map();
+  for (const row of state.transactions) { const list = map.get(row.userId); if (list) list.push(row); else map.set(row.userId, [row]); }
+  return { of: id => map.get(id) ?? [] };
+}
+export function balances(state, userId, rows = state.transactions) {
   const totals = { available: 0, pending: 0, reserved: 0, withdrawalReserved: 0, couponReserved: 0, earned: 0, spent: 0, unconfirmed: 0, confirming: 0, charged: 0, bonus: 0, locked: 0, withdrawable: 0 };
   const settings = state.settings ?? {};
   const bonusOnly = settings.rewardCashout === false; // 혜택 포인트 현금 출금 막기 (기본: 막음)
   const holdMs = Math.max(0, Number(settings.withdrawHoldHours) || 0) * 3600000;
   const now = Date.now();
   let chargeIn = 0, chargeUsed = 0, bonusIn = 0, bonusUsed = 0, recent = 0;
-  for (const row of state.transactions) {
+  for (const row of rows) {
     if (row.userId !== userId) continue;
     const amount = Math.abs(row.points);
     if (direction(row) === 'in') {
@@ -480,8 +488,8 @@ export function cashoutBlockReason(bal, what = '출금') {
   const hold = bal.locked ? `방금 확정된 ${bal.locked.toLocaleString('ko-KR')} P는 출금 대기 시간이 지나면 ${what}할 수 있어요. ` : '';
   return `${lead}${hold}${what} 가능 포인트는 ${bal.withdrawable.toLocaleString('ko-KR')} P입니다.`;
 }
-export function grade(state, userId) {
-  const exchanged = state.transactions.filter(row => row.userId === userId && row.type === 'exchange' && row.status === 'complete' && !row.reversed).reduce((sum, row) => sum + row.points, 0);
+export function grade(state, userId, rows = state.transactions) {
+  const exchanged = rows.filter(row => row.userId === userId && row.type === 'exchange' && row.status === 'complete' && !row.reversed).reduce((sum, row) => sum + row.points, 0);
   const index = grades.findLastIndex(item => exchanged >= item.min);
   const next = grades[index + 1];
   return { ...grades[index], exchanged, next, progress: next ? Math.min(100, Math.round((exchanged - grades[index].min) / (next.min - grades[index].min) * 100)) : 100 };
@@ -1535,6 +1543,9 @@ export function setBank(state, userId, { bank, number, holder }) {
 }
 function finishBank(state, target) {
   const request = target.bankRequest;
+  // 인증을 기다리는 사이 이전 계좌로 신청한 출금이 있으면, 그 출금이 끝난 뒤에 계좌를 바꾼다.
+  // (먼저 바꾸면 거래에는 이전 계좌로 적혀 있는데 실제 이체는 새 계좌로 나간다)
+  if (target.bank?.verified && state.transactions.some(row => row.userId === target.id && row.type === 'withdrawal' && ['pending', 'processing'].includes(row.status))) fail('이전 계좌로 신청한 출금이 처리 중입니다. 출금이 끝나거나 취소된 뒤 계좌를 바꿀 수 있습니다.', 409);
   if (state.accounts.some(item => item.id !== target.id && item.bank?.bank === request.bank && item.bank?.number === request.number)) fail('다른 계정에 등록된 계좌입니다. 고객센터로 문의해 주세요.');
   // 예금주 실명으로 회원 이름을 확정한다 (소셜 닉네임 → 실명). 이후에는 계좌가 있어 이름을 바꿀 수 없다.
   if (request.holder && request.holder !== target.name) {
@@ -1900,7 +1911,7 @@ export function negativeGuard(state, row) {
   const available = balances(state, row.userId).available;
   if (available < 0) fail(`교환 회수 등으로 이 회원의 잔액이 ${available.toLocaleString('ko-KR')} P(마이너스)입니다. 지급하지 말고 반려하거나, 잔액을 확인한 뒤 처리해 주세요.`, 409, { code: 'negative_balance' });
 }
-// 제휴사 승인 금액이 고액(reviewOver 초과)이거나 제휴사 일일 승인 한도(dailyLimit)를 넘으면 바로 적립하지 않고 최고 관리자 2차 승인으로 넘긴다.
+// 제휴사 승인 금액이 고액(reviewOver 초과)이거나 제휴사 일일 승인 한도(dailyLimit)·신용 한도(creditLimit)를 넘으면 바로 적립하지 않고 최고 관리자 2차 승인으로 넘긴다.
 export function approvedToday(state, partnerId, today = kstDay()) {
   return state.transactions.filter(row => row.type === 'exchange' && row.partner === partnerId && row.status === 'complete' && kstDay(row.updated ?? row.date) === today).reduce((sum, row) => sum + row.points, 0);
 }
@@ -1909,6 +1920,7 @@ function needsReview(state, row) {
   const reasons = [];
   if (partner?.reviewOver > 0 && row.points > partner.reviewOver) reasons.push(`고액(${partner.reviewOver.toLocaleString('ko-KR')} P 초과)`);
   if (partner?.dailyLimit > 0 && approvedToday(state, row.partner) + row.points > partner.dailyLimit) reasons.push('제휴사 일일 승인 한도 초과');
+  if (partner?.creditLimit > 0 && unsettledFor(state, row.partner) + row.points > partner.creditLimit) reasons.push(`신용 한도(미입금 정산금 ${partner.creditLimit.toLocaleString('ko-KR')}원) 초과`);
   return reasons.join(' · ');
 }
 export function update(state, actorId, id, status, reason = '') {
@@ -2375,7 +2387,7 @@ export function createPartner(state, adminId, { name, type, divisor, min, approv
   divisor = int(Number(divisor)); min = int(Number(min));
   if (name.length < 2 || name.length > 20) fail('제휴사 이름은 2~20자로 입력해 주세요.');
   if (state.partners.some(p => p.name === name)) fail('이미 등록된 제휴사입니다.');
-  if (!(divisor >= 1 && divisor <= 20) || !(min >= divisor) || min % divisor) fail('교환 비율과 최소 금액(비율의 배수)을 확인해 주세요.');
+  if (!(divisor >= 1 && divisor <= 20) || !(min >= divisor && min <= 10000000) || min % divisor) fail('교환 비율과 최소 금액(비율의 배수)을 확인해 주세요.');
   const colors = ['green', 'blue', 'peach', 'violet'];
   const id = timeId('w', state.partners);
   const partner = { id, name, initials: name[0], color: colors[state.partners.length % colors.length], type: String(type || '판매 적립').slice(0, 20), divisor, min, approval: String(approval || '평균 1일').slice(0, 20), active: false,
@@ -2439,9 +2451,11 @@ export function privateAccount(a, { maskBank = false } = {}) {
 const hideCode = row => row.type === 'coupon' && row.coupon && !row.coupon.revealed ? { ...row, coupon: { ...row.coupon, code: '' } } : row;
 // 회원에게 보내는 거래에서는 운영 내부 정보를 뺀다: 쿠폰 공급가(마진), 처리한 운영진 번호, 지급대행사·PG 거래번호와 오류 문구, 공급사 상품 코드, 알림톡 대기 상태.
 // 화면에 필요한 것만 남긴다 — 자동 승인 여부, 이체 단계·입금 시각, 결제 승인 확인 중 여부, 쿠폰 발행·취소 진행 상태.
+export const memberConfirm = ({ review, partnerApproved, by, reviewedBy, ...item }) => ({ ...item, ...(partnerApproved ? { partnerApproved: true } : {}) });
 export function memberRow(row) {
   if (!row || typeof row !== 'object' || !row.type) return row;
-  const { supply, alert, handler, payout, pg, fulfillment, settled, ...rest } = hideCode(row);
+  const { supply, alert, handler, payout, pg, fulfillment, settled, review, partnerApproved, ...rest } = hideCode(row);
+  if (partnerApproved) rest.partnerApproved = true; // 2차 승인 사유(review)에는 제휴사별 심사 기준 금액이 들어 있어 보내지 않는다
   if (handler === 'auto') rest.handler = 'auto';
   if (payout) rest.payout = { status: payout.status, ...(payout.method ? { method: payout.method } : {}), ...(payout.paidAt ? { paidAt: payout.paidAt } : {}) };
   if (pg) rest.pg = pg.paymentKey ? { paymentKey: 'set' } : {};
@@ -2509,7 +2523,7 @@ export function snapshot(state, viewer, options = {}) {
   const rows = state.transactions.filter(row => row.userId === viewer.id);
   const others = new Set(rows.map(row => row.counterpart).filter(Boolean));
   return { ...base, accounts: [privateAccount(viewer), ...state.accounts.filter(a => others.has(a.id)).map(brief)], transactions: rows.map(memberRow),
-    tickets: state.tickets.filter(item => item.userId === viewer.id), notifications: mine, confirmations: (state.confirmations ?? []).filter(item => item.userId === viewer.id).map(({ review, ...item }) => item), attendance: { [viewer.id]: state.attendance[viewer.id] ?? [] },
+    tickets: state.tickets.filter(item => item.userId === viewer.id), notifications: mine, confirmations: (state.confirmations ?? []).filter(item => item.userId === viewer.id).map(memberConfirm), attendance: { [viewer.id]: state.attendance[viewer.id] ?? [] },
     // 결과를 확인 중인 내 전환 신청만 (화면에 '확인 중' 안내를 띄운다)
     callAttempts: (state.callAttempts ?? []).filter(item => item.userId === viewer.id && openAttempt(item)).map(({ id, partner, source, points, status, date }) => ({ id, partner, source, points, status, date })),
     available: Object.fromEntries(Object.keys(viewer.links ?? {}).map(id => [id, partnerAvailable(state, viewer.id, id)])) };
@@ -2852,8 +2866,9 @@ export function ledgerCheck(state) {
     }
   }
   const reversedUsers = new Set(state.transactions.filter(row => row.type === 'reversal').map(row => row.userId));
+  const owned = rowsByUser(state);
   for (const member of state.accounts.filter(item => item.role === 'user')) {
-    const b = balances(state, member.id);
+    const b = balances(state, member.id, owned.of(member.id));
     if (Object.values(b).some(value => !Number.isFinite(value))) { bad('balance', '잔액 계산 오류', member.id); continue; }
     if (b.available < 0 && !reversedUsers.has(member.id)) bad('balance', '회수 없이 잔액 마이너스', member.id, b.available);
     if (b.withdrawable < 0 || b.withdrawable > Math.max(0, b.available)) bad('balance', '출금 가능 포인트가 잔액 범위를 벗어남', member.id, b);
@@ -3038,7 +3053,8 @@ export function deleteAccount(state, userId, { password, confirm } = {}) {
   if (state.transactions.some(row => row.userId === userId && row.type === 'charge' && row.status === 'pending' && row.pg?.paymentKey)) fail('결제 승인 결과를 확인하고 있는 충전이 있어 탈퇴할 수 없습니다. 1~2분 뒤 충전 내역을 확인한 다음 다시 시도해 주세요.');
   // 결제하지 않고 남겨 둔 결제 대기 충전은 닫는다.
   for (const row of state.transactions.filter(item => item.userId === userId && item.type === 'charge' && item.status === 'pending')) failCharge(state, row.id, '회원 탈퇴');
-  const left = Math.max(0, balances(state, userId).available);
+  const last = balances(state, userId).available;
+  const left = Math.max(0, last);
   const oldEmail = target.email;
   for (const [partnerId, link] of Object.entries(target.links ?? {})) if (link.verified) queueWebhook(state, partnerId, 'member.unlinked', { member: link.loginId });
   for (const row of state.transactions) if (row.userId === userId && row.hold && row.status === 'pending') row.status = 'canceled';
@@ -3052,7 +3068,9 @@ export function deleteAccount(state, userId, { password, confirm } = {}) {
   // 탈퇴한 회원의 알림함은 다시 볼 사람이 없으므로 지우고, 감사 기록에 남은 이메일은 회원 번호로 바꾼다 (거래 기록은 법정 기간 동안 보관).
   state.notifications = state.notifications.filter(item => item.to !== userId);
   for (const entry of state.audit) if (entry.target === oldEmail) entry.target = userId;
-  log(state, userId, '회원 탈퇴', userId, left ? `잔여 ${left.toLocaleString('ko-KR')} P 소멸` : '');
+  log(state, userId, '회원 탈퇴', userId, left ? `잔여 ${left.toLocaleString('ko-KR')} P 소멸` : last < 0 ? `마이너스 잔액 ${last.toLocaleString('ko-KR')} P` : '');
+  // 교환 회수로 갚아야 할 포인트가 남은 채 탈퇴하면 운영팀이 알 수 있게 한다.
+  if (last < 0) notify(state, 'admin', `마이너스 잔액 ${last.toLocaleString('ko-KR')} P인 회원이 탈퇴했습니다. (${userId})`, 'app/admin/audit');
   state.session = null;
   return { left };
 }
