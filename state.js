@@ -315,7 +315,7 @@ export function signup(state, input, now = new Date()) {
   held(state.settings.signupBonus, '회원가입 축하 포인트');
   if (referrer) {
     held(state.settings.referralBonus, '추천인 코드 입력 보너스');
-    notify(state, referrer.id, `${name}님이 추천 코드로 가입했어요. 친구가 ${bonusWhen(state.settings)} ${state.settings.referralBonus} P를 드려요.`, 'app/user/gift');
+    notify(state, referrer.id, `${name}님이 추천 코드로 가입했어요. ${state.settings.referralBonus ? `친구가 ${bonusWhen(state.settings)} ${state.settings.referralBonus.toLocaleString('ko-KR')} P를 드려요.` : ''}`.trim(), 'app/user/gift');
   }
   const bonus = state.settings.signupBonus + (referrer ? state.settings.referralBonus : 0);
   notify(state, created.id, bonus > 0 ? `가입을 환영합니다! ${bonusWhen(state.settings)} ${bonus.toLocaleString('ko-KR')} P를 드려요.` : '가입을 환영합니다!', 'app/user/overview');
@@ -2201,7 +2201,7 @@ export function updateSettings(state, adminId, input) {
   }
   if (input.legal && typeof input.legal === 'object') {
     const effective = String(input.legal.effective ?? '').trim();
-    if (effective && !/^\d{4}-\d{2}-\d{2}$/.test(effective)) fail('약관 시행일을 선택해 주세요.');
+    if (effective && !realDay(effective)) fail('약관 시행일을 선택해 주세요.');
     const final = !!input.legal.final;
     if (final && (!effective || !next.business?.company || !next.business?.bizNo || !next.business?.privacyOfficer)) fail('약관을 확정하려면 시행일, 상호, 사업자등록번호, 개인정보 보호책임자를 먼저 입력해 주세요.');
     next.legal = { effective, final };
@@ -2959,9 +2959,16 @@ export function settlementStatus(state, partnerId, date) {
   const status = !theirs ? (ours.count ? 'unconfirmed' : 'empty') : theirs.count === ours.count && theirs.amount === ours.amount ? 'match' : 'mismatch';
   return { ours, theirs, status, diff: theirs ? theirs.amount - ours.amount : 0 };
 }
+// 달력에 실제로 있는 날짜(YYYY-MM-DD)인지 (2026-02-31 같은 값이 원장·설정에 들어가지 않게)
+export function realDay(value) {
+  const text = String(value ?? '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const at = new Date(text + 'T00:00:00Z');
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === text;
+}
 export function confirmSettlement(state, partnerId, date, { count, amount }, by = 'partner-api') {
   if (!partnerOf(state, partnerId)) fail('제휴사를 찾을 수 없습니다.');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || date > kstDay()) fail('대사 일자를 확인해 주세요.');
+  if (!realDay(date) || date > kstDay()) fail('대사 일자를 확인해 주세요.');
   count = int(Number(count)); amount = int(Number(amount));
   if (!(count >= 0) || !(amount >= 0)) fail('건수와 금액을 확인해 주세요.');
   state.settlements ??= {};
@@ -2983,7 +2990,7 @@ export function createEvent(state, adminId, { partner, rate, until, title, first
   if (!partnerOf(state, partner)) fail('제휴사를 선택해 주세요.');
   rate = int(Number(rate));
   if (!(rate >= 1 && rate <= 50)) fail('추가 적립률은 1~50% 사이로 입력해 주세요.');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(until)) || until < kstDay()) fail('종료일을 오늘 이후로 선택해 주세요.');
+  if (!realDay(until) || until < kstDay()) fail('종료일을 오늘 이후로 선택해 주세요.');
   title = String(title ?? '').trim() || `${partnerOf(state, partner).name} 교환 ${rate}% 추가 적립`;
   const event = { id: timeId('e', state.events), partner, rate, from: kstDay(), until, title: title.slice(0, 40), firstOnly: !!firstOnly, active: true };
   (state.events ??= []).unshift(event);

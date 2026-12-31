@@ -1,15 +1,15 @@
 import { clean, dispatch } from './actions.js';
 import { bonusWhen, config, escape, format, icon, providers, socialMark } from './catalog.js';
 import * as S from './state.js';
-import { issuedKey, memberDetail, partnerForm, probeResult, productForm } from './views/admin.js?v=r2612311925';
-import { statementDetail } from './views/settle.js?v=r2612311925';
-import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612311925';
-import { legalBody } from './views/legal.js?v=r2612311925';
-import { appearance, findTheme, themes } from './views/themes.js?v=r2612311925';
-import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612311925';
-import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612311925';
-import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612311925';
-import { notificationList, shopLocked } from './views/user.js?v=r2612311925';
+import { issuedKey, memberDetail, partnerForm, probeResult, productForm } from './views/admin.js?v=r2612312134';
+import { statementDetail } from './views/settle.js?v=r2612312134';
+import { dashboard, pages, pageTitle } from './views/dashboard.js?v=r2612312134';
+import { legalBody } from './views/legal.js?v=r2612312134';
+import { appearance, findTheme, themes } from './views/themes.js?v=r2612312134';
+import { branded, classicHero, galleryPage, paintTheme, selected, showDesignPreview, themedHome } from './views/design.js?v=r2612312134';
+import { businessInfo, legalPage, login, notFoundPage, resetPage, signup, slides, socialAvailable, socialTermsPage, termsFields } from './views/site.js?v=r2612312134';
+import { barcode, details, filteredProducts, money, productVisual, showDate } from './views/ui.js?v=r2612312134';
+import { notificationList, shopLocked } from './views/user.js?v=r2612312134';
 
 const app = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -768,7 +768,7 @@ async function onAction(event) {
     }
     case 'attend': {
       const result = await act('attend');
-      refresh(`출석 완료! ${result.points} P 적립 · ${result.count}일 연속 출석 🎉`, 'celebrate');
+      refresh(`출석 완료!${result.points ? ` ${format(result.points)} P 적립 ·` : ''} ${result.count}일 연속 출석 🎉`, 'celebrate');
       break;
     }
     case 'verify-email': {

@@ -1,7 +1,7 @@
 import { AppError, account, kstDay, mobileNumber, notify, queueTransactionAlert } from './state.js';
 // 알림톡 템플릿 변수 (공급사에 등록한 템플릿의 #{변수}와 맞춘다)
 function alertParams(state, row, member) {
-  const params = { name: member.name, transactionId: row.id, points: row.points, date: row.updated ?? row.date };
+  const params = { name: member.name, transactionId: row.id, points: row.points, date: kstDay(row.updated ?? row.date) }; // 회원에게 그대로 보이는 값이라 한국 날짜(YYYY-MM-DD)로 보낸다
   if (row.type === 'withdrawal') Object.assign(params, { amount: row.points - (row.fee ?? 0), bank: row.bank ?? '', ...(row.reason ? { reason: row.reason } : {}) });
   if (row.type === 'coupon') Object.assign(params, { product: state.products.find(item => item.id === row.product)?.name ?? '', ...(row.coupon?.expires ? { expires: kstDay(row.coupon.expires) } : {}) });
   return params;

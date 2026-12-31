@@ -1152,3 +1152,17 @@ small { font-size: max(12px, .83em); }
 }
 @media (min-width: 761px) and (max-width: 1400px) { .dash-content th, .dash-content td { padding-left: 7px; padding-right: 7px; } .dash-content td.tx { min-width: 130px; } }
 .panel > .switch, .panel form > .switch { margin-top: 10px; }
+
+/* ───────── 16차 점검: 작은 글자의 대비 (WCAG AA 4.5:1) ───────── */
+.nav-group, .grade-steps { color: #5f7267; }
+.badge, .bell b { background: #cf3b32; }
+.product-image .best { color: #3a2300; }
+.grade-badge { background: color-mix(in srgb, var(--c) 72%, #000); }
+.grade-strip .g0 span { color: #875324; } .grade-strip .g1 span { color: #55626c; } .grade-strip .g2 span { color: #7d5b00; }
+.endpoint-list b.get { background: #2f7549; }
+/* PC 첫 화면: 배너 버튼과 넘김 단추가 맞붙지 않게 */
+@media (min-width: 761px) { .hero-inner { gap: 22px; } }
+/* 숫자 칸(오른쪽 정렬) 바로 옆 글자 칸이 붙어 보이지 않게 */
+@media (min-width: 761px) { .dash-content :is(th, td).numeric + :is(th, td):not(.numeric) { padding-left: 22px; } }
+/* 모바일 카드형 표: 현재 등급 줄의 배경을 칸이 아니라 카드 전체에 칠한다 */
+@media (max-width: 760px) { table.card-table tr.row-on, table.card-table tbody tr.row-on:hover { background: #f1f8ee; } table.card-table tr.row-on td { background: none; } }

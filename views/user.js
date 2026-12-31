@@ -1,6 +1,6 @@
 import { animals, banks, bonusWhen, config, escape, faqFor, format, grades, icon, providers, ticketCategories } from '../catalog.js';
 import { usableCoupon, activeEvents, balances, callPoints, chargedToday, chargeMethods, confirmingFor, direction, feePercent, feeRateFor, giftFeeRateFor, grade, loginMethodName, maskIp, memberFee, kstDay, notificationsFor, partnerAvailable, percent, series, streak, types, unconfirmedFor, visibleTransactions, withdrawnToday } from '../state.js';
-import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612311925';
+import { action, animalIndex, announcementList, avatar, barChart, barcode, blank, button, donut, exchangeFlow, faqList, maskAccount, metric, money, panel, pill, productCard, productCards, productName, progress, providerName, showDate, shownEmail, showTime, table, transactionLabel, trend, withdrawalFlow } from './ui.js?v=r2612312134';
 
 export const userMenu = [
   ['개인', [['overview', 'home', '내 지갑'], ['exchange', 'exchange', '포인트 교환·확정'], ['withdrawal', 'bank', '계좌 출금'], ['charge', 'card', '포인트 충전'], ['shop', 'shop', '포인트 쇼핑'], ['coupons', 'ticket', '쿠폰함']]],
@@ -140,7 +140,7 @@ function overview(state, me) {
         <div class="grade-steps">${grades.map(g => `<span class="${g.id === level.id ? 'on' : ''}">${g.name}</span>`).join('')}</div>
       </section>
       <section class="panel invite-card"><div class="panel-head"><h2>친구 초대</h2>${icon('users', 20)}</div>
-        <p class="muted small">친구가 내 코드로 가입하면 둘 다 ${format(state.settings.referralBonus)} P!</p>
+        <p class="muted small">${state.settings.referralBonus ? `친구가 내 코드로 가입하면 둘 다 ${format(state.settings.referralBonus)} P!` : '내 추천 코드로 친구를 초대해 보세요.'}</p>
         <div class="code-box"><code>${me.referral}</code>${action('복사', 'copy', `data-value="${me.referral}"`, 'btn outline sm', 'copy')}</div>
         ${button('포인트 선물하기', '#app/user/gift', 'text-btn', 'chevron')}
       </section>
@@ -318,7 +318,7 @@ function attendancePage(state, me) {
     <section class="panel"><div class="panel-head"><h2>${year}년 ${month}월</h2>${pill('이번 달 ' + monthCount + '회 출석', 'complete')}</div>
       <div class="calendar"><div class="cal-head">${['일', '월', '화', '수', '목', '금', '토'].map(d => `<span>${d}</span>`).join('')}</div><div class="cal-body">${cells.join('')}</div></div></section>
     <div class="side-stack"><section class="panel attend-hero"><span class="feature-icon tone-3">${icon('calendar', 26)}</span><h2>${count}일 연속 출석 중</h2>
-        <p class="muted small">7일 연속 출석하면 보너스 ${format(state.settings.attendanceBonus)} P를 드려요. ${count && count % 7 === 0 ? '이번 주 보너스를 받았어요!' : `보너스까지 ${7 - (count % 7)}일 남았어요.`}</p>
+        <p class="muted small">${state.settings.attendanceBonus ? `7일 연속 출석하면 보너스 ${format(state.settings.attendanceBonus)} P를 드려요. ${count && count % 7 === 0 ? '이번 주 보너스를 받았어요!' : `보너스까지 ${7 - (count % 7)}일 남았어요.`}` : '매일 출석을 기록해 보세요.'}</p>
         ${progress(count && count % 7 === 0 ? 100 : Math.round((count % 7) / 7 * 100))}
         ${attended ? '<button class="btn outline block" disabled>오늘 출석 완료</button>' : action(state.settings.attendancePoints ? `출석하고 ${state.settings.attendancePoints} P 받기` : '출석체크하기', 'attend', '', 'btn primary block', 'check')}</section>
       <section class="panel"><h2>출석 혜택</h2><ul class="fee-list"><li><span>매일 출석</span><b>${state.settings.attendancePoints} P</b></li><li><span>7일 연속 보너스</span><b>+${state.settings.attendanceBonus} P</b></li><li><span>누적 출석</span><b>${set.size}일</b></li></ul>${button('등급·이벤트 보기', '#app/user/benefits', 'btn outline block sm')}</section></div></div>`;
@@ -342,7 +342,7 @@ function giftPage(state, me) {
         <div class="form-summary"><div><span>사용 가능</span><strong>${money(bal.available)}</strong></div>${giftFeeRateFor(state, me.id) ? `<div><span>선물 수수료 (${percent(giftFeeRateFor(state, me.id))})</span><strong>보내는 금액에서 차감</strong></div>` : ''}</div>
         <button class="btn primary" type="submit" ${short ? 'disabled' : ''}>${short ? (limitLeft < state.settings.giftMinimum ? '오늘 선물 한도를 모두 썼어요' : '선물 가능 포인트가 부족해요') : '선물 보내기'} ${icon('send', 17)}</button>
         <p class="muted small">${state.server?.demo !== false ? '데모에서는 haneul@example.com, doyun@example.com 등에게 보낼 수 있어요. ' : ''}선물한 포인트는 되돌릴 수 없습니다.</p></form></section>
-    <section class="panel invite-card big"><span class="eyebrow">친구 초대</span><h2>초대하고 함께 ${format(state.settings.referralBonus)} P 받기</h2><p class="muted small">친구가 가입할 때 아래 추천 코드를 입력하면 두 분 모두에게 포인트를 드려요.</p>
+    <section class="panel invite-card big"><span class="eyebrow">친구 초대</span><h2>${state.settings.referralBonus ? `초대하고 함께 ${format(state.settings.referralBonus)} P 받기` : '친구를 초대해 보세요'}</h2><p class="muted small">${state.settings.referralBonus ? '친구가 가입할 때 아래 추천 코드를 입력하면 두 분 모두에게 포인트를 드려요.' : '친구가 가입할 때 아래 추천 코드를 입력하면 됩니다. 지금은 추천 보너스를 지급하지 않아요.'}</p>
       <div class="code-box"><code>${me.referral}</code>${action('복사', 'copy', `data-value="${me.referral}"`, 'btn outline sm', 'copy')}</div>
       <p class="muted small">초대로 받은 포인트 <b>${format(visibleTransactions(state, me).filter(row => row.type === 'reward' && row.status === 'complete' && !row.clawed && /추천/.test(row.memo ?? '')).reduce((s, r) => s + r.points, 0))} P</b></p></section></div>
     ${panel('선물 내역', table(state, history, me, { empty: '주고받은 선물이 없습니다.' }))}`;
@@ -469,8 +469,8 @@ function benefitsPage(state, me) {
     <div class="dash-grid two-one">
       <section class="panel"><h2>포인트 모으는 방법</h2><ul class="integration-list">
         <li><span class="feature-icon tone-0">${icon('exchange', 20)}</span><div><strong>웹하드 포인트 교환</strong><small>제휴 웹하드 포인트를 스마일 포인트로 교환 · 등급도 함께 올라요</small></div>${button('교환', '#app/user/exchange', 'text-btn', 'chevron')}</li>
-        <li><span class="feature-icon tone-3">${icon('calendar', 20)}</span><div><strong>출석체크 ${format(s.attendancePoints)} P</strong><small>7일 연속 출석하면 보너스 ${format(s.attendanceBonus)} P</small></div>${button('출석', '#app/user/attendance', 'text-btn', 'chevron')}</li>
-        <li><span class="feature-icon tone-1">${icon('users', 20)}</span><div><strong>친구 초대 ${format(s.referralBonus)} P</strong><small>친구가 ${bonusWhen(s)} 적립${s.referralMonthlyCap ? ` · 한 달 ${format(s.referralMonthlyCap)}명까지` : ''} · 내 코드 <code>${me.referral}</code></small></div>${action('코드 복사', 'copy', `data-value="${me.referral}"`, 'text-btn')}</li>
+        <li><span class="feature-icon tone-3">${icon('calendar', 20)}</span><div><strong>출석체크${s.attendancePoints ? ` ${format(s.attendancePoints)} P` : ''}</strong><small>${s.attendanceBonus ? `7일 연속 출석하면 보너스 ${format(s.attendanceBonus)} P` : '하루 한 번 출석을 기록해요'}</small></div>${button('출석', '#app/user/attendance', 'text-btn', 'chevron')}</li>
+        <li><span class="feature-icon tone-1">${icon('users', 20)}</span><div><strong>친구 초대${s.referralBonus ? ` ${format(s.referralBonus)} P` : ''}</strong><small>${s.referralBonus ? `친구가 ${bonusWhen(s)} 적립${s.referralMonthlyCap ? ` · 한 달 ${format(s.referralMonthlyCap)}명까지` : ''} · ` : ''}내 코드 <code>${me.referral}</code></small></div>${action('코드 복사', 'copy', `data-value="${me.referral}"`, 'text-btn')}</li>
         <li><span class="feature-icon tone-2">${icon('megaphone', 20)}</span><div><strong>교환 이벤트</strong><small>이벤트 기간에 교환하면 승인과 함께 추가 포인트 자동 적립</small></div></li></ul></section>
       <section class="panel"><h2>내가 받은 혜택</h2><ul class="fee-list"><li><span>출석 적립</span><b>${format(sum(row => row.type === 'attendance' || /출석/.test(row.memo ?? '')))} P</b></li><li><span>친구 초대</span><b>${format(sum(row => /추천/.test(row.memo ?? '')))} P</b></li><li><span>가입·이벤트</span><b>${format(sum(row => row.type === 'reward' && !/추천|출석/.test(row.memo ?? '')))} P</b></li><li class="on"><span>혜택 합계</span><b>${format(sum(() => true))} P</b></li></ul></section>
     </div>`;

@@ -667,7 +667,7 @@ async function handlePartnerApi(request, response, url) {
     }
     if (request.method === 'GET' && parts[2] === 'settlements' && parts.length === 3) {
       const date = url.searchParams.get('date') ?? S.kstDay();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return finish(400, { error: 'invalid_date' });
+      if (!S.realDay(date)) return finish(400, { error: 'invalid_date' });
       const rows = db.transactions.filter(row => row.type === 'exchange' && row.partner === partner.id && row.status === 'complete' && !row.reversed && S.kstDay(row.updated ?? row.date) === date);
       return finish(200, { date, count: rows.length, amount: rows.reduce((s, r) => s + r.source, 0), points: rows.reduce((s, r) => s + r.points, 0), reconciliation: S.settlementStatus(db, partner.id, date).status, data: rows.map(view) });
     }
@@ -1225,10 +1225,13 @@ async function handlePg(request, response, url) {
     if (result.state === 'none' || result.orderId !== orderId) return json(response, 200, { ok: true, ignored: true });
     const row = S.chargeByOrder(db, orderId); // 조회를 기다린 뒤 원장을 다시 찾는다
     if (!row) return json(response, 200, { ok: true, ignored: true });
-    if (result.state === 'canceled' && row.status === 'complete' && !row.pg?.externalCancel) {
+    // 일부 취소와 전액 취소는 원장에서 할 일이 다르므로 나눠 알린다 (일부 취소를 알린 뒤 전액 취소되면 다시 알린다).
+    const partial = String(result.raw ?? '').toUpperCase() === 'PARTIAL_CANCELED';
+    if (result.state === 'canceled' && row.status === 'complete' && row.pg?.cancel?.status !== 'done' && (partial ? !row.pg?.externalCancel : row.pg?.externalCancel !== true)) {
       // PG 관리 화면에서 직접 취소한 결제: 포인트가 남아 있는지 운영팀이 확인해 원장도 취소한다.
-      row.pg = { ...(row.pg ?? {}), externalCancel: true };
-      S.notify(db, 'admin', `충전 ${row.id}의 카드 결제가 PG에서 취소되었습니다. 전체 거래에서 충전 취소로 원장을 맞춰 주세요.`, 'app/admin/transactions');
+      row.pg = { ...(row.pg ?? {}), externalCancel: partial ? 'partial' : true };
+      S.notify(db, 'admin', partial ? `충전 ${row.id}의 카드 결제가 PG에서 일부만 취소되었습니다. 충전 취소를 누르면 전액이 회수되므로, 취소된 금액을 토스페이먼츠 관리 화면에서 확인해 회원 상세의 포인트 조정으로 맞춰 주세요.`
+        : `충전 ${row.id}의 카드 결제가 PG에서 취소되었습니다. 전체 거래에서 충전 취소로 원장을 맞춰 주세요.`, 'app/admin/transactions');
       persist();
     } else if (row.status === 'pending') {
       if (!row.pg?.paymentKey) { S.chargePaymentKey(db, row.id, paymentKey, pg.name); persist(); }

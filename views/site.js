@@ -1,7 +1,7 @@
 import { bonusWhen, business, config, escape, faqFor, format, grades, icon, socialMark, testAccounts, testPassword } from '../catalog.js';
 import { current, publicStats } from '../state.js';
-import { legalBody, legalDocs } from './legal.js?v=r2612311925';
-import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=r2612311925';
+import { legalBody, legalDocs } from './legal.js?v=r2612312134';
+import { announcementList, avatar, brand, button, faqList, heading, productCards } from './ui.js?v=r2612312134';
 
 export const slides = [
   { image: 'hero-exchange-v2', mobileImage: 'hero-exchange-mobile-v3', label: '포인트 교환', title: ['흩어진 포인트,', '한곳에 모으세요.'], copy: '여러 웹하드에 쌓인 포인트를 스마일 포인트로 모아\n계좌로 출금하거나 모바일 쿠폰으로 바꿔 보세요.', button: '포인트 교환하기', page: 'exchange' },
@@ -70,7 +70,7 @@ export function bannerSlides(themeId = 'original') {
 
 const stories = {
   exchange: { image: 'story-exchange', label: '포인트 교환', title: '교환 신청 전에 받을 포인트를 확인하세요.', copy: '웹하드 계정을 연결하면 교환 가능 잔액과 적용 비율, 받을 스마일 포인트를 확인할 수 있어요.', button: '내 교환 금액 확인하기', href: '#app/user/exchange' },
-  withdrawal: { image: 'story-withdraw', label: '계좌 출금', title: '수수료를 빼면 얼마를 받을까요?', copy: '출금할 포인트를 입력하면 예상 실수령액이 바로 표시됩니다. 회원 등급이 오르면 수수료가 할인되고, VIP는 무료예요.', button: '출금하러 가기', href: '#app/user/withdrawal' },
+  withdrawal: { image: 'story-withdraw', label: '계좌 출금', title: '수수료를 빼면 얼마를 받을까요?', copy: '출금할 포인트를 입력하면 예상 실수령액이 바로 표시됩니다. 회원 등급이 오르면 수수료가 할인되고, VIP는 무료예요.', plainCopy: '출금할 포인트를 입력하면 수수료와 예상 실수령액이 바로 표시됩니다. 확인한 금액 그대로 본인 명의 계좌로 받아 보세요.', button: '출금하러 가기', href: '#app/user/withdrawal' },
   shop: { image: 'story-shop', label: '모바일 쿠폰', title: '오늘 고른 쿠폰은 내 쿠폰함에.', copy: '상품을 고르고 포인트로 결제하면 바코드가 담긴 쿠폰이 쿠폰함에 바로 발급됩니다.', button: '쿠폰 둘러보기', href: '#app/user/shop' },
 };
 
@@ -78,7 +78,7 @@ const quick = [
   ['exchange', 'exchange', '포인트 교환', '웹하드 포인트를 한곳으로'],
   ['withdrawal', 'bank', '계좌 출금', '실수령액과 입금 일정 확인'],
   ['shop', 'gift', '포인트 쇼핑', '모바일 쿠폰을 포인트로'],
-  ['attendance', 'calendar', '출석체크', '매일 출석하고 포인트 받기'],
+  ['attendance', 'calendar', '출석체크', '매일 출석하고 포인트 받기', '매일 출석을 기록해 보세요'],
 ];
 
 const webhardDirectory = [
@@ -114,9 +114,10 @@ export function businessInfo(state) {
   return `<p class="biz-info">${items.map(([label, value]) => `<span>${label} ${escape(value)}</span>`).join(' · ')}${b.bizNo ? ` · <a href="https://www.ftc.go.kr/bizCommPop.do?wrkr_no=${escape(b.bizNo.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">사업자정보 확인</a>` : ''}</p>`;
 }
 export function footer(state) {
+  const me = state ? current(state) : null;
   const demo = state?.server?.demo !== false;
   return `<footer class="site-footer"><div class="container footer-top">${brand()}
-    <nav aria-label="하단 메뉴"><a href="#partners">웹하드 업체</a><a href="#withdraw">계좌 출금</a><a href="#shop">포인트 쇼핑</a><a href="#guide">이용 안내</a><a href="#support">고객센터</a><a href="#login">로그인</a><a href="#signup">회원가입</a></nav>
+    <nav aria-label="하단 메뉴"><a href="#partners">웹하드 업체</a><a href="#withdraw">계좌 출금</a><a href="#shop">포인트 쇼핑</a><a href="#guide">이용 안내</a><a href="#support">고객센터</a>${me ? `<a href="#app/${me.role}/overview">내 대시보드</a>` : '<a href="#login">로그인</a><a href="#signup">회원가입</a>'}</nav>
     </div><div class="container footer-info"><p>${config.name}(가칭) · 고객센터 ${escape(state?.settings?.business?.phone || config.support)} (${config.hours}) · 제휴 문의 partner@smilepoint.kr</p>
     ${businessInfo(state)}
     ${demo ? '<p>개발 중인 데모 서비스입니다. 제휴사·상품·거래 데이터는 샘플이며 실제 포인트 교환과 지급은 일어나지 않습니다.</p>' : ''}</div>
@@ -144,15 +145,17 @@ export function hero(index, themeId = 'original') {
   </div>`;
 }
 
-function storyBanner(key, detail, themeId) {
+// gradeDiscount: 운영 설정의 '등급별 수수료 할인'을 켰을 때만 할인·무료 문구를 쓴다 (꺼져 있는데 VIP 무료라고 안내하지 않게).
+function storyBanner(key, detail, themeId, gradeDiscount = true) {
   const story = stories[key];
+  const copy = gradeDiscount ? story.copy : story.plainCopy ?? story.copy;
   const number = slides.findIndex(slide => slide.page === key) + 1;
   const paired = {blossom:'pink',ocean:'mint',maple:'mocha',snow:'blue',christmas:'holiday',valentine:'pink',candy:'lavender',forest:'mocha',city:'gold',fantasy:'midnight'};
   const art = Object.hasOwn(paired,themeId) ? paired[themeId] : themeId;
   const photo = Object.hasOwn(headlines, art) ? `./assets/theme-${art}-story-${number}.webp` : `./assets/${story.image}.jpg`;
   return `<article class="story-banner story-${key}">
     <div class="story-image"><img src="${photo}" alt="" width="1020" height="680" loading="lazy" decoding="async"></div>
-    <div class="story-copy"><span class="eyebrow">${story.label}</span><h2>${story.title}</h2><p>${story.copy}</p>${detail}${button(story.button, story.href, 'btn primary')}</div>
+    <div class="story-copy"><span class="eyebrow">${story.label}</span><h2>${story.title}</h2><p>${copy}</p>${detail}${button(story.button, story.href, 'btn primary')}</div>
   </article>`;
 }
 
@@ -199,21 +202,29 @@ export function stats(state) {
   return `<div class="stats-band"><div class="container stats-grid">${items.map(([glyph, value, label]) => `<div>${icon(glyph, 24)}<strong>${value}</strong><span>${label}</span></div>`).join('')}</div></div>`;
 }
 
+// 가입 안내 띠: 0 P로 설정한 보너스는 말하지 않는다 ('가입 축하 0 P'로 보이던 문제).
+function signupPitch(settings) {
+  const invite = settings.referralBonus ? ` 친구를 초대하면 둘 다 ${format(settings.referralBonus)} P!` : '';
+  return settings.signupBonus
+    ? `<h2>가입 축하 ${format(settings.signupBonus)} P를 더 드려요</h2><p>${bonusWhen(settings)} 지급돼요. 카카오·네이버로 3초 만에 시작하세요.${invite}</p>`
+    : `<h2>흩어진 포인트, 지금 모아 보세요</h2><p>카카오·네이버로 3초 만에 시작하세요.${invite}</p>`;
+}
 export function landing(state, index, themeId = 'original', intro, floor = '') {
+  const me = current(state);
   const rate = state.settings.withdrawFeeRate ?? 0;
   const fee = Math.round(10000 * rate / 100);
   const rateText = (Math.round(rate * 100) / 100) + '%';
   const example = `<div class="story-example"><span>그린파일 12,000 P</span><strong>스마일 6,000 P 적립</strong></div>`;
   const terms = [['최소 신청 금액', format(state.settings.withdrawalMinimum) + ' P'], ['출금 수수료', rateText + ' (부가세 포함)'], ['예상 입금일', '승인 후 다음 영업일']];
   const steps = [
-    ['user', '회원가입', `카카오·네이버 또는 이메일로 30초 만에 가입하세요. ${bonusWhen(state.settings)} 가입 축하 ${format(state.settings.signupBonus)} P를 드려요.`],
+    ['user', '회원가입', `카카오·네이버 또는 이메일로 30초 만에 가입하세요.${state.settings.signupBonus ? ` ${bonusWhen(state.settings)} 가입 축하 ${format(state.settings.signupBonus)} P를 드려요.` : ''}`],
     ['link', '웹하드 연결', '포인트가 있는 웹하드 계정을 스마일 포인트에 연결하세요.'],
     ['exchange', '전환하고 확정', '웹하드에서 스마일 포인트로 전환을 신청하고, 넘어온 포인트를 확정하면 바로 사용할 수 있어요.'],
     ['gift', '출금 또는 쇼핑', '계좌로 출금하거나 모바일 쿠폰을 사고, 친구에게 선물할 수도 있어요.'],
   ];
   return `${state.settings.maintenance ? `<div class="maintenance">${icon('alert', 17)} 서비스 점검 중입니다. 일부 기능 이용이 제한될 수 있습니다.</div>` : ''}${header(state, { stickyOnMobile: true })}<main id="main">
     ${intro ?? `<section id="hero" aria-label="스마일 포인트 소개">${hero(index, themeId)}</section>`}
-    ${floor ? '' : `<div class="quick-wrap"><div class="container quick-grid four">${quick.map(([page, glyph, label, copy], i) => `<a class="quick-card" href="#app/user/${page}">
+    ${floor ? '' : `<div class="quick-wrap"><div class="container quick-grid four">${quick.map(([page, glyph, label, text, plain], i) => [page, glyph, label, plain && !state.settings.attendancePoints && !state.settings.attendanceBonus ? plain : text, i]).map(([page, glyph, label, copy, i]) => `<a class="quick-card" href="#app/user/${page}">
       <span class="feature-icon tone-${i}">${icon(glyph, 25)}</span><span><strong>${label}</strong><small>${copy}</small></span>${icon('chevron', 18)}</a>`).join('')}</div></div>
     ${stats(state)}
     `}
@@ -224,7 +235,7 @@ export function landing(state, index, themeId = 'original', intro, floor = '') {
     </section>
     `}
     ${floor && floor !== 'withdraw' ? '' : `<section class="section cash-section" id="withdraw" aria-label="계좌 출금"><div class="container">
-      ${storyBanner('withdrawal', `<div class="story-example"><span>10,000 P 출금 예시</span><strong>${format(10000 - fee)}원 실수령</strong></div>`, themeId)}
+      ${storyBanner('withdrawal', `<div class="story-example"><span>10,000 P 출금 예시</span><strong>${format(10000 - fee)}원 실수령</strong></div>`, themeId, !!state.settings.gradeFeeDiscount)}
       <dl class="cash-terms">${terms.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
       <div class="grade-strip">${grades.map(g => [g.name, state.settings.gradeFeeDiscount ? (g.feeRate ? (Math.round(rate * g.feeRate * 100) / 100) + '%' : '무료') : rateText]).map(([name, value], i) => `<div class="g${i}"><span>${icon('trophy', 18)} ${name}</span><strong>출금 수수료 ${value}</strong></div>`).join('')}</div>
     </div></section>
@@ -236,14 +247,14 @@ export function landing(state, index, themeId = 'original', intro, floor = '') {
     </div></section>
     `}
     ${floor && floor !== 'guide' ? '' : `<section class="section container" id="guide">
-      <div class="section-head">${heading('이용 안내', '가입부터 사용까지, 네 단계', '처음이어도 어렵지 않아요. 아래 순서대로 시작해 보세요.')}${button('지금 가입하기', '#signup', 'btn primary')}</div>
+      <div class="section-head">${heading('이용 안내', '가입부터 사용까지, 네 단계', '처음이어도 어렵지 않아요. 아래 순서대로 시작해 보세요.')}${me ? button('내 대시보드', '#app/' + me.role + '/overview', 'btn primary') : button('지금 가입하기', '#signup', 'btn primary')}</div>
       <ol class="card-grid steps four">${steps.map(([glyph, title, copy], index) => `<li class="step"><span class="feature-icon tone-${index}">${icon(glyph)}</span><small>STEP 0${index + 1}</small><h3>${title}</h3><p>${copy}</p></li>`).join('')}</ol>
       <div class="wallet-guide"><div class="wallet-guide-title"><span class="eyebrow">내 지갑</span><h3>잔액은 이렇게 표시돼요</h3></div>
         <div class="wallet-states">${[['clock', '적립 예정', '교환을 신청하고 제휴사 승인을 기다리는 포인트예요.'], ['wallet', '사용 가능', '지금 출금하거나 쿠폰을 사고 선물할 수 있는 포인트예요.'], ['bank', '처리 중', '출금을 신청해 지급 결과를 기다리는 포인트예요.']].map(([glyph, title, copy]) => `<div>${icon(glyph, 20)}<div><strong>${title}</strong><p>${copy}</p></div></div>`).join('')}</div>
       </div>
     </section>
     `}
-    ${floor ? '' : `<section class="cta-band"><div class="container cta-inner"><div><h2>가입 축하 ${format(state.settings.signupBonus)} P를 더 드려요</h2><p>${bonusWhen(state.settings)} 지급돼요. 카카오·네이버로 3초 만에 시작하고, 친구를 초대하면 둘 다 ${format(state.settings.referralBonus)} P!</p></div>
+    ${floor || me ? '' : `<section class="cta-band"><div class="container cta-inner"><div>${signupPitch(state.settings)}</div>
       <div class="cta-actions">${button('회원가입', '#signup', 'btn lime', 'arrow')}<a class="btn ghost" href="#login">로그인</a></div></div></section>
     `}
     ${floor && floor !== 'support' ? '' : `<section class="help-section section" id="support"><div class="container">
@@ -284,7 +295,7 @@ const loginNotices = {
 
 export function login(state, notice = '') {
   return `${header(state)}<main id="main" class="auth-page"><div class="auth-shell">
-    ${authAside('다시 만나서 반가워요.', '로그인하고 오늘의 출석 포인트를 받아 가세요.')}
+    ${authAside('다시 만나서 반가워요.', state.settings.attendancePoints ? '로그인하고 오늘의 출석 포인트를 받아 가세요.' : '로그인하고 내 포인트를 확인해 보세요.')}
     <div class="auth-card"><span class="eyebrow">로그인</span><h1>${config.name} 로그인</h1>
       <p class="muted">소셜 계정 또는 이메일로 로그인하세요.</p>
       ${loginNotices[notice] ? `<div class="notice-bar warn" role="alert">${icon('alert', 18)}<span>${loginNotices[notice]}</span></div>` : ''}
@@ -307,7 +318,7 @@ export function login(state, notice = '') {
 
 export function signup(state) {
   return `${header(state)}<main id="main" class="auth-page"><div class="auth-shell">
-    ${authAside(`${bonusWhen(state.settings)} ${format(state.settings.signupBonus)} P를 드려요.`, '소셜 계정으로 3초 만에, 이메일로도 간단하게 시작할 수 있어요.')}
+    ${authAside(state.settings.signupBonus ? `${bonusWhen(state.settings)} ${format(state.settings.signupBonus)} P를 드려요.` : '흩어진 포인트를 한곳에 모아 보세요.', '소셜 계정으로 3초 만에, 이메일로도 간단하게 시작할 수 있어요.')}
     <div class="auth-card"><span class="eyebrow">회원가입</span><h1>${config.name} 시작하기</h1>
       ${socialButtons(state, 'signup')}
       <form class="stack auth-form" data-form="signup" novalidate>
@@ -326,7 +337,7 @@ export function signup(state) {
           <label class="check"><input type="checkbox" name="marketing" data-term> [선택] 이벤트·혜택 알림 수신 동의</label>
         </fieldset>
         <button class="btn primary block" type="submit">가입하기 ${icon('arrow', 17)}</button>
-        <p class="muted small center">가입 축하 ${format(state.settings.signupBonus)} P${state.settings.referralBonus ? `(추천 코드 입력 시 +${format(state.settings.referralBonus)} P)` : ''}는 ${bonusWhen(state.settings)} 지급됩니다.</p>
+        ${state.settings.signupBonus || state.settings.referralBonus ? `<p class="muted small center">${[state.settings.signupBonus ? `가입 축하 ${format(state.settings.signupBonus)} P` : '', state.settings.referralBonus ? `추천 코드 입력 보너스 ${format(state.settings.referralBonus)} P` : ''].filter(Boolean).join(' · ')}는 ${bonusWhen(state.settings)} 지급됩니다.</p>` : ''}
       </form>
       <p class="auth-switch">이미 회원이신가요? <a href="#login">로그인</a></p>
     </div>

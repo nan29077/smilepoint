@@ -48,8 +48,9 @@ export function legalBody(kind, settings = {}) {
   const meta = legal.final && day ? `시행일 ${day}` : `시행일 ${day || '미정'} (초안) · 정식 오픈 전 법률 검토를 거쳐 확정됩니다.`;
   const esc = text => String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   // 개인정보 보호책임자는 운영 설정에 입력한 값으로 바꿔 보여 준다.
-  const sections = doc.sections.map(([title, body]) => title.startsWith('8. 개인정보 보호책임자') && b.privacyOfficer
-    ? [title, `${esc(b.privacyOfficer)} · 고객센터 ${esc(b.phone || config.support)} (${config.hours})`] : [title, body]);
+  // 전화번호만 먼저 넣은 경우에도 예시 번호(1588-0000)가 남지 않게 한다.
+  const sections = doc.sections.map(([title, body]) => title.startsWith('8. 개인정보 보호책임자') && (b.privacyOfficer || b.phone)
+    ? [title, `${b.privacyOfficer ? esc(b.privacyOfficer) : '이메일 ' + esc(b.email || 'privacy@smilepoint.kr')} · 고객센터 ${esc(b.phone || config.support)} (${config.hours})`] : [title, body]);
   return `<p class="legal-meta">${meta}</p>
     ${sections.map(([title, body]) => `<section class="legal-section"><h3>${title}</h3><p>${body}</p></section>`).join('')}
     ${b.company ? `<p class="legal-meta">${esc(b.company)}${b.ceo ? ' · 대표 ' + esc(b.ceo) : ''}${b.bizNo ? ' · 사업자등록번호 ' + esc(b.bizNo) : ''}</p>` : ''}`;
